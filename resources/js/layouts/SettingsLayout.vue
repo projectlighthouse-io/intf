@@ -35,7 +35,7 @@ const items = computed(() =>
           {{ item.label }}
         </Link>
       </nav>
-      <div class="body">
+      <div class="body vt-page">
         <slot />
       </div>
     </div>

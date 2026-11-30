@@ -68,7 +68,7 @@ onUnmounted(() => {
       @switch-pool="switching = true"
     />
     <PoolTabs v-if="pool && tab" :pool="pool" :active="tab" />
-    <main :class="width ?? 'normal'">
+    <main class="vt-page" :class="width ?? 'normal'">
       <slot />
     </main>
     <CommitFooter :commit="shared.commit" />

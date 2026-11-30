@@ -86,7 +86,7 @@ const sample: Array<{ icon: IconName; name: string; where: string; ip: string; o
 
     <div class="form-side">
       <div class="top"><slot name="top" /></div>
-      <main>
+      <main class="vt-page">
         <slot />
       </main>
       <p class="note">{{ note }}</p>

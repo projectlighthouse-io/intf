@@ -6,6 +6,14 @@ import { createApp, createSSRApp, h, type DefineComponent } from 'vue'
 const pages = import.meta.glob<DefineComponent>('./pages/**/*.vue')
 
 createInertiaApp({
+  defaults: {
+    // Page changes animate the content area (see `view-transition` in app.css). Partial
+    // reloads, polls and form posts that keep state swap instantly.
+    visitOptions: (_href, options) => {
+      const navigation = (options.method ?? 'get') === 'get' && !options.only?.length && !options.preserveState
+      return navigation ? { viewTransition: true } : {}
+    },
+  },
   resolve: (name) => {
     const page = pages[`./pages/${name}.vue`]
     if (!page) throw new Error(`No page component "${name}"`)

@@ -43,7 +43,7 @@ const diskPct = computed(() => percent(props.disk.used, props.disk.total))
 
 function linkMeta(link: MeshLinkRow): string {
   if (!link.up) return link.to_hub ? `no handshake · ${since(link.last_handshake_at)}` : 'unreachable'
-  return `${pathPrefix(link)}${ago(link.last_handshake_at)} · ${link.latency_ms} ms`
+  return `${pathPrefix(link)}${ago(link.last_handshake_at)}${link.latency_ms === null ? '' : ` · ${link.latency_ms} ms`}`
 }
 
 function pathPrefix(link: MeshLinkRow): string {

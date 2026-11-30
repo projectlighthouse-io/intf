@@ -54,7 +54,11 @@ export type MemoryUse = { used_bytes: number | null, total_bytes: number | null,
 /**
  * One link on the overview.
  */
-export type MeshLinkRow = { up: boolean, from: string, to: string, path: LinkPath, to_hub: boolean, last_handshake_at: Rfc3339 | null, latency_ms: number, };
+export type MeshLinkRow = { up: boolean, from: string, to: string, path: LinkPath, to_hub: boolean, last_handshake_at: Rfc3339 | null, 
+/**
+ * Mean of the last ping; `None` until someone pings.
+ */
+latency_ms: number | null, };
 
 /**
  * Where an offline alert went.

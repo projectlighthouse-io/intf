@@ -15,4 +15,8 @@ export type MeshSite = { key: string, name: string, public_ip: string, nat: bool
 /**
  * A link on the map.
  */
-export type NetworkLink = { a: MachineUuid, b: MachineUuid, a_name: string, b_name: string, up: boolean, path: LinkPath, busy: boolean, endpoints: Array<string>, latency_ms: number, tx_bytes: number, rx_bytes: number, last_handshake_at: Rfc3339 | null, };
+export type NetworkLink = { a: MachineUuid, b: MachineUuid, a_name: string, b_name: string, up: boolean, path: LinkPath, busy: boolean, endpoints: Array<string>, 
+/**
+ * Mean of the last ping; `None` until someone pings.
+ */
+latency_ms: number | null, tx_bytes: number, rx_bytes: number, last_handshake_at: Rfc3339 | null, };

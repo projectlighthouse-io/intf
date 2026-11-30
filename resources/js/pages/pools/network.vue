@@ -167,7 +167,7 @@ const mapLabel = computed(() =>
           </div>
           <div class="stats">
             <span class="latency">
-              <span class="mono">{{ link.up ? `${link.latency_ms} ms` : '—' }}</span><br />
+              <span class="mono">{{ link.up && link.latency_ms !== null ? `${link.latency_ms} ms` : '—' }}</span><br />
               <span class="muted tiny">latency</span>
             </span>
             <span class="mono muted traffic">↑{{ bytes(link.tx_bytes) }} ↓{{ bytes(link.rx_bytes) }}</span>

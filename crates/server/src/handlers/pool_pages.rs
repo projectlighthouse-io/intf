@@ -144,7 +144,8 @@ pub struct LinkRow {
     path: LinkPath,
     to_hub: bool,
     last_handshake_at: Option<Rfc3339>,
-    latency_ms: f64,
+    /// Mean of the last ping; `None` until someone pings.
+    latency_ms: Option<f64>,
 }
 
 /// A machine that's offline, and what we know about why.
@@ -243,7 +244,7 @@ pub async fn show(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<ShowP
                     os: f.and_then(|f| f.os.clone()).unwrap_or_default(),
                     vm: None,
                 },
-                usage: Usage { cpu_pct: pct.map(f64::round), mem_used_bytes: mem_used, mem_total_bytes: mem_total },
+                usage: Usage { cpu_pct: pct.map(one_decimal), mem_used_bytes: mem_used, mem_total_bytes: mem_total },
             }
         })
         .collect();
@@ -266,7 +267,7 @@ pub async fn show(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<ShowP
                 path: l.path,
                 to_hub: Some(to) == hub,
                 last_handshake_at: l.last_handshake_at.map(Rfc3339),
-                latency_ms: l.latency_ms.map_or(0.0, |m| m.0),
+                latency_ms: l.latency_ms.map(|m| (m.0 * 10.0).round() / 10.0),
             }
         })
         .collect();
@@ -350,7 +351,8 @@ pub struct NetworkLink {
     path: LinkPath,
     busy: bool,
     endpoints: Vec<String>,
-    latency_ms: f64,
+    /// Mean of the last ping; `None` until someone pings.
+    latency_ms: Option<f64>,
     tx_bytes: i64,
     rx_bytes: i64,
     last_handshake_at: Option<Rfc3339>,
@@ -412,7 +414,7 @@ pub async fn network(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<Ne
                 path: l.path,
                 busy: l.updated_at.0 >= now.0 - 60 && l.rx_bytes.0 + l.tx_bytes.0 > 0,
                 endpoints: hub_endpoint.clone().into_iter().collect(),
-                latency_ms: l.latency_ms.map_or(0.0, |m| m.0),
+                latency_ms: l.latency_ms.map(|m| (m.0 * 10.0).round() / 10.0),
                 tx_bytes: l.tx_bytes.0,
                 rx_bytes: l.rx_bytes.0,
                 last_handshake_at: l.last_handshake_at.map(Rfc3339),
@@ -704,4 +706,9 @@ async fn token_name(app: &App, token: domain::ids::JoinTokenUuid) -> String {
         .flatten()
         .map(|t| t.name)
         .unwrap_or_else(|| "a deleted token".into())
+}
+
+/// A percentage as people read it: `0.4123` → `0.4`, `12.56` → `12.6`.
+pub(crate) fn one_decimal(pct: f64) -> f64 {
+    (pct * 10.0).round() / 10.0
 }

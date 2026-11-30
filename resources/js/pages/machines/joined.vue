@@ -47,7 +47,7 @@ const others = computed(() => {
         </div>
         <div class="fact">
           <div class="lbl">Ping to hub</div>
-          <div class="mono value">{{ facts.hub_latency_ms }} ms</div>
+          <div class="mono value">{{ facts.hub_latency_ms === null ? '—' : `${facts.hub_latency_ms} ms` }}</div>
         </div>
       </div>
 

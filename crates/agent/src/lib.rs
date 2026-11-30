@@ -180,6 +180,7 @@ async fn session<W: WireGuard>(
         protocol: proto::VERSION,
         agent_version: env!("CARGO_PKG_VERSION").to_owned(),
         facts: facts::collect(),
+        terminal_users: vec![],
     };
     socket.send(Message::text(json(&hello)?)).await?;
     let mut beat = tokio::time::interval(heartbeat);
@@ -190,7 +191,7 @@ async fn session<W: WireGuard>(
                     tracing::warn!(error = %e, "reading WireGuard status");
                     Vec::new()
                 });
-                let msg = proto::AgentMessage::Heartbeat { peers, addresses: addresses() };
+                let msg = proto::AgentMessage::Heartbeat { peers, addresses: addresses(), metrics: None };
                 socket.send(Message::text(json(&msg)?)).await?;
             }
             incoming = socket.next() => match incoming {
@@ -203,6 +204,7 @@ async fn session<W: WireGuard>(
                         let _ = wg.down().await;
                         return Err(Error::Removed(reason));
                     }
+                    other => tracing::debug!(?other, "not handled yet"),
                 },
                 Some(Ok(Message::Close(_))) | None => return Ok(()),
                 Some(Ok(_)) => {}

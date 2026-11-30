@@ -121,13 +121,16 @@ async fn send(socket: &mut WebSocket, msg: &proto::ServerMessage) -> Result<(), 
 async fn handle(app: &App, ip: ClientIp, machine: &Machine, msg: proto::AgentMessage) {
     let now = Timestamp::now();
     match msg {
+        proto::AgentMessage::PingResult { .. }
+        | proto::AgentMessage::TerminalOutput { .. }
+        | proto::AgentMessage::TerminalClosed { .. } => {}
         proto::AgentMessage::Hello { facts, agent_version, .. } => {
             let facts = super::join::from_proto(machine, &facts, &agent_version, now);
             if let Err(e) = app.store.save_facts(facts).await {
                 tracing::error!(error = %e, "saving facts");
             }
         }
-        proto::AgentMessage::Heartbeat { peers, addresses } => {
+        proto::AgentMessage::Heartbeat { peers, addresses, .. } => {
             heartbeat(app, ip, machine, &peers, &addresses, now).await;
         }
     }

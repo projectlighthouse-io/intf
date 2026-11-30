@@ -126,7 +126,7 @@ pub struct Peer {
 }
 
 /// Agent to server on `/agent/connect`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentMessage {
     /// First message after connecting.
@@ -137,6 +137,9 @@ pub enum AgentMessage {
         agent_version: String,
         /// Hardware and OS.
         facts: Facts,
+        /// Unix users this machine allows terminals for (`INTF_TERMINAL_USERS`). Empty:
+        /// terminals are off here.
+        terminal_users: Vec<String>,
     },
     /// Every few seconds: proof of life and what WireGuard sees.
     Heartbeat {
@@ -144,7 +147,45 @@ pub enum AgentMessage {
         peers: Vec<PeerStatus>,
         /// Addresses on the machine's own interfaces.
         addresses: Vec<IpAddr>,
+        /// Load right now; `None` where the agent can't read it.
+        metrics: Option<Metrics>,
     },
+    /// The answer to a [`ServerMessage::Ping`].
+    PingResult {
+        /// The request's id.
+        id: u64,
+        /// One entry per packet sent: round trip in ms, `None` if no reply.
+        replies: Vec<Option<f64>>,
+    },
+    /// Terminal output.
+    TerminalOutput {
+        /// The session.
+        session: Uuid,
+        /// Raw bytes, base64 (JSON can't carry them).
+        data: String,
+    },
+    /// The shell ended, or couldn't start.
+    TerminalClosed {
+        /// The session.
+        session: Uuid,
+        /// Why, for the person.
+        reason: String,
+    },
+}
+
+/// Load on the machine, sampled at a heartbeat.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Metrics {
+    /// CPU busy since the last sample, 0-100.
+    pub cpu_pct: Option<f64>,
+    /// One-minute load average.
+    pub load_1m: Option<f64>,
+    /// Memory in use.
+    pub mem_used_bytes: Option<u64>,
+    /// Root filesystem in use.
+    pub disk_used_bytes: Option<u64>,
+    /// CPU temperature.
+    pub temp_c: Option<f64>,
 }
 
 /// What WireGuard knows about one peer.
@@ -174,6 +215,47 @@ pub enum ServerMessage {
         /// Why, for the agent's log.
         reason: String,
     },
+    /// Ping `target` over the mesh, `count` times, and answer with a `PingResult`.
+    Ping {
+        /// Echoed back in the result.
+        id: u64,
+        /// A mesh address.
+        target: IpAddr,
+        /// Packets to send, 1-10.
+        count: u8,
+    },
+    /// Start a shell for `user` in a pseudo-terminal. Only users the machine allows.
+    TerminalOpen {
+        /// Names the session in later messages.
+        session: Uuid,
+        /// Unix user to run as.
+        user: String,
+        /// Size.
+        cols: u16,
+        /// Size.
+        rows: u16,
+    },
+    /// Keystrokes for a session.
+    TerminalInput {
+        /// The session.
+        session: Uuid,
+        /// Raw bytes, base64.
+        data: String,
+    },
+    /// The browser window changed size.
+    TerminalResize {
+        /// The session.
+        session: Uuid,
+        /// Size.
+        cols: u16,
+        /// Size.
+        rows: u16,
+    },
+    /// End a session.
+    TerminalClose {
+        /// The session.
+        session: Uuid,
+    },
 }
 
 #[cfg(test)]
@@ -182,7 +264,8 @@ mod tests {
 
     #[test]
     fn messages_are_tagged_json() {
-        let hb = AgentMessage::Heartbeat { peers: vec![], addresses: vec!["10.0.0.2".parse().expect("ip")] };
+        let hb =
+            AgentMessage::Heartbeat { peers: vec![], addresses: vec!["10.0.0.2".parse().expect("ip")], metrics: None };
         let json = serde_json::to_value(&hb).expect("json");
         assert_eq!(json["type"], "heartbeat");
         assert_eq!(serde_json::from_value::<AgentMessage>(json).expect("back"), hb);

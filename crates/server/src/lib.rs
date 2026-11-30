@@ -1,0 +1,10 @@
+//! intf control plane: config, HTTP routes, commands. `main.rs` only wires them up.
+
+pub mod commands;
+pub mod config;
+pub mod error;
+pub mod handlers;
+pub mod rate_limit;
+pub mod routes;
+pub mod state;
+pub mod telemetry;

@@ -1,3 +1,5 @@
+//! Commands the binary runs (`intf <command>`).
+
 use command::Commands;
 use route::Routes;
 

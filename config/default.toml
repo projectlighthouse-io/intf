@@ -1,0 +1,43 @@
+# Defaults for every environment. With `APP_ENV=development`, config/development.toml
+# overrides these key by key. Secrets come only from env vars: see .env.example.
+
+[server]
+addr = "env(INTF_ADDR, 127.0.0.1:3000)"
+# Send Strict-Transport-Security. Turn on only when intf is served over HTTPS.
+hsts = false
+
+[database]
+url = "env(DATABASE_URL, sqlite://storage/intf.db)"
+# How long a connection waits on SQLite's write lock before failing.
+busy_timeout = "5s"
+
+[database.pool]
+max_connections = 8
+
+[logging]
+# `tracing` env-filter syntax, e.g. `info,server=debug`.
+filter = "env(RUST_LOG, info)"
+# `pretty` for humans, `json` for log shippers.
+format = "env(LOG_FORMAT, pretty)"
+
+[mail]
+# `log` writes mail to the log instead of sending it.
+url = "secret_env(MAIL_URL, log)"
+from = "env(MAIL_FROM, intf <noreply@intf.localhost>)"
+
+[crypt]
+# Base64 keys, newest first, comma-separated for rotation. `art key:generate` prints one.
+app_key = "required_secret_env(APP_KEY)"
+
+# One limit per feature, not per route. `by` names what is counted: one or more of
+# ip, email, user, machine, token, joined by `+`.
+[rate_limits]
+login          = { per = "minute", max = 5,   by = "ip+email" }
+two_factor     = { per = "minute", max = 5,   by = "user" }
+register       = { per = "hour",   max = 10,  by = "ip" }
+password_reset = { per = "hour",   max = 5,   by = "email" }
+join           = { per = "minute", max = 10,  by = "ip" }
+agent_connect  = { per = "minute", max = 30,  by = "machine" }
+ping           = { per = "minute", max = 20,  by = "user" }
+terminal_open  = { per = "minute", max = 10,  by = "user" }
+api            = { per = "minute", max = 120, by = "token" }

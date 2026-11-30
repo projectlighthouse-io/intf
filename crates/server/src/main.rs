@@ -1,30 +1,34 @@
 //! `intf` control plane binary: serves HTTP and runs maintenance commands.
 
-mod commands;
-mod config;
-mod error;
-mod handlers;
-mod routes;
-mod state;
+use std::process::ExitCode;
 
 use db::Db;
 use route::Router;
-use tracing_subscriber::EnvFilter;
-
-use crate::{
-    config::Config,
+use server::{
+    commands,
+    config::{self, Config},
     error::AppError,
+    routes,
     state::{App, Primary},
+    telemetry,
 };
 
 #[tokio::main]
-async fn main() -> Result<(), AppError> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
-        .init();
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
 
-    let cfg = Config::from_env()?;
-    let db: Db<Primary> = Db::connect(&cfg.database_url).await?;
+async fn run() -> Result<(), AppError> {
+    let cfg = Config::load(config::DIR)?.value;
+    telemetry::init(&cfg.logging)?;
+
+    let db: Db<Primary> = Db::connect(&cfg.database.url).await?;
     let app = App::new(cfg, db);
 
     let router = routes::register(Router::new()).build(app.clone())?;

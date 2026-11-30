@@ -1,56 +1,114 @@
-use crate::{error::AppError, state::App};
+//! Typed config, loaded from `config/` by `configured`.
+//!
+//! `config/default.toml` always loads; `config/<APP_ENV>.toml` overrides it key by key.
+//! Secrets are only read from env vars and never print (`config:show` redacts them).
 
-/// Typed config, read once from the environment (and `.env` if present).
+use std::{net::SocketAddr, path::Path, time::Duration};
+
+use configured::{ExposeSecret, Loaded, SecretString};
+use serde::Deserialize;
+
+use crate::{error::AppError, rate_limit::RateLimits, state::App};
+
+/// Where the config files live, relative to the working directory.
+pub const DIR: &str = "config";
+
+/// The whole app config.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
-    pub app_name: String,
-    pub app_key: String,
-    pub database_url: String,
+    /// HTTP listener.
+    pub server: ServerConfig,
+    /// SQLite database.
+    pub database: DatabaseConfig,
+    /// Log filter and format.
+    pub logging: LoggingConfig,
+    /// Outgoing mail. Defaults to the `log` driver.
+    #[serde(default)]
+    pub mail: mail::Config,
+    /// Encryption keys for values at rest.
+    pub crypt: CryptConfig,
+    /// One limit per feature; every [`crate::rate_limit::Feature`] must be present.
+    pub rate_limits: RateLimits,
+}
+
+/// `[server]`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerConfig {
+    /// Address to listen on.
+    pub addr: SocketAddr,
+    /// Send `Strict-Transport-Security`. Only true when served over HTTPS, or browsers
+    /// will refuse plain HTTP to this host for a year.
+    #[serde(default)]
+    pub hsts: bool,
+}
+
+/// `[database]`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseConfig {
+    /// `sqlite://path/to/file.db` or `sqlite::memory:`.
+    pub url: String,
+    /// How long a connection waits on the write lock before `SQLITE_BUSY`.
+    #[serde(with = "configured::duration")]
+    pub busy_timeout: Duration,
+    /// Pool size and timeouts.
+    #[serde(default)]
+    pub pool: db::PoolConfig,
+}
+
+/// `[logging]`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoggingConfig {
+    /// `tracing` env-filter directives, e.g. `info,server=debug`.
+    pub filter: String,
+    /// Output format.
+    pub format: LogFormat,
+}
+
+/// How log lines are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    /// Human-readable, for a terminal.
+    Pretty,
+    /// One JSON object per line, for log shippers.
+    Json,
+}
+
+/// `[crypt]`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CryptConfig {
+    /// Comma-separated base64 keys, newest first.
+    pub app_key: SecretString,
 }
 
 impl Config {
-    pub fn from_env() -> Result<Self, AppError> {
-        Ok(Self {
-            app_name: std::env::var("APP_NAME").unwrap_or_else(|_| "intf".into()),
-            app_key: required("APP_KEY")?,
-            database_url: required("DATABASE_URL")?,
-        })
+    /// Load and check the config in `dir`. Fails on missing env vars, unknown keys,
+    /// malformed values or an unusable `APP_KEY`, so a bad deploy stops at startup.
+    pub fn load(dir: impl AsRef<Path>) -> Result<Loaded<Self>, AppError> {
+        let loaded = configured::load::<Self>(dir)?;
+        loaded.value.check()?;
+        Ok(loaded)
+    }
+
+    fn check(&self) -> Result<(), AppError> {
+        // The error never includes the key itself.
+        crypt::Keys::parse(self.crypt.app_key.expose_secret())
+            .map_err(|e| AppError::Config(format!("crypt.app_key: {e}")))?;
+        crate::rate_limit::check(&self.rate_limits).map_err(AppError::Config)
     }
 }
 
-fn required(key: &str) -> Result<String, AppError> {
-    std::env::var(key).map_err(|_| AppError::Config(format!("{key} is not set")))
-}
-
+/// Arguments for `config:show`.
 #[derive(clap::Args)]
 pub struct ShowArgs {}
 
-/// `config:show`: the resolved config, secrets masked.
-pub async fn show(app: &App, _: ShowArgs) -> Result<(), AppError> {
-    let c = &app.cfg;
-    let secret = |s: &str| {
-        if s.is_empty() {
-            "(empty)".to_owned()
-        } else {
-            "********".to_owned()
-        }
-    };
-    for (key, value) in [
-        ("APP_NAME", c.app_name.clone()),
-        ("APP_KEY", secret(&c.app_key)),
-        ("DATABASE_URL", mask_password(&c.database_url)),
-    ] {
-        println!("{key:14}{value}");
-    }
+/// `config:show`: every key set in files or env vars. Secrets print as `<redacted>`.
+pub async fn show(_: &App, _: ShowArgs) -> Result<(), AppError> {
+    println!("{}", Config::load(DIR)?.listing.show());
     Ok(())
-}
-
-/// `scheme://user:password@host/db` -> `scheme://user:********@host/db`.
-fn mask_password(url: &str) -> String {
-    let (Some(scheme), Some(at)) = (url.find("://"), url.rfind('@')) else {
-        return url.to_owned();
-    };
-    match url[scheme + 3..at].split_once(':') {
-        Some((user, _)) => format!("{}{user}:********{}", &url[..scheme + 3], &url[at..]),
-        None => url.to_owned(),
-    }
 }

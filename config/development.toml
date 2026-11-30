@@ -1,0 +1,4 @@
+# Local development. Loaded on top of default.toml when APP_ENV=development.
+
+[logging]
+filter = "env(RUST_LOG, info,server=debug,store=debug)"

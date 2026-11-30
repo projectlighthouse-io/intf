@@ -11,7 +11,9 @@ publish = false
 [workspace.dependencies]
 # Toolkit, pinned to one commit so builds are reproducible. Bump deliberately.
 command = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
+crypt = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 configured = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
+mail = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 db = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 route = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 throttle = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }

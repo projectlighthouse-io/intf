@@ -1,3 +1,5 @@
+//! The route table.
+
 use route::Router;
 
 use crate::{handlers, state::App};

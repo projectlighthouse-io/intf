@@ -166,8 +166,15 @@ async fn quiet_machines_go_offline_and_stuck_joins_fail() {
 
     // The hub's agent stops. Later, the watch notices both problems.
     drop(stop);
-    let later = Timestamp::now().plus(Duration::from_secs(300));
-    server::agents::watch::tick(&s.t.app, later).await.expect("tick");
+    // Right after a panel restart, silence is the panel's own downtime: nobody goes offline.
+    // The panel was down for 200 s; 30 s after it started, the hub's last beat is 230 s old.
+    let started = Timestamp::now().plus(Duration::from_secs(200));
+    let soon = started.plus(Duration::from_secs(30));
+    server::agents::watch::tick(&s.t.app, soon, started).await.expect("tick");
+    assert_eq!(s.machine("droplet").await.machine.status, MachineStatus::Online, "agents get time to reconnect");
+
+    let later = started.plus(Duration::from_secs(300));
+    server::agents::watch::tick(&s.t.app, later, started).await.expect("tick");
     assert_eq!(s.machine("droplet").await.machine.status, MachineStatus::Offline);
     let pi = s.machine("pi").await;
     assert_eq!(pi.machine.status, MachineStatus::JoinFailed);

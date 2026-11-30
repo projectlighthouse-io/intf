@@ -14,6 +14,7 @@ use crate::state::App;
 
 /// Run forever. Spawned by `serve`.
 pub async fn run(app: App) {
+    let started = Timestamp::now();
     if let Err(e) = app.store.close_all_terminals(Timestamp::now()).await {
         tracing::error!(error = %e, "closing old terminals");
     }
@@ -25,20 +26,24 @@ pub async fn run(app: App) {
     let mut every = tokio::time::interval(app.cfg.agents.check_every);
     loop {
         every.tick().await;
-        if let Err(e) = tick(&app, Timestamp::now()).await {
+        if let Err(e) = tick(&app, Timestamp::now(), started).await {
             tracing::error!(error = %e, "agent watch");
         }
     }
 }
 
-/// One pass. Public for tests.
-pub async fn tick(app: &App, now: Timestamp) -> Result<(), StoreError> {
+/// One pass. `started`: when this panel started. Nobody could heartbeat while it was down,
+/// so silence only counts from then: right after a restart, agents get a full
+/// `offline_after` (and joins a full `handshake_timeout`) to reconnect. Public for tests.
+pub async fn tick(app: &App, now: Timestamp, started: Timestamp) -> Result<(), StoreError> {
     let cfg = &app.cfg.agents;
     let pruned = app.store.prune_metrics(now.minus(cfg.metrics_retention)).await?;
     if pruned > 0 {
         tracing::debug!(samples = pruned, "pruned old metrics");
     }
-    for (machine, pool) in app.store.mark_stale_offline(now.minus(cfg.offline_after)).await? {
+    let stale = now.minus(cfg.offline_after);
+    let gone = if stale.0 >= started.0 { app.store.mark_stale_offline(stale).await? } else { Vec::new() };
+    for (machine, pool) in gone {
         let Some(pool) = app.store.pool_by_id(pool).await? else { continue };
         let last = app
             .store
@@ -58,7 +63,10 @@ pub async fn tick(app: &App, now: Timestamp) -> Result<(), StoreError> {
         .await;
     }
 
-    for attempt in app.store.stalled_attempts(now.minus(cfg.handshake_timeout)).await? {
+    let stalled_before = now.minus(cfg.handshake_timeout);
+    let stalled =
+        if stalled_before.0 >= started.0 { app.store.stalled_attempts(stalled_before).await? } else { Vec::new() };
+    for attempt in stalled {
         let Some(machine_id) = attempt.machine_id else { continue };
         let machines = sqlx::query_as::<_, (i64,)>("select pool_id from machines where id = ?")
             .bind(machine_id)

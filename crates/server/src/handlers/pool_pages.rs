@@ -243,7 +243,7 @@ pub async fn show(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<ShowP
                     os: f.and_then(|f| f.os.clone()).unwrap_or_default(),
                     vm: None,
                 },
-                usage: Usage { cpu_pct: pct, mem_used_bytes: mem_used, mem_total_bytes: mem_total },
+                usage: Usage { cpu_pct: pct.map(f64::round), mem_used_bytes: mem_used, mem_total_bytes: mem_total },
             }
         })
         .collect();

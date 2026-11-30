@@ -232,7 +232,7 @@ async fn show_page(cx: &App, access: &MachineAccess, open: Option<&'static str>)
     #[allow(clippy::cast_precision_loss)] // byte counts as chart points
     let resources = Resources {
         cpu: Cpu {
-            pct: last.and_then(|s| s.cpu_pct),
+            pct: last.and_then(|s| s.cpu_pct).map(f64::round),
             cores: facts.as_ref().and_then(|f| f.cpu_cores).unwrap_or(0),
             load_1m: last.and_then(|s| s.load_1m),
             series: samples.iter().filter_map(|s| s.cpu_pct).collect(),

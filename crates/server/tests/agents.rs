@@ -253,7 +253,7 @@ async fn machine_page_shows_metrics_links_and_peers() {
     let m = mesh().await;
     eventually("metrics and a link", async || {
         let page = m.s.t.visit(&m.path(&m.pi)).await.json();
-        page["props"]["resources"]["cpu"]["pct"] == 12.5
+        page["props"]["resources"]["cpu"]["pct"] == 13.0
             && !m.s.t.app.store.links(m.s.pool.id).await.expect("links").is_empty()
     })
     .await;
@@ -378,7 +378,7 @@ async fn pool_overview_network_and_activity() {
     eventually("a link and metrics", async || {
         let page = m.s.t.visit(&base).await.json();
         page["props"]["links"].as_array().is_some_and(|l| !l.is_empty())
-            && page["props"]["machines"][0]["usage"]["cpu_pct"] == 12.5
+            && page["props"]["machines"][0]["usage"]["cpu_pct"] == 13.0
     })
     .await;
     let page = m.s.t.visit(&base).await.json();

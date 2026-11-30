@@ -17,6 +17,11 @@ trusted_proxies = []
 # Cookies only over HTTPS. Keep true anywhere but local development.
 secure_cookies = true
 
+[accounts]
+# Off: only the first account (the owner) can sign up. Anyone who reaches a public panel
+# could otherwise make an account.
+registration_open = false
+
 [session]
 cookie_name = "intf_session"
 lifetime = "14d"

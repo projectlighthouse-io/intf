@@ -12,11 +12,13 @@ name = "intf"
 path = "src/main.rs"
 
 [dependencies]
+auth = { workspace = true, features = ["throttle"] }
 command = { workspace = true }
 configured = { workspace = true }
 crypt = { workspace = true }
 csrf = { workspace = true, features = ["route"] }
-db = { workspace = true, features = ["sqlite", "configured"] }
+db = { workspace = true, features = ["sqlite", "configured", "uuid"] }
+domain = { path = "../domain" }
 inertia = { workspace = true, features = ["validate"] }
 mail = { workspace = true, features = ["configured"] }
 route = { workspace = true, features = ["server", "command"] }

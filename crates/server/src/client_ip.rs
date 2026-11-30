@@ -4,14 +4,24 @@ use std::net::IpAddr;
 
 use ipnet::IpNet;
 use route::{
-    ClientAddr,
-    http::{HeaderMap, Request},
+    Body, ClientAddr, FromRequestParts, IntoResponse,
+    http::{HeaderMap, Request, Response, StatusCode, request::Parts},
 };
 
 /// The client IP for this request, in request extensions. Missing only when the
 /// request did not come through `route::serve` (some tests).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClientIp(pub IpAddr);
+
+/// As a handler input. Missing only if the client-IP layer didn't run, a wiring bug.
+impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
+    async fn from_request_parts(parts: &mut Parts, _: &std::sync::Arc<S>) -> Result<Self, Response<Body>> {
+        parts.extensions.get::<Self>().copied().ok_or_else(|| {
+            tracing::error!("no client IP on the request; is the client-IP layer installed?");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        })
+    }
+}
 
 /// Resolve the client IP and store it as [`ClientIp`]. For `tower::util::MapRequestLayer`.
 ///

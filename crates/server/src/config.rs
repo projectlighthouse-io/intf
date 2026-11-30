@@ -25,6 +25,9 @@ pub struct Config {
     pub database: DatabaseConfig,
     /// Log filter and format.
     pub logging: LoggingConfig,
+    /// Who may create an account.
+    #[serde(default)]
+    pub accounts: AccountsConfig,
     /// Browser sessions: cookie name, lifetime, SameSite. `secure` is ignored: it comes
     /// from `server.secure_cookies`.
     #[serde(default)]
@@ -47,6 +50,16 @@ pub struct AppConfig {
     /// Where people reach the panel, e.g. `https://panel.sam.dev`. Links in mail point
     /// here, and passkeys are bound to its host.
     pub url: String,
+}
+
+/// `[accounts]`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountsConfig {
+    /// Anyone who reaches the panel may sign up. Off: only the first account can be
+    /// created that way (the owner); everyone else is added by them.
+    #[serde(default)]
+    pub registration_open: bool,
 }
 
 /// `[server]`.

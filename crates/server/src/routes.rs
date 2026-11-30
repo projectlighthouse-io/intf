@@ -16,12 +16,58 @@ use crate::{
     error::AppError,
     handlers,
     middleware::{self, TraceLayer},
+    rate_limit::Feature,
     state::App,
+    users::{User, UserStore},
 };
 
 /// Every route in one place.
 pub fn register(r: &mut Router<App>) {
+    use handlers::{account, accounts};
+
     r.get("/up", handlers::up).name("up");
+    r.get("/", handlers::home).name("home");
+
+    // Signed-out pages. Signed-in visitors are sent home.
+    r.group("", |r| {
+        r.layer(auth::guest::<User>());
+        r.get("/login", accounts::login_page).name("login");
+        r.post("/login", accounts::login).name("login.store");
+        r.get("/register", accounts::register_page).name("register");
+        r.post("/register", accounts::register).name("register.store");
+        r.get("/forgot-password", accounts::forgot_page)
+            .name("password.request");
+        r.post("/forgot-password", accounts::forgot).name("password.email");
+        r.get("/reset-password/{token}", accounts::reset_page)
+            .name("password.reset");
+        r.post("/reset-password", accounts::reset).name("password.update");
+    });
+
+    // The verification link works signed in or not, in any browser.
+    r.get("/verify-email/{token}", accounts::verify)
+        .name("verification.verify");
+
+    r.group("", |r| {
+        r.layer(auth::require::<User>());
+        r.post("/logout", accounts::logout).name("logout");
+        r.get("/verify-email", accounts::verify_notice)
+            .name("verification.notice");
+        r.post("/email/verification-notification", accounts::verify_resend)
+            .name("verification.send");
+        r.get("/account", account::show).name("account");
+        r.patch("/account", account::update).name("account.update");
+        r.get("/account/password", account::password_page).name("password.edit");
+        r.post("/account/password", account::change_password)
+            .name("password.change");
+        r.get("/account/confirm-password", account::confirm_page)
+            .name("password.confirm");
+        r.post("/account/confirm-password", account::confirm)
+            .name("password.confirm.store");
+        r.delete("/account/sessions", account::end_other_sessions)
+            .name("sessions.destroy-others");
+        r.delete("/account/sessions/{session}", account::end_session)
+            .name("sessions.destroy");
+    });
 }
 
 /// Build the routes with every layer: client IP, request id and tracing, security
@@ -54,6 +100,7 @@ pub fn build(app: App) -> Result<Routes, AppError> {
     // ponytail: no root template or Vite assets until the frontend lands (floor 6); Inertia
     // visits (JSON) work, a plain browser visit gets the toolkit's bare page.
     r.layer(inertia::layer());
+    r.layer(auth_layer(&app)?);
 
     register(&mut r);
     // Router layers don't wrap the fallback, so it gets its own copy.
@@ -64,6 +111,19 @@ pub fn build(app: App) -> Result<Routes, AppError> {
             .service_fn(not_found),
     );
     Ok(r.build(app)?)
+}
+
+/// Who is signed in: session, "remember me" cookie, email verification, and login
+/// throttling from `[rate_limits] login`.
+fn auth_layer(app: &App) -> Result<auth::AuthLayer<UserStore>, AppError> {
+    let mut layer = auth::layer(UserStore { db: app.db.clone() })
+        .secure(app.cfg.server.secure_cookies)
+        .remember(app.cfg.cookie_codec()?)
+        .verification();
+    if let Some(limiter) = app.limits.standalone(Feature::Login) {
+        layer = layer.throttle(limiter);
+    }
+    Ok(layer)
 }
 
 async fn not_found(_: Request<route::Body>) -> Result<route::http::Response<route::Body>, Infallible> {

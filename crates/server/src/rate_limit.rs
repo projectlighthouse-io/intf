@@ -213,6 +213,7 @@ pub struct Subject<'a> {
 #[derive(Clone)]
 pub struct RateLimiter {
     limits: Arc<HashMap<Feature, (KeySpec, Limiter<SlidingWindow>)>>,
+    windows: Arc<HashMap<Feature, (u64, Duration)>>,
 }
 
 impl RateLimiter {
@@ -231,9 +232,19 @@ impl RateLimiter {
                 )
             })
             .collect();
+        let windows = cfg.iter().map(|(&f, l)| (f, (l.max, l.per.duration()))).collect();
         Ok(Self {
             limits: Arc::new(limits),
+            windows: Arc::new(windows),
         })
+    }
+
+    /// A limiter with `feature`'s window and max, for a toolkit crate that counts and keys
+    /// hits itself (login: email and IP; two-factor: user and IP). Its `by` is not used.
+    pub fn standalone(&self, feature: Feature) -> Option<Limiter<SlidingWindow>> {
+        self.windows
+            .get(&feature)
+            .map(|&(max, window)| Limiter::memory(SlidingWindow::new(max, window)))
     }
 
     /// Count one hit of `feature` for `who`. Over the limit:

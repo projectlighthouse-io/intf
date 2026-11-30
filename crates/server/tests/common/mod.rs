@@ -30,6 +30,7 @@ pub fn config() -> Config {
             trusted_proxies: vec![],
             secure_cookies: true,
         },
+        accounts: Default::default(),
         session: session::Config::default(),
         database: DatabaseConfig {
             url: "sqlite::memory:".into(),
@@ -94,7 +95,44 @@ impl Res {
     }
 }
 
+/// The first link in the last mail to `to`.
+pub fn link_in_last_mail(t: &TestApp, to: &str) -> String {
+    let mail = t
+        .mail
+        .sent()
+        .into_iter()
+        .rev()
+        .find(|m| m.to == to)
+        .unwrap_or_else(|| panic!("no mail to {to}"));
+    let start = mail.text.find("http").expect("a link");
+    let rest = &mail.text[start..];
+    let end = rest.find([')', ' ', '\n']).unwrap_or(rest.len());
+    rest[..end].to_owned()
+}
+
+/// The path (and query) of an absolute link.
+pub fn path_of(link: &str) -> String {
+    let after_scheme = link.split_once("://").map_or(link, |(_, rest)| rest);
+    after_scheme
+        .find('/')
+        .map_or("/".to_owned(), |i| after_scheme[i..].to_owned())
+}
+
+pub const PASSWORD: &str = "correct horse battery";
+
 impl TestApp {
+    /// Register Sam (the first account) and stay signed in.
+    pub async fn register_sam(&self) -> Res {
+        let res = self
+            .post(
+                "/register",
+                serde_json::json!({ "name": "Sam", "email": "sam@example.com", "password": PASSWORD, "terms": true }),
+            )
+            .await;
+        assert!(res.status.is_redirection(), "register: {} {}", res.status, res.text());
+        res
+    }
+
     pub async fn new() -> Self {
         Self::with(|_| {}).await
     }
@@ -141,6 +179,11 @@ impl TestApp {
         self.send("POST", path, Some(json), true).await
     }
 
+    /// A JSON API-style post (no Inertia header): validation failures are a 422 body.
+    pub async fn post_json(&self, path: &str, json: serde_json::Value) -> Res {
+        self.send("POST", path, Some(json), false).await
+    }
+
     /// Any method, as an Inertia request with the CSRF token.
     pub async fn request(&self, method: &str, path: &str, json: Option<serde_json::Value>) -> Res {
         self.send(method, path, json, true).await
@@ -166,6 +209,8 @@ impl TestApp {
         }
         if inertia {
             req = req.header("x-inertia", "true");
+        } else {
+            req = req.header(header::ACCEPT, "application/json");
         }
         let body = match json {
             Some(v) => {

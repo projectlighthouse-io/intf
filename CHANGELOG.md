@@ -35,6 +35,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and `df`).
 - "Back online" says how long the machine was offline, counted from its last heartbeat.
 - `config/tunnel.toml` (`APP_ENV=tunnel`): the panel behind a cloudflared quick tunnel.
+- Machines report swap and uptime (boot time); the machine page shows both.
+- The overview, network map and machine pages refresh their live data every 10 s.
+- Ping shows each reply as it arrives.
+- The pool's activity shows the team's sign-ins, sign-outs, two-factor, passkey and API token events
+  (under Security). Signing out is logged.
+- `intf serve` refuses to start while migrations are pending.
 
 ### Changed
 
@@ -45,6 +51,26 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Metrics a machine doesn't report show "—" instead of 0.
 - The Terminal button and palette entry are hidden from team members.
 - Back from a join result no longer bounces forward to it.
+- Only the hub listens on the pool's fixed WireGuard port; other machines keep whatever port they got, so
+  another program on 51820 (e.g. OrbStack forwarding a VM's) doesn't block them.
+- CPU shows to two decimals under 1% and one under 10%; charts average an hour into 24 points and rest
+  on a shared floor with the disk bar.
+- Add machine starts over (new command, empty form) once a join's result has been shown.
+- The install command allows terminals for the user who runs it (`INTF_TERMINAL_USERS=$(whoami)`).
+- A removed machine's links no longer show.
+- After a panel restart, machines aren't marked offline for the panel's own downtime.
+
+### Fixed
+
+- macOS: the agent addressed `wireguard-go`'s interface by an alias `wg` doesn't know, and started a new
+  `wireguard-go` on every config change.
+- macOS `sh` under sudo misread `install.sh` (non-ASCII text).
+- A failed WireGuard start after joining no longer loses the agent's identity.
+- Web terminals showed no output (binary frames read as an empty Blob).
+- Ping results never appeared, and the source dropdown went blank after a ping.
+- The machine page's details overflowed their card; peer notes and byte counts were wrong on spokes.
+- Backup codes overflowed their notice; icon dots didn't draw.
+- A terminal's end was logged twice.
 - Web terminals are for team owners and admins only.
 - Logs are coloured only when written to a terminal.
 - Every element sizes with `border-box`, which fixes the account menu overflowing.

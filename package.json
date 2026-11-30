@@ -1,0 +1,17 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@inertiajs/vue3": "^3.11.0",
+    "vue": "^3.5.0",
+    "@xterm/xterm": "^5.5.0",
+    "@xterm/addon-fit": "^0.10.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.0",
+    "vitest": "^4.1.12",
+    "vue-tsc": "^3.3.14"
+  }
+}

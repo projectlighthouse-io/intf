@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>intf preview</title>
+    <style>
+      .preview-bar {
+        position: fixed;
+        left: 12px;
+        bottom: 12px;
+        z-index: 50;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px;
+        background: #151715;
+        color: #fff;
+        border-radius: 8px;
+        font: 12px/1 Geist, system-ui, sans-serif;
+        box-shadow: 0 8px 24px -8px rgba(21, 23, 21, 0.4);
+      }
+      .preview-bar button,
+      .preview-bar a {
+        border: 0;
+        background: transparent;
+        color: #fff;
+        font: inherit;
+        padding: 6px 8px;
+        border-radius: 5px;
+        cursor: pointer;
+        text-decoration: none;
+      }
+      .preview-bar button:hover,
+      .preview-bar a:hover {
+        background: rgba(255, 255, 255, 0.12);
+      }
+      .preview-bar span {
+        padding: 6px 8px;
+        color: #cfe9e2;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/resources/js/preview.ts"></script>
+  </body>
+</html>

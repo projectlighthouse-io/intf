@@ -1,0 +1,473 @@
+<script setup lang="ts">
+/**
+ * One machine: health, resources, mesh peers, recent agent log and details.
+ * `open` lets the server deep-link a dialog: /machines/{uuid}/edit renders this page with the edit dialog open.
+ */
+import { router } from '@inertiajs/vue3'
+import { computed, ref } from 'vue'
+import AppLayout from '../../layouts/AppLayout.vue'
+import Breadcrumbs from '../../components/Breadcrumbs.vue'
+import Button from '../../components/Button.vue'
+import EditMachineDialog from '../../components/EditMachineDialog.vue'
+import Icon from '../../components/Icon.vue'
+import IconTile from '../../components/IconTile.vue'
+import LogPanel from '../../components/LogPanel.vue'
+import Meter from '../../components/Meter.vue'
+import Pill from '../../components/Pill.vue'
+import PingPopover, { type PingRun } from '../../components/PingPopover.vue'
+import RemoveMachineDialog from '../../components/RemoveMachineDialog.vue'
+import Sparkline from '../../components/Sparkline.vue'
+import StatusDot from '../../components/StatusDot.vue'
+import { ago, bytes, gb, percent, uptime } from '../../lib/format'
+import { kindNoun } from '../../lib/join'
+import { kindIcon, statusLabel, statusTone } from '../../lib/machines'
+import { useFeatures } from '../../lib/shared'
+import type { LogLine } from '../../types/join'
+import type { MachineDetail, PeerRow, Resources } from '../../types/models'
+
+type Dialog = 'edit' | 'remove' | 'ping'
+
+const props = defineProps<{
+  pool: { uuid: string; name: string; slug: string }
+  machine: MachineDetail
+  resources: Resources
+  peers: PeerRow[]
+  log: { first_line: number; lines: LogLine[] }
+  updates: { security: number; window: string } | null
+  ping: PingRun | null
+  ping_sources: Array<{ value: string; label: string }>
+  open: Dialog | null
+}>()
+
+const features = useFeatures()
+const dialog = ref<Dialog | null>(props.open)
+const base = computed(() => `/pools/${props.pool.uuid}`)
+const url = computed(() => `${base.value}/machines/${props.machine.uuid}`)
+const m = computed(() => props.machine)
+const r = computed(() => props.resources)
+
+function close() {
+  dialog.value = null
+  // Drop /edit, /remove or /ping from the address so a reload doesn't reopen it.
+  if (props.open) router.replace({ url: url.value, preserveState: true, preserveScroll: true })
+}
+
+function peerNote(p: PeerRow): string {
+  switch (p.relation) {
+    case 'connects_out':
+      return `${kindNoun(m.value.kind)} connects out${p.keepalive_secs ? ` · keepalive ${p.keepalive_secs}s` : ''}`
+    case 'same_network':
+      return 'Same home network'
+    case 'via_hub':
+      return 'Through the hub'
+    case 'relayed':
+      return 'Through a relay'
+  }
+}
+</script>
+
+<template>
+  <AppLayout :title="m.name" :pool="pool.uuid" tab="machines">
+    <Breadcrumbs :items="[{ label: pool.name, href: base }, { label: m.name }]" />
+
+    <section class="card head">
+      <div class="who">
+        <IconTile :icon="kindIcon(m.kind)" />
+        <div class="who-text">
+          <div class="title-line">
+            <h1>{{ m.name }}</h1>
+            <span class="status"><StatusDot :tone="statusTone(m.status)" />{{ statusLabel(m.status) }}</span>
+          </div>
+          <p class="muted">
+            {{ m.hardware }} · {{ gb(m.memory_total_bytes) }} GB<template v-if="m.location"> · {{ m.location }}</template> ·
+            <span class="mono addr">{{ m.mesh_ip }}</span><template v-if="m.uptime_seconds !== null"> · up {{ uptime(m.uptime_seconds) }}</template>
+          </p>
+        </div>
+      </div>
+      <div class="actions">
+        <Button variant="secondary" :href="`${url}/terminal`"><Icon name="terminal" :size="14" />Terminal</Button>
+        <Button variant="secondary" :href="`${url}/ping`" in-place @click="dialog = 'ping'"><Icon name="ping" :size="14" />Ping</Button>
+        <Button v-if="features.updates">Run updates</Button>
+        <Button variant="secondary" square aria-label="More machine actions"><Icon name="more" /></Button>
+      </div>
+    </section>
+
+    <div class="columns">
+      <div class="main">
+        <section class="card">
+          <div class="section-head">
+            <h2>Resources</h2>
+            <span class="muted small">Last 1 hour</span>
+          </div>
+          <div class="resources">
+            <div class="res">
+              <div class="lbl">CPU</div>
+              <div class="big">{{ r.cpu.pct }}%</div>
+              <Sparkline :values="r.cpu.series" class="spark" />
+              <div class="note">{{ r.cpu.cores }} cores · load {{ r.cpu.load_1m.toFixed(2) }}</div>
+            </div>
+            <div class="res">
+              <div class="lbl">Memory</div>
+              <div class="big">{{ gb(r.memory.used_bytes) }} <span class="unit">/ {{ gb(r.memory.total_bytes) }} GB</span></div>
+              <Sparkline :values="r.memory.series" class="spark" />
+              <div class="note">{{ percent(r.memory.used_bytes, r.memory.total_bytes) }}% · swap {{ Math.round(r.memory.swap_used_bytes / 1e6) }} MB</div>
+            </div>
+            <div class="res">
+              <div class="lbl">Disk</div>
+              <div class="big">{{ gb(r.disk.used_bytes) }} <span class="unit">/ {{ gb(r.disk.total_bytes) }} GB</span></div>
+              <Meter :value="percent(r.disk.used_bytes, r.disk.total_bytes)" class="disk-bar" />
+              <div class="note">
+                <template v-if="r.disk.smart_ok !== null">SMART {{ r.disk.smart_ok ? 'OK' : 'warning' }} · </template>{{ percent(r.disk.used_bytes, r.disk.total_bytes) }}%
+              </div>
+            </div>
+            <div v-if="r.temperature" class="res">
+              <div class="lbl">Temperature</div>
+              <div class="big">{{ r.temperature.celsius }} °C</div>
+              <Sparkline :values="r.temperature.series" class="spark" />
+              <div class="note">{{ r.temperature.throttled ? 'Throttling' : 'No throttling' }}</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>Mesh peers</h2>
+            <span class="muted small">WireGuard · interface <span class="mono">intf0</span></span>
+          </div>
+          <div class="peers">
+            <div v-for="p in peers" :key="p.name" class="peer hover-tint" :class="{ hub: p.is_hub }">
+              <div class="peer-who">
+                <div class="peer-name">
+                  <span class="strong">{{ p.name }}</span>
+                  <span class="mono peer-ip">{{ p.mesh_ip }}</span>
+                  <Pill v-if="p.is_hub" tone="accent" class="plain">hub</Pill>
+                  <Pill v-else>{{ p.path === 'via_hub' ? 'via hub' : p.path }}</Pill>
+                </div>
+                <div class="muted small peer-note">
+                  {{ peerNote(p) }}<template v-if="p.endpoint"> · endpoint <span class="mono endpoint">{{ p.endpoint }}</span></template>
+                </div>
+              </div>
+              <div class="peer-stats">
+                <span class="mono muted">↑ {{ bytes(p.tx_bytes) }} ↓ {{ bytes(p.rx_bytes) }}</span>
+                <span v-if="p.last_handshake_at" class="handshake">
+                  <StatusDot :live="p.is_hub" />handshake {{ ago(p.last_handshake_at) }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>Agent log</h2>
+            <a :href="`${url}/log`" class="muted small">Open full log</a>
+          </div>
+          <LogPanel :lines="log.lines" :first-number="log.first_line" />
+        </section>
+      </div>
+
+      <aside class="card side">
+        <div class="section-head">
+          <h2>Details</h2>
+          <a :href="`${url}/edit`" class="muted small" @click.prevent="dialog = 'edit'">Edit</a>
+        </div>
+        <dl>
+          <dt>Mesh IP</dt><dd class="mono">{{ m.mesh_ip }}</dd>
+          <dt>Hostname</dt><dd class="mono">{{ m.hostname }}</dd>
+          <template v-if="m.seen_from"><dt>Seen from</dt><dd class="mono">{{ m.seen_from }}<template v-if="m.behind_nat"> · NAT</template></dd></template>
+          <dt>Public key</dt><dd class="mono">{{ m.public_key }}</dd>
+          <dt>Arch</dt><dd>{{ m.arch }}</dd>
+          <dt>OS</dt><dd>{{ m.os }} · <span class="mono">{{ m.kernel }}</span></dd>
+          <template v-if="features.updates && updates"><dt>Updates</dt><dd>{{ updates.security }} security · {{ updates.window }}</dd></template>
+          <dt>Agent</dt><dd class="mono">{{ m.agent_version }}</dd>
+          <dt class="last">Labels</dt>
+          <dd class="last labels"><Pill v-for="l in m.labels" :key="l">{{ l }}</Pill></dd>
+        </dl>
+        <div class="retire">
+          <div class="muted small">Retire this machine</div>
+          <div class="retire-actions">
+            <Button v-if="features.apps" variant="secondary" size="md">Drain apps</Button>
+            <Button variant="secondary" size="md" danger @click="dialog = 'remove'">Remove from pool…</Button>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <template #overlay>
+      <EditMachineDialog v-if="dialog === 'edit'" :machine="m" :pool-slug="pool.slug" :action="url" @close="close" />
+      <RemoveMachineDialog
+        v-if="dialog === 'remove'"
+        :machine="m"
+        :pool-name="pool.name"
+        :peers="peers.map((p) => p.name)"
+        :action="url"
+        @close="close"
+      />
+      <PingPopover
+        v-if="dialog === 'ping'"
+        :target="m"
+        :sources="ping_sources"
+        :run="ping"
+        :action="`${url}/pings`"
+        @close="close"
+      />
+    </template>
+  </AppLayout>
+</template>
+
+<style scoped>
+.card {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.head {
+  padding: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.who-text {
+  min-width: 0;
+}
+
+.title-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.who p {
+  margin-top: 2px;
+}
+
+.addr {
+  font-size: 13px;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  align-items: flex-start;
+}
+
+.main {
+  flex: 999 1 560px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.side {
+  flex: 1 1 300px;
+}
+
+.section-head {
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+h2 {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.small {
+  font-size: 13px;
+}
+
+.resources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+.res {
+  padding: 18px 24px;
+  box-shadow: 1px 0 0 var(--line);
+}
+
+.res:last-child {
+  box-shadow: none;
+}
+
+.big {
+  margin-top: 6px;
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.unit {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.spark {
+  margin-top: 6px;
+}
+
+.disk-bar {
+  margin: 18px 0 10px;
+}
+
+.note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.peers {
+  padding: 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.peer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.peer.hub {
+  border: 1.5px solid var(--accent);
+  box-shadow: 0 0 0 4px rgba(77, 182, 160, 0.1);
+}
+
+.peer-who {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.peer-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.strong {
+  font-weight: 500;
+}
+
+.peer-ip {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.plain {
+  background: none;
+}
+
+.peer-note {
+  margin-top: 2px;
+}
+
+.endpoint {
+  font-size: 12px;
+}
+
+.peer-stats {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+
+.handshake {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+dl {
+  margin: 0;
+  padding: 8px 24px 16px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  font-size: 13px;
+}
+
+dt {
+  padding: 8px 0;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+
+dd {
+  margin: 0;
+  padding: 8px 0 8px 16px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+
+.last {
+  border-bottom: 0;
+}
+
+.labels {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.retire {
+  border-top: 1px solid var(--line);
+  padding: 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.retire-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+</style>

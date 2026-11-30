@@ -1,0 +1,10 @@
+{
+  "nodeModulesDir": "auto",
+  "tasks": {
+    "dev": "deno run -A npm:vite",
+    "build": "deno run -A npm:vite build",
+    "preview": "deno run -A npm:vite --open /preview.html",
+    "check": "deno run -A npm:vue-tsc --noEmit",
+    "test": "deno run -A npm:vitest run"
+  }
+}

@@ -2,7 +2,7 @@
 CARGO ?= cargo
 DB    ?= storage/intf.db
 
-.PHONY: dev fmt fmt-check lint test check migrate db-reset fe-dev fe-test fe-build
+.PHONY: dev fmt fmt-check lint test check migrate db-reset fe-install fe-dev fe-preview fe-check fe-test fe-build
 
 dev: ## Run the control plane
 	APP_ENV=$${APP_ENV:-development} $(CARGO) run --bin intf -- serve
@@ -28,6 +28,24 @@ db-reset:
 	rm -f $(DB) $(DB)-wal $(DB)-shm
 	$(MAKE) migrate
 
-# Frontend lands in floor 6 (Deno version pinned in .dvmrc).
-fe-dev fe-test fe-build:
-	@echo "$@: frontend arrives in floor 6" >&2; exit 1
+# Frontend: Vue + Inertia through Deno (version pinned in .dvmrc); no separate Node.
+fe-install:
+	deno install
+
+# Vite dev server; `make dev` in another terminal picks it up through public/hot.
+fe-dev: fe-install
+	deno task dev
+
+# Every page with sample data, no backend.
+fe-preview: fe-install
+	deno task preview
+
+fe-check: fe-install
+	deno task check
+
+fe-test: fe-install
+	deno task test
+
+# public/build and its manifest, which the server reads.
+fe-build: fe-install
+	deno task build

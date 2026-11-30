@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <!-- The Rust server fills these: page title, and the CSS/JS from public/build/.vite/manifest.json. -->
+    <title>{{ title }} · intf</title>
+    {{ vite_assets }}
+  </head>
+  <body>
+    <!-- data-page is the Inertia page object as HTML-escaped JSON: component, props, url, version. -->
+    <div id="app" data-page="{{ page_json }}"></div>
+  </body>
+</html>

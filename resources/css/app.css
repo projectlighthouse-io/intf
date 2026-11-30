@@ -1,0 +1,137 @@
+/*
+ * intf design values and base styles. Components keep their own layout in scoped styles;
+ * anything shared by many components lives here.
+ */
+
+@font-face {
+  font-family: 'Geist';
+  src: url('../fonts/Geist-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('../fonts/GeistMono-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --ink: #151715;
+  --ink-hover: #2c2f2c;
+  --logo-ink: #0b0c0b;
+  --logo-f: #9a9d98;
+  --muted: #6b6f6b;
+  --faint: #a3a6a2;
+  --line: #ececea;
+  --line-strong: #d9dad7;
+  --tint: #fafaf9;
+  --page: #f6f6f4;
+  --white: #ffffff;
+
+  --accent: #4db6a0;
+  --accent-text: #1f6b5b;
+  --accent-line: #cfe9e2;
+  --accent-soft: rgba(77, 182, 160, 0.12);
+  --logo-teal: #2f9c86;
+
+  --warn: #f79009;
+  --warn-text: #b54708;
+  --danger: #d92d20;
+  --danger-text: #b42318;
+
+  --sans: 'Geist', Inter, system-ui, sans-serif;
+  --mono: 'Geist Mono', ui-monospace, monospace;
+
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 10px;
+  --content: 1200px;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  font-family: var(--sans);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Text helpers used across pages. */
+.mono {
+  font-family: var(--mono);
+}
+
+.lbl {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* Hover backgrounds shared by rows and secondary buttons. */
+.hover-tint {
+  transition: background 120ms;
+}
+
+.hover-tint:hover {
+  background: var(--tint);
+}
+
+/* The only motion allowed: a soft pulse on live status dots. */
+@keyframes pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(77, 182, 160, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(77, 182, 160, 0);
+  }
+}
+
+.live {
+  animation: pulse 2.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+@media (max-width: 640px) {
+  .hide-sm {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live {
+    animation: none;
+  }
+}

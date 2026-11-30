@@ -17,6 +17,7 @@ crypt = { workspace = true }
 db = { workspace = true, features = ["sqlite", "configured"] }
 mail = { workspace = true, features = ["configured"] }
 route = { workspace = true, features = ["server", "command"] }
+throttle = { workspace = true }
 
 clap = { workspace = true }
 serde = { workspace = true }

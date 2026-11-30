@@ -28,7 +28,7 @@ async fn run() -> Result<(), AppError> {
     telemetry::init(&cfg.logging)?;
 
     let db = database::connect(&cfg.database).await?;
-    let app = App::new(cfg, db);
+    let app = App::new(cfg, db)?;
 
     let router = routes::build(app.clone())?;
     commands::register(&router).run(app, std::env::args()).await;

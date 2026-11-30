@@ -1,9 +1,19 @@
 //! Rate limits per feature (login, join, ping, ...), not per route: one feature can be
 //! reached from several routes and must share one budget.
 
-use std::{collections::BTreeMap, fmt, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+    fmt::Write as _,
+    net::IpAddr,
+    sync::Arc,
+    time::Duration,
+};
 
 use serde::Deserialize;
+use throttle::{Limiter, SlidingWindow};
+
+use crate::error::AppError;
 
 /// A rate-limited feature. The config key is the snake_case name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -178,6 +188,101 @@ pub fn check(limits: &RateLimits) -> Result<(), String> {
     }
 }
 
+/// Who a hit counts against. Fill in what the request has; a limit whose `by` needs a
+/// part that is missing fails loudly rather than skipping the limit.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Subject<'a> {
+    /// Client IP.
+    pub ip: Option<IpAddr>,
+    /// Email from the form, as typed. Case-folded before counting.
+    pub email: Option<&'a str>,
+    /// Signed-in user id.
+    pub user: Option<i64>,
+    /// Agent machine id.
+    pub machine: Option<i64>,
+    /// API token id.
+    pub token: Option<i64>,
+}
+
+/// Every feature's limiter, built from `[rate_limits]`. Cheap to clone.
+///
+/// Sliding windows: a fixed window lets `2 * max` through across a boundary, too loose
+/// for login and 2FA.
+// ponytail: in-memory store, so limits are per process and reset on restart. Switch to
+// throttle's SqliteStore if intf ever runs more than one server process.
+#[derive(Clone)]
+pub struct RateLimiter {
+    limits: Arc<HashMap<Feature, (KeySpec, Limiter<SlidingWindow>)>>,
+}
+
+impl RateLimiter {
+    /// Build a limiter per feature. Fails like [`check`] on missing or zero limits.
+    pub fn new(cfg: &RateLimits) -> Result<Self, AppError> {
+        check(cfg).map_err(AppError::Config)?;
+        let limits = cfg
+            .iter()
+            .map(|(&f, l)| {
+                (
+                    f,
+                    (
+                        l.by.clone(),
+                        Limiter::memory(SlidingWindow::new(l.max, l.per.duration())),
+                    ),
+                )
+            })
+            .collect();
+        Ok(Self {
+            limits: Arc::new(limits),
+        })
+    }
+
+    /// Count one hit of `feature` for `who`. Over the limit:
+    /// [`AppError::TooManyRequests`], which answers `429` with `Retry-After`.
+    pub async fn hit(&self, feature: Feature, who: &Subject<'_>) -> Result<(), AppError> {
+        let (by, limiter) = self
+            .limits
+            .get(&feature)
+            .ok_or_else(|| AppError::RateLimit(format!("no limiter for {feature}")))?;
+        let key = key(feature, by, who)?;
+        let decision = limiter
+            .hit(&key)
+            .await
+            .map_err(|e| AppError::RateLimit(format!("{feature}: {e}")))?;
+        if decision.allowed {
+            Ok(())
+        } else {
+            tracing::warn!(%feature, "rate limited");
+            Err(AppError::TooManyRequests {
+                retry_after: decision.retry_after,
+            })
+        }
+    }
+}
+
+/// `login:ip=10.0.0.1|email=ada@example.com`. Parts in config order.
+fn key(feature: Feature, by: &KeySpec, who: &Subject<'_>) -> Result<String, AppError> {
+    let missing = |part: &str| AppError::RateLimit(format!("{feature} is limited by {part}, but the request has none"));
+    let mut key = feature.as_str().to_owned();
+    for (i, part) in by.parts().iter().enumerate() {
+        let sep = if i == 0 { ':' } else { '|' };
+        // Writing to a String cannot fail.
+        let _ = match part {
+            KeyPart::Ip => write!(key, "{sep}ip={}", who.ip.ok_or_else(|| missing("ip"))?),
+            KeyPart::Email => {
+                write!(
+                    key,
+                    "{sep}email={}",
+                    who.email.ok_or_else(|| missing("email"))?.trim().to_lowercase()
+                )
+            }
+            KeyPart::User => write!(key, "{sep}user={}", who.user.ok_or_else(|| missing("user"))?),
+            KeyPart::Machine => write!(key, "{sep}machine={}", who.machine.ok_or_else(|| missing("machine"))?),
+            KeyPart::Token => write!(key, "{sep}token={}", who.token.ok_or_else(|| missing("token"))?),
+        };
+    }
+    Ok(key)
+}
+
 #[cfg(test)]
 mod tests {
     use serde::de::IntoDeserializer;
@@ -202,6 +307,86 @@ mod tests {
 
         limits.remove(&Feature::Api);
         assert!(check(&limits).expect_err("missing api").contains("api"));
+    }
+
+    fn limiter(max: u64, by: &str) -> RateLimiter {
+        let cfg: RateLimits = Feature::ALL
+            .iter()
+            .map(|&f| {
+                (
+                    f,
+                    RateLimit {
+                        per: Per::Minute,
+                        max,
+                        by: KeySpec::try_from(by.to_owned()).expect("spec"),
+                    },
+                )
+            })
+            .collect();
+        RateLimiter::new(&cfg).expect("limiter")
+    }
+
+    fn ip(last: u8) -> Option<IpAddr> {
+        Some(IpAddr::from([10, 0, 0, last]))
+    }
+
+    #[tokio::test]
+    async fn denies_after_max_hits_with_retry_after() {
+        let l = limiter(2, "ip");
+        let who = Subject {
+            ip: ip(1),
+            ..Subject::default()
+        };
+        l.hit(Feature::Join, &who).await.expect("1st");
+        l.hit(Feature::Join, &who).await.expect("2nd");
+        match l.hit(Feature::Join, &who).await {
+            Err(AppError::TooManyRequests { retry_after }) => assert!(retry_after > Duration::ZERO),
+            other => panic!("expected 429, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn keys_and_features_are_counted_apart() {
+        let l = limiter(1, "ip");
+        let a = Subject {
+            ip: ip(1),
+            ..Subject::default()
+        };
+        let b = Subject {
+            ip: ip(2),
+            ..Subject::default()
+        };
+        l.hit(Feature::Join, &a).await.expect("a");
+        l.hit(Feature::Join, &b).await.expect("other ip");
+        l.hit(Feature::Ping, &a).await.expect("other feature");
+        assert!(l.hit(Feature::Join, &a).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn email_is_case_folded() {
+        let l = limiter(1, "ip+email");
+        let who = |email| Subject {
+            ip: ip(1),
+            email: Some(email),
+            ..Subject::default()
+        };
+        l.hit(Feature::Login, &who("Ada@Example.com")).await.expect("first");
+        assert!(l.hit(Feature::Login, &who(" ada@example.com")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn missing_key_part_is_an_error_not_a_pass() {
+        let l = limiter(5, "ip+email");
+        let err = l
+            .hit(
+                Feature::Login,
+                &Subject {
+                    ip: ip(1),
+                    ..Subject::default()
+                },
+            )
+            .await;
+        assert!(matches!(err, Err(AppError::RateLimit(m)) if m.contains("email")));
     }
 
     #[test]

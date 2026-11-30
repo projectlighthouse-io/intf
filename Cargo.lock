@@ -1674,6 +1674,7 @@ dependencies = [
  "serde",
  "sqlx",
  "thiserror",
+ "throttle",
  "tokio",
  "tower",
  "tracing",
@@ -2062,6 +2063,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
 dependencies = [
  "cfg-if",
+]
+
+[[package]]
+name = "throttle"
+version = "0.1.1"
+source = "git+https://github.com/projectlighthouse-io/toolkit?rev=90abce6#90abce650b3663c34d0922a3e4b6f697075d9b67"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]

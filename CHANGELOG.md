@@ -9,6 +9,25 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Every page bound to real data: shared props (user, team, pools, commit, panel host,
+  command palette), pool overview (capacity, mesh health, machines, links, offline
+  machines), network map, and the activity feed with filters and "load older".
+- Add machine: a one-time install command per page, labels set from the page, live join
+  progress, and joined / join-failed pages with retry and dismiss.
+- `GET /install.sh`: installs the agent from the panel, joins, and runs it under systemd
+  (Linux, Raspberry Pi) or launchd (macOS).
+- macOS WireGuard driver (`--driver macos`), using `wireguard-go` and `wg`.
+- 403, 404 and 500 responses render the error page, with the same status.
+- The UI's prop types in `resources/js/types/` are generated from the Rust structs with
+  ts-rs (`make types`).
+- A README.
+
+### Changed
+
+- Web terminals are for team owners and admins only.
+- Join tokens, agent credentials and terminal data print as `[redacted]` in debug output;
+  every agent message, in both directions, is traced.
+
 - Cargo workspace with `server`, `domain`, `store`, `wg` and `agent` crates, built on the
   toolkit pinned to a single commit.
 - Pinned Rust toolchain, rustfmt config, workspace lints (`unsafe_code` forbidden) and a

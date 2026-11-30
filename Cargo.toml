@@ -25,6 +25,7 @@ inertia = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90ab
 securecookie = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 session = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 validate = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
+teams = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 throttle = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 
 clap = { version = "4", features = ["derive"] }

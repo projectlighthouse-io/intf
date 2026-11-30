@@ -12,7 +12,7 @@ use tower::{
 };
 
 use crate::{
-    client_ip,
+    access, client_ip,
     error::AppError,
     handlers,
     middleware::{self, TraceLayer},
@@ -23,7 +23,7 @@ use crate::{
 
 /// Every route in one place.
 pub fn register(r: &mut Router<App>) {
-    use handlers::{account, accounts, passkeys, two_factor};
+    use handlers::{account, accounts, passkeys, teams, two_factor};
 
     r.get("/up", handlers::up).name("up");
     r.get("/", handlers::home).name("home");
@@ -63,6 +63,10 @@ pub fn register(r: &mut Router<App>) {
         r.post("/account/confirm-password", account::confirm).name("password.confirm.store");
         r.delete("/account/sessions", account::end_other_sessions).name("sessions.destroy-others");
         r.delete("/account/sessions/{session}", account::end_session).name("sessions.destroy");
+        r.get("/teams/select", teams::select_page).name("teams.select");
+        r.get("/teams/create", teams::create_page).name("teams.create");
+        r.post("/teams", teams::store).name("teams.store");
+        r.post("/teams/{team}/switch", teams::switch).name("teams.switch");
         r.get("/account/passkeys/create", passkeys::add_page).name("passkeys.create");
         r.post("/account/passkeys/options", passkeys::add_options).name("passkeys.options");
         r.post("/account/passkeys", passkeys::add).name("passkeys.store");
@@ -104,6 +108,7 @@ pub fn build(app: App) -> Result<Routes, AppError> {
     // visits (JSON) work, a plain browser visit gets the toolkit's bare page.
     r.layer(inertia::layer());
     r.layer(auth_layer(&app)?);
+    r.layer(teams::layer(access::teams(&app.db), teams::auth_user(|u: &User| u.id)));
 
     register(&mut r);
     // Router layers don't wrap the fallback, so it gets its own copy.

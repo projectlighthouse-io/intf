@@ -3052,6 +3052,7 @@ dependencies = [
  "serde_json",
  "session",
  "sqlx",
+ "teams",
  "thiserror 2.0.21",
  "throttle",
  "tokio",
@@ -3504,6 +3505,24 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "teams"
+version = "0.2.1"
+source = "git+https://github.com/projectlighthouse-io/toolkit?rev=90abce6#90abce650b3663c34d0922a3e4b6f697075d9b67"
+dependencies = [
+ "auth",
+ "base64 0.22.1",
+ "db",
+ "getrandom 0.3.4",
+ "route",
+ "serde",
+ "session",
+ "sha2 0.10.9",
+ "sqlx",
+ "tower",
+ "tracing",
 ]
 
 [[package]]

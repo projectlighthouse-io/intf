@@ -7,6 +7,7 @@
 pub mod account;
 pub mod accounts;
 pub mod passkeys;
+pub mod teams;
 pub mod two_factor;
 
 use auth::Auth;
@@ -25,11 +26,13 @@ pub async fn up(cx: Cx<App>) -> Result<&'static str, AppError> {
     Ok("ok")
 }
 
-/// `GET /`: the account page for now; the first pool once pools exist (floor 3).
-pub async fn home(auth: Auth<User>) -> Redirect {
-    match auth.user() {
-        Some(_) => Redirect::to_route("account"),
-        None => Redirect::to_route("login"),
+/// `GET /`: signed out, the login page; without a team, the team picker; otherwise the
+/// account page for now (the current team's first pool once pools exist, floor 3).
+pub async fn home(auth: Auth<User>, current: ::teams::CurrentTeam<crate::access::TeamRole>) -> Redirect {
+    match (auth.user(), current.as_ref()) {
+        (None, _) => Redirect::to_route("login"),
+        (Some(_), None) => Redirect::to_route("teams.select"),
+        (Some(_), Some(_)) => Redirect::to_route("account"),
     }
 }
 

@@ -2,4 +2,5 @@
 
 pub mod accounts;
 pub mod passkeys;
+pub mod teams;
 pub mod two_factor;

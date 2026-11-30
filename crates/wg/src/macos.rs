@@ -36,6 +36,20 @@ impl<R: Run> MacOs<R> {
         Self { run }
     }
 
+    /// `wireguard-go` returns as soon as it forks; the interface, its name file and control
+    /// socket come a moment later. Wait for `wg` to see it (up to 5 s).
+    async fn wait_until_up(&self) -> Result<(), Error> {
+        let mut last = None;
+        for _ in 0..50 {
+            match self.run.run("wg", &["show", INTERFACE], None).await {
+                Ok(_) => return Ok(()),
+                Err(e) => last = Some(e),
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        Err(last.unwrap_or(Error::Parse("wireguard-go never came up".into())))
+    }
+
     /// The `utunN` behind `intf0`.
     async fn utun(&self) -> Result<String, Error> {
         Ok(self.run.run("cat", &[&name_file()], None).await?.trim().to_owned())
@@ -49,6 +63,7 @@ impl<R: Run> WireGuard for MacOs<R> {
             // Forks into the background once the interface is up.
             let env = format!("WG_TUN_NAME_FILE={}", name_file());
             self.run.run("env", &[&env, "wireguard-go", "utun"], None).await?;
+            self.wait_until_up().await?;
         }
         self.run.run("wg", &["syncconf", INTERFACE, "/dev/stdin"], Some(&wg_config(key, config))).await?;
 
@@ -92,9 +107,13 @@ mod tests {
     impl Run for Record {
         async fn run(&self, program: &str, args: &[&str], _stdin: Option<&str>) -> Result<String, Error> {
             let command = format!("{program} {}", args.join(" "));
-            self.log.lock().expect("lock").push(command.clone());
+            let mut log = self.log.lock().expect("lock");
+            log.push(command.clone());
+            let shows = log.iter().filter(|c| *c == "wg show intf0").count();
+            drop(log);
             match (program, args) {
-                ("wg", ["show", _]) => Err(Error::Command { command, stderr: "no such device".into() }),
+                // Down at first; up once wireguard-go has had a moment.
+                ("wg", ["show", _]) if shows < 3 => Err(Error::Command { command, stderr: "no such device".into() }),
                 ("cat", _) => Ok("utun7\n".into()),
                 ("ifconfig", [_]) => Ok("utun7: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1420\n".into()),
                 _ => Ok(String::new()),
@@ -120,6 +139,8 @@ mod tests {
                 "wg show intf0",
                 "mkdir -p /var/run/wireguard",
                 "env WG_TUN_NAME_FILE=/var/run/wireguard/intf0.name wireguard-go utun",
+                "wg show intf0",
+                "wg show intf0",
                 "wg syncconf intf0 /dev/stdin",
                 "cat /var/run/wireguard/intf0.name",
                 "ifconfig utun7",

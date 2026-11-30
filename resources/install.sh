@@ -67,8 +67,8 @@ mv /usr/local/bin/intf-agent.new /usr/local/bin/intf-agent
 mkdir -p /var/lib/intf
 chmod 0700 /var/lib/intf
 echo "Joining as $NAME..."
-# Exit 3: joined, but UDP to the hub is blocked here. Install the service anyway; the
-# machine comes online by itself once it's on a network that lets UDP through.
+# Exit 3: joined, but the mesh isn't up yet (UDP to the hub blocked, or WireGuard didn't
+# start). Install the service anyway: it keeps trying, and the machine comes online by itself.
 JOINED=0
 INTF_JOIN_TOKEN="$TOKEN" /usr/local/bin/intf-agent join --server "$SERVER" --name "$NAME" --kind "$KIND" --exit || JOINED=$?
 [ "$JOINED" -eq 0 ] || [ "$JOINED" -eq 3 ] || exit "$JOINED"
@@ -119,6 +119,6 @@ else
   echo "Joined. Start it with: sudo /usr/local/bin/intf-agent run"
 fi
 if [ "$JOINED" -eq 3 ]; then
-  echo "Installed, but UDP to the hub is blocked from this network (see above)." >&2
+  echo "Installed, but the mesh isn't up yet (see the error above). The agent keeps trying." >&2
   exit 3
 fi

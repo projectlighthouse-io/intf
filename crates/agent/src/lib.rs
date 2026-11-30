@@ -59,6 +59,15 @@ pub enum Error {
     /// The server removed this machine.
     #[error("the server removed this machine: {0}")]
     Removed(String),
+    /// Joined, but WireGuard didn't come up. The state must still be saved: the server has
+    /// the machine now, and the agent applies the config again on every connection.
+    #[error("joined, but WireGuard didn't come up: {source}. The agent keeps trying once it runs.")]
+    NotUp {
+        /// What to save.
+        state: Unsaved,
+        /// Why.
+        source: wg::Error,
+    },
     /// Joined, but WireGuard never shook hands with the hub: this network drops the UDP.
     #[error(
         "UDP to the hub is blocked: no WireGuard handshake with {hub} in {}s. This network (or a firewall) \
@@ -72,6 +81,16 @@ pub enum Error {
         /// How long it waited.
         after: Duration,
     },
+}
+
+/// A joined machine's state that still has to be saved. Debug hides it: it holds the
+/// agent's credential and private key.
+pub struct Unsaved(pub Box<State>);
+
+impl std::fmt::Debug for Unsaved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Unsaved([redacted])")
+    }
 }
 
 /// How long a new machine waits for its first handshake with the hub.
@@ -163,8 +182,12 @@ pub async fn join(opts: &JoinOptions, host: &Host) -> Result<State, Error> {
     match reply {
         proto::JoinReply::Refused { code, message, hint } => Err(Error::Refused { code, message, hint }),
         proto::JoinReply::Joined { machine, credential, config } => {
-            host.wg.apply(&key, &config).await?;
-            Ok(State { server: opts.server.clone(), machine, credential: credential.0, private_key: key.to_base64() })
+            let state =
+                State { server: opts.server.clone(), machine, credential: credential.0, private_key: key.to_base64() };
+            match host.wg.apply(&key, &config).await {
+                Ok(()) => Ok(state),
+                Err(source) => Err(Error::NotUp { state: Unsaved(Box::new(state)), source }),
+            }
         }
     }
 }

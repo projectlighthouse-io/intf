@@ -76,9 +76,12 @@ async fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
-            // install.sh still installs the service on 3: the machine joins once UDP gets through.
-            let udp_blocked = matches!(e.downcast_ref::<agent::Error>(), Some(agent::Error::UdpBlocked { .. }));
-            if udp_blocked { ExitCode::from(3) } else { ExitCode::FAILURE }
+            // 3: joined but not up yet. install.sh still installs the service, which keeps trying.
+            let not_up = matches!(
+                e.downcast_ref::<agent::Error>(),
+                Some(agent::Error::UdpBlocked { .. } | agent::Error::NotUp { .. })
+            );
+            if not_up { ExitCode::from(3) } else { ExitCode::FAILURE }
         }
     }
 }
@@ -102,7 +105,14 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let name = name.or_else(hostname).ok_or("no --name and no hostname")?;
             let opts =
                 agent::JoinOptions { server, token, name, kind: kind.into(), addresses: agent::facts::addresses() };
-            let state = agent::join(&opts, &host).await?;
+            let state = match agent::join(&opts, &host).await {
+                // The server has the machine now: keep its identity so the service can retry.
+                Err(agent::Error::NotUp { state, source }) => {
+                    agent::state::save(&cli.state_dir, &state.0)?;
+                    return Err(agent::Error::NotUp { state, source }.into());
+                }
+                joined => joined?,
+            };
             agent::state::save(&cli.state_dir, &state)?;
             tracing::info!(machine = %state.machine, "joined");
             agent::wait_for_hub(&host, agent::HUB_HANDSHAKE_WAIT).await?;

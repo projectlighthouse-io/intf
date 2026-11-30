@@ -5,7 +5,7 @@ DB    ?= storage/intf.db
 .PHONY: dev fmt fmt-check lint test check migrate db-reset fe-dev fe-test fe-build
 
 dev: ## Run the control plane
-	$(CARGO) run --bin intf -- serve
+	APP_ENV=$${APP_ENV:-development} $(CARGO) run --bin intf -- serve
 
 fmt:
 	$(CARGO) fmt --all

@@ -2,3 +2,16 @@
 
 [logging]
 filter = "env(RUST_LOG, info,server=debug,store=debug)"
+
+# Locally every request comes from 127.0.0.1, so production limits would lock you out
+# after a few tries. Limits stay on (the code path still runs), just out of the way.
+[rate_limits]
+login          = { per = "minute", max = 1000, by = "ip+email" }
+two_factor     = { per = "minute", max = 1000, by = "user" }
+register       = { per = "minute", max = 1000, by = "ip" }
+password_reset = { per = "minute", max = 1000, by = "email" }
+join           = { per = "minute", max = 1000, by = "ip" }
+agent_connect  = { per = "minute", max = 1000, by = "machine" }
+ping           = { per = "minute", max = 1000, by = "user" }
+terminal_open  = { per = "minute", max = 1000, by = "user" }
+api            = { per = "minute", max = 1000, by = "token" }

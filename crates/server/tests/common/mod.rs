@@ -29,6 +29,7 @@ pub fn config() -> Config {
             dev_origin: None,
             // Tests run in crates/server; the frontend lives at the workspace root.
             root: concat!(env!("CARGO_MANIFEST_DIR"), "/../..").into(),
+            drain_grace: Duration::from_secs(1),
         },
         accounts: Default::default(),
         socialite: Default::default(),
@@ -152,7 +153,12 @@ impl TestApp {
     pub async fn listen(&self) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
-        tokio::spawn(server::serve::serve(listener, self.routes.clone()));
+        tokio::spawn(server::serve::serve(
+            listener,
+            self.routes.clone(),
+            std::future::pending(),
+            Duration::from_secs(1),
+        ));
         format!("http://{addr}")
     }
 

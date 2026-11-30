@@ -34,6 +34,9 @@ pub struct App {
     pub two_factor: Arc<TwoFactor>,
     /// Passkey sign-in and management.
     pub passkeys: Arc<Passkeys>,
+    /// Flips to true once when the process starts draining (SIGTERM): `/health/ready` turns
+    /// 503 and agent sockets close so agents reconnect to the next instance.
+    pub draining: Arc<tokio::sync::watch::Sender<bool>>,
 }
 
 /// The app's passkey service, on SQLite.
@@ -59,7 +62,18 @@ impl App {
             mailer,
             two_factor,
             passkeys,
+            draining: Arc::new(tokio::sync::watch::channel(false).0),
         })
+    }
+
+    /// Start draining: not ready any more, agents told to go.
+    pub fn drain(&self) {
+        self.draining.send_replace(true);
+    }
+
+    /// Whether the process is draining.
+    pub fn is_draining(&self) -> bool {
+        *self.draining.borrow()
     }
 }
 

@@ -1,39 +1,61 @@
 //! The HTTP server: the toolkit's `route::serve`, plus HTTP upgrades, which agent
 //! WebSockets need (`route::serve` builds connections without them).
 
-use std::{convert::Infallible, io, net::SocketAddr, time::Duration};
+use std::{convert::Infallible, future::Future, io, net::SocketAddr, time::Duration};
 
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper_util::{
     rt::{TokioExecutor, TokioIo},
-    server::conn::auto,
+    server::{conn::auto, graceful::GracefulShutdown},
 };
 use route::{BoxError, ClientAddr, Routes, http::Request};
 use tokio::net::{TcpListener, TcpStream};
 
-/// Serve `routes` on `listener` until the process stops.
-pub async fn serve(listener: TcpListener, routes: Routes) -> io::Result<()> {
+/// Serve `routes` on `listener` until `stop` resolves, then stop accepting and give open
+/// requests up to `grace` to finish. Upgraded connections (WebSockets) are closed by
+/// their own handlers when the app drains.
+pub async fn serve(
+    listener: TcpListener,
+    routes: Routes,
+    stop: impl Future<Output = ()>,
+    grace: Duration,
+) -> io::Result<()> {
+    let graceful = GracefulShutdown::new();
+    tokio::pin!(stop);
     loop {
-        let (stream, addr) = accept(&listener).await;
+        let (stream, addr) = tokio::select! {
+            conn = accept(&listener) => conn,
+            () = &mut stop => break,
+        };
         let routes = routes.clone();
+        let svc = hyper::service::service_fn(move |req: Request<Incoming>| {
+            let routes = routes.clone();
+            async move {
+                // The body is boxed; the extensions (where hyper keeps the pending
+                // upgrade) come along.
+                let mut req = req.map(|b| b.map_err(|e| Box::new(e) as BoxError).boxed_unsync());
+                req.extensions_mut().insert(ClientAddr(addr));
+                Ok::<_, Infallible>(routes.handle(req).await)
+            }
+        });
+        let conn = auto::Builder::new(TokioExecutor::new())
+            .serve_connection_with_upgrades(TokioIo::new(stream), svc)
+            .into_owned();
+        let conn = graceful.watch(conn);
         tokio::spawn(async move {
-            let svc = hyper::service::service_fn(move |req: Request<Incoming>| {
-                let routes = routes.clone();
-                async move {
-                    // The body is boxed; the extensions (where hyper keeps the pending
-                    // upgrade) come along.
-                    let mut req = req.map(|b| b.map_err(|e| Box::new(e) as BoxError).boxed_unsync());
-                    req.extensions_mut().insert(ClientAddr(addr));
-                    Ok::<_, Infallible>(routes.handle(req).await)
-                }
-            });
-            let builder = auto::Builder::new(TokioExecutor::new());
-            if let Err(e) = builder.serve_connection_with_upgrades(TokioIo::new(stream), svc).await {
+            if let Err(e) = conn.await {
                 tracing::debug!(error = %e, "connection");
             }
         });
     }
+    drop(listener);
+    tracing::info!(grace_s = grace.as_secs(), "draining");
+    tokio::select! {
+        () = graceful.shutdown() => tracing::info!("drained"),
+        () = tokio::time::sleep(grace) => tracing::warn!("open requests still running after the grace period; stopping"),
+    }
+    Ok(())
 }
 
 /// The next connection, riding out errors the way hyper's examples do.

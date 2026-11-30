@@ -476,3 +476,29 @@ async fn add_machine_page_runs_a_join_live() {
     // macOS's sh (bash 3.2) under sudo reads a non-ASCII byte after `$NAME` as part of the name.
     assert!(script.is_ascii(), "install.sh must be plain ASCII");
 }
+
+#[tokio::test]
+async fn draining_turns_ready_off_and_sends_agents_away() {
+    let s = Setup::new().await;
+    let token = s.token(5).await;
+    let (hub_wg, _) = fake();
+    let state = agent::join(&s.opts(&token, "droplet", public()), &hub_wg).await.expect("hub");
+    let _run = s.run(state, hub_wg, public());
+    eventually("hub online", async || s.machine("droplet").await.machine.status == MachineStatus::Online).await;
+    assert_eq!(s.t.get("/health/ready").await.status, route::http::StatusCode::OK);
+
+    s.t.app.drain();
+    assert_eq!(s.t.get("/health/ready").await.status, route::http::StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(s.t.get("/health/live").await.status, route::http::StatusCode::OK, "still alive");
+    eventually("the agent was closed for the restart", async || {
+        sqlx::query_scalar::<_, String>(
+            "SELECT disconnect_reason FROM agent_connections WHERE disconnect_reason IS NOT NULL",
+        )
+        .fetch_all(s.t.app.db.pool())
+        .await
+        .expect("rows")
+        .iter()
+        .any(|r| r == "server_restart")
+    })
+    .await;
+}

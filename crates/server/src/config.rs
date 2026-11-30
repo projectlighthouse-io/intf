@@ -160,6 +160,26 @@ pub struct ServerConfig {
     /// Where `resources/` and `public/` are. Default: the working directory.
     #[serde(default = "here")]
     pub root: std::path::PathBuf,
+    /// On SIGTERM, how long open requests get to finish. Platforms wait about 30 s before
+    /// killing the process.
+    #[serde(default = "drain_grace", with = "configured::duration")]
+    pub drain_grace: Duration,
+}
+
+/// Platforms (App Platform and the like) say where to listen with `PORT`: then listen on
+/// every interface at that port. An explicit `INTF_ADDR` always wins.
+fn listen_addr(configured: SocketAddr, port: Option<&str>, explicit: bool) -> Result<SocketAddr, AppError> {
+    match port {
+        Some(port) if !explicit => {
+            let port: u16 = port.parse().map_err(|_| AppError::Config(format!("PORT: `{port}` isn't a port")))?;
+            Ok(SocketAddr::from(([0, 0, 0, 0], port)))
+        }
+        _ => Ok(configured),
+    }
+}
+
+fn drain_grace() -> Duration {
+    Duration::from_secs(25)
 }
 
 fn here() -> std::path::PathBuf {
@@ -223,7 +243,10 @@ impl Config {
     /// Load and check the config in `dir`. Fails on missing env vars, unknown keys,
     /// malformed values or an unusable `APP_KEY`, so a bad deploy stops at startup.
     pub fn load(dir: impl AsRef<Path>) -> Result<Loaded<Self>, AppError> {
-        let loaded = configured::load::<Self>(dir)?;
+        let mut loaded = configured::load::<Self>(dir)?;
+        let port = std::env::var("PORT").ok();
+        let explicit = std::env::var_os("INTF_ADDR").is_some();
+        loaded.value.server.addr = listen_addr(loaded.value.server.addr, port.as_deref(), explicit)?;
         loaded.value.check()?;
         Ok(loaded)
     }
@@ -255,4 +278,18 @@ pub struct ShowArgs {}
 pub async fn show(_: &App, _: ShowArgs) -> Result<(), AppError> {
     println!("{}", Config::load(DIR)?.listing.show());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn port_from_the_platform() {
+        let conf: SocketAddr = "127.0.0.1:3000".parse().expect("addr");
+        assert_eq!(listen_addr(conf, None, false).expect("ok"), conf);
+        assert_eq!(listen_addr(conf, Some("8080"), false).expect("ok").to_string(), "0.0.0.0:8080");
+        assert_eq!(listen_addr(conf, Some("8080"), true).expect("ok"), conf, "INTF_ADDR wins");
+        assert!(listen_addr(conf, Some("http"), false).is_err());
+    }
 }

@@ -29,14 +29,47 @@ fn serve(routes: Routes) -> impl AsyncFnOnce(&App, ServeArgs) -> Result<(), AppE
                 "the database is {pending} migration(s) behind this build: run `intf migrate` first"
             )));
         }
+        // SQLite allows one panel per file: hold its lock for as long as this process serves.
+        let _lock = crate::database::lock(&app.cfg.database)?;
         let addr = app.cfg.server.addr;
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .map_err(|e| AppError::Config(format!("server.addr {addr}: {e}")))?;
         tracing::info!(%addr, "listening");
         tokio::spawn(crate::agents::watch::run(app.clone()));
-        crate::serve::serve(listener, routes).await.map_err(|e| AppError::Config(format!("serve: {e}")))
+        let stop = {
+            let app = app.clone();
+            async move {
+                stop_signal().await;
+                tracing::info!("stop signal: draining");
+                app.drain();
+            }
+        };
+        crate::serve::serve(listener, routes, stop, app.cfg.server.drain_grace)
+            .await
+            .map_err(|e| AppError::Config(format!("serve: {e}")))
     }
+}
+
+/// SIGTERM (what platforms and systemd send) or Ctrl-C.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        let mut term = match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(error = %e, "can't listen for SIGTERM; Ctrl-C only");
+                let _ = tokio::signal::ctrl_c().await;
+                return;
+            }
+        };
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// Arguments for `migrate`.

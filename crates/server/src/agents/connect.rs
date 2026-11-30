@@ -78,9 +78,20 @@ async fn run(app: App, ip: ClientIp, machine: Machine, mut socket: WebSocket) {
 
     let first = super::join::config(&app, machine.pool_id, &machine).await;
     let mut reason = DisconnectReason::NetworkLost;
+    let mut draining = app.draining.subscribe();
+    let drained = async move {
+        // The guard wait_for returns isn't Send: drop it right here.
+        let _ = draining.wait_for(|d| *d).await.map(drop);
+    };
+    tokio::pin!(drained);
     if send(&mut socket, &proto::ServerMessage::Config(first)).await.is_ok() {
         loop {
             tokio::select! {
+                // This instance is stopping: close, and the agent reconnects to the next one.
+                () = &mut drained => {
+                    reason = DisconnectReason::ServerRestart;
+                    break;
+                }
                 incoming = socket.next() => match incoming {
                     Some(Ok(Message::Text(text))) => match serde_json::from_str::<proto::AgentMessage>(&text) {
                         Ok(msg) => handle(&app, ip, &machine, msg).await,

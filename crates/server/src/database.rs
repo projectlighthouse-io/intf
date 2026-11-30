@@ -36,6 +36,39 @@ pub async fn connect(cfg: &DatabaseConfig) -> Result<Db<Primary>, AppError> {
     Ok(Db::from_pool(pool))
 }
 
+/// While alive, this process owns the SQLite file: SQLite allows one panel per database.
+/// Released when dropped or when the process exits (the OS drops the lock).
+pub struct Lock(#[allow(dead_code)] Option<std::fs::File>);
+
+/// Take the SQLite file's lock (`<file>.lock`), or say who has it. In-memory databases
+/// have nothing to lock.
+pub fn lock(cfg: &DatabaseConfig) -> Result<Lock, AppError> {
+    let opts = SqliteConnectOptions::from_str(&cfg.url)?;
+    let file = opts.get_filename();
+    if file.as_os_str().is_empty() || file.to_string_lossy().contains(":memory:") {
+        return Ok(Lock(None));
+    }
+    let path = std::path::PathBuf::from(format!("{}.lock", file.display()));
+    let handle = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| AppError::Config(format!("database.url: {}: {e}", path.display())))?;
+    match handle.try_lock() {
+        Ok(()) => Ok(Lock(Some(handle))),
+        Err(std::fs::TryLockError::WouldBlock) => Err(AppError::Config(format!(
+            "another intf is already serving {} (it holds {}). SQLite allows one panel per database: \
+             stop the other one first, or use Postgres to run more.",
+            file.display(),
+            path.display()
+        ))),
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(AppError::Config(format!("database.url: locking {}: {e}", path.display())))
+        }
+    }
+}
+
 /// Migrations from `migrations/`, embedded at build time.
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
@@ -90,6 +123,13 @@ mod tests {
         assert!(pending(&db).await.expect("pending") > 0, "a new database has every migration to run");
         migrate(&db).await.expect("migrate");
         assert_eq!(pending(&db).await.expect("pending"), 0);
+
+        // One panel per file: a second lock is refused, and freed when the first goes.
+        let first = lock(&cfg).expect("first");
+        let err = lock(&cfg).err().expect("second refused").to_string();
+        assert!(err.contains("another intf is already serving"), "{err}");
+        drop(first);
+        lock(&cfg).expect("free again");
 
         db.pool().close().await;
         std::fs::remove_dir_all(dir).expect("cleanup");

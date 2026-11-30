@@ -6,7 +6,7 @@ use sqlx::types::Json;
 use crate::{
     ids::{JoinAttemptId, JoinAttemptUuid, JoinTokenId, JoinTokenUuid, MachineId, PoolId, UserId},
     time::Timestamp,
-    types::{AgentVersion, Cidr, Endpoint, IpAddress, Label, Secs, TokenHash, TokenPrefix},
+    types::{AgentVersion, Cidr, Endpoint, IpAddress, Label, MachineName, Secs, TokenHash, TokenPrefix},
 };
 
 /// Single machine or many.
@@ -189,6 +189,10 @@ pub enum JoinErrorCode {
     TimedOut,
     /// See [`JoinErrorKind::NoHub`].
     NoHub,
+    /// See [`JoinErrorKind::NameTaken`].
+    NameTaken,
+    /// See [`JoinErrorKind::KeyInUse`].
+    KeyInUse,
 }
 
 /// `join_attempts.last_error`: which step failed, when, and why. People see text from
@@ -251,6 +255,13 @@ pub enum JoinErrorKind {
     },
     /// The pool has no hub yet and this machine can't be one (no public IP).
     NoHub,
+    /// Another machine in the pool has this name.
+    NameTaken {
+        /// The name.
+        name: MachineName,
+    },
+    /// Another machine already uses this WireGuard key.
+    KeyInUse,
 }
 
 impl JoinErrorKind {
@@ -266,6 +277,8 @@ impl JoinErrorKind {
             Self::AgentUnsupported { .. } => JoinErrorCode::AgentUnsupported,
             Self::TimedOut { .. } => JoinErrorCode::TimedOut,
             Self::NoHub => JoinErrorCode::NoHub,
+            Self::NameTaken { .. } => JoinErrorCode::NameTaken,
+            Self::KeyInUse => JoinErrorCode::KeyInUse,
         }
     }
 
@@ -283,6 +296,8 @@ impl JoinErrorKind {
             }
             Self::TimedOut { after } => format!("No answer from the agent after {}s.", after.0),
             Self::NoHub => "The pool has no hub yet, and this machine is behind NAT.".into(),
+            Self::NameTaken { name } => format!("A machine called {name} is already in this pool."),
+            Self::KeyInUse => "Another machine already uses this WireGuard key.".into(),
         }
     }
 
@@ -299,6 +314,8 @@ impl JoinErrorKind {
             Self::AgentUnsupported { .. } => Some("Update the agent and run the install command again.".into()),
             Self::TimedOut { .. } => None,
             Self::NoHub => Some("Add a machine with a public IP first (a VPS works); it becomes the hub.".into()),
+            Self::NameTaken { .. } => Some("Pick another name with --name, or remove the old machine.".into()),
+            Self::KeyInUse => Some("Delete the agent's state file to make a new key, then join again.".into()),
         }
     }
 }

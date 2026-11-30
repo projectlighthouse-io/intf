@@ -27,6 +27,7 @@ fn serve(routes: Routes) -> impl AsyncFnOnce(&App, ServeArgs) -> Result<(), AppE
             .await
             .map_err(|e| AppError::Config(format!("server.addr {addr}: {e}")))?;
         tracing::info!(%addr, "listening");
+        tokio::spawn(crate::agents::watch::run(app.clone()));
         crate::serve::serve(listener, routes).await.map_err(|e| AppError::Config(format!("serve: {e}")))
     }
 }

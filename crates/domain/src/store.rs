@@ -69,6 +69,9 @@ pub trait PoolStore {
     /// path, after which the caller checks the user belongs to its team.
     fn find_pool(&self, uuid: PoolUuid) -> impl Future<Output = StoreResult<Option<Pool>>> + Send;
 
+    /// A live pool by internal id (e.g. a join token's pool).
+    fn pool_by_id(&self, pool: PoolId) -> impl Future<Output = StoreResult<Option<Pool>>> + Send;
+
     /// The team's live pools with machine counts, by name.
     fn pools(&self, team: TeamId) -> impl Future<Output = StoreResult<Vec<PoolSummary>>> + Send;
 

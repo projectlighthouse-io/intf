@@ -84,6 +84,14 @@ impl PoolStore for SqliteStore {
         .map_err(db)
     }
 
+    async fn pool_by_id(&self, pool: PoolId) -> StoreResult<Option<Pool>> {
+        sqlx::query_as(&format!("select {POOL} from pools where id = ? and deleted_at is null"))
+            .bind(pool)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db)
+    }
+
     async fn find_pool(&self, uuid: PoolUuid) -> StoreResult<Option<Pool>> {
         sqlx::query_as(&format!("select {POOL} from pools where uuid = ? and deleted_at is null"))
             .bind(uuid)

@@ -31,6 +31,9 @@ pub struct Config {
     /// Sign-in with GitHub or Google. A provider is on when its section is present.
     #[serde(default)]
     pub socialite: SocialConfig,
+    /// Agent timing: when a machine counts as offline, how long a join waits for its handshake.
+    #[serde(default)]
+    pub agents: AgentsConfig,
     /// Browser sessions: cookie name, lifetime, SameSite. `secure` is ignored: it comes
     /// from `server.secure_cookies`.
     #[serde(default)]
@@ -73,6 +76,31 @@ pub struct SocialConfig {
     pub github: Option<socialite::ProviderConfig>,
     /// `[socialite.google]`.
     pub google: Option<socialite::ProviderConfig>,
+}
+
+/// `[agents]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AgentsConfig {
+    /// No heartbeat for this long: offline. Agents beat every 15 seconds.
+    #[serde(with = "configured::duration")]
+    pub offline_after: Duration,
+    /// A join that hasn't seen a handshake with the hub by then has failed.
+    #[serde(with = "configured::duration")]
+    pub handshake_timeout: Duration,
+    /// How often the server checks for both.
+    #[serde(with = "configured::duration")]
+    pub check_every: Duration,
+}
+
+impl Default for AgentsConfig {
+    fn default() -> Self {
+        Self {
+            offline_after: Duration::from_secs(60),
+            handshake_timeout: Duration::from_secs(120),
+            check_every: Duration::from_secs(15),
+        }
+    }
 }
 
 /// `[server]`.

@@ -29,6 +29,7 @@ pub fn config() -> Config {
         },
         accounts: Default::default(),
         socialite: Default::default(),
+        agents: Default::default(),
         session: session::Config::default(),
         database: DatabaseConfig {
             url: "sqlite::memory:".into(),

@@ -26,6 +26,15 @@ pub fn join_token() -> Result<NewSecret, getrandom::Error> {
     Ok(NewSecret { prefix: TokenPrefix(secret[..PREFIX_LEN].to_owned()), hash: hash(&secret), secret })
 }
 
+/// A machine's agent credential: `intf_agent_` and 256 random bits. Only its hash is kept.
+pub fn agent_credential() -> Result<(String, TokenHash), getrandom::Error> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)?;
+    let secret = format!("intf_agent_{}", URL_SAFE_NO_PAD.encode(bytes));
+    let hash = hash(&secret);
+    Ok((secret, hash))
+}
+
 /// SHA-256 of a secret, as stored. A plain hash is enough: the secret has 256 random bits,
 /// so there is nothing to guess.
 pub fn hash(secret: &str) -> TokenHash {

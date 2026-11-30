@@ -26,6 +26,8 @@ pub struct App {
     pub store: store::SqliteStore,
     /// Per-feature rate limits.
     pub limits: RateLimiter,
+    /// Connected agents.
+    pub agents: crate::agents::Agents,
     /// Outgoing mail.
     pub mailer: Arc<dyn mail::Mailer>,
     /// Two-factor sign-in.
@@ -48,7 +50,16 @@ impl App {
         let two_factor = Arc::new(two_factor(&cfg, &db, &limits)?);
         let passkeys = Arc::new(passkeys(&cfg, &db, &limits)?);
         let store = store::SqliteStore::new(db.pool().clone());
-        Ok(Self { cfg: Arc::new(cfg), db, store, limits, mailer, two_factor, passkeys })
+        Ok(Self {
+            cfg: Arc::new(cfg),
+            db,
+            store,
+            limits,
+            agents: crate::agents::Agents::default(),
+            mailer,
+            two_factor,
+            passkeys,
+        })
     }
 }
 

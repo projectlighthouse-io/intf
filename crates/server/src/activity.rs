@@ -3,7 +3,7 @@
 
 use domain::{
     activity::{Activity, Actor, NewActivity},
-    ids::{PoolId, TeamId, UserId},
+    ids::{MachineId, PoolId, TeamId, UserId},
     pools::Pool,
     store::ActivityStore,
     time::Timestamp,
@@ -20,6 +20,21 @@ pub async fn record(cx: &App, team: i64, user: i64, ip: Option<ClientIp>, activi
 /// An event about a pool, in its team's log.
 pub async fn pool(cx: &App, pool: &Pool, user: i64, ip: Option<ClientIp>, activity: Activity) {
     write(cx, pool.team_id, Some(pool.id), user, ip, activity).await;
+}
+
+/// An event about a machine, by its agent or by the control plane itself.
+pub async fn machine(cx: &App, pool: &Pool, machine: MachineId, actor: Actor, activity: Activity) {
+    let event = NewActivity {
+        team_id: pool.team_id,
+        pool_id: Some(pool.id),
+        machine_id: Some(machine),
+        actor,
+        activity,
+        ip: None,
+    };
+    if let Err(e) = cx.store.record(event, Timestamp::now()).await {
+        tracing::error!(error = %e, "activity log");
+    }
 }
 
 async fn write(cx: &App, team: TeamId, pool: Option<PoolId>, user: i64, ip: Option<ClientIp>, activity: Activity) {

@@ -28,6 +28,8 @@ pub fn register(r: &mut Router<App>) {
 
     r.get("/up", handlers::up).name("up");
     r.get("/", handlers::home).name("home");
+    r.get(proto::JOIN_PATH, crate::agents::join::join).name("agent.join");
+    r.get(proto::CONNECT_PATH, crate::agents::connect::connect).name("agent.connect");
 
     // Signed-out pages. Signed-in visitors are sent home.
     r.group("", |r| {

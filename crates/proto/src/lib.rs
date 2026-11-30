@@ -1,0 +1,202 @@
+//! What the agent and the control plane say to each other. JSON over a WebSocket:
+//!
+//! - **Join** (`/agent/join`): the agent sends one [`Join`], the server answers one
+//!   [`JoinReply`] and closes. A join token goes in; a machine credential comes out.
+//! - **Connect** (`/agent/connect`, `Authorization: Bearer <credential>`): the agent sends
+//!   [`AgentMessage`]s (hello, then heartbeats); the server sends [`ServerMessage`]s
+//!   (the WireGuard config it should have, whenever it changes).
+//!
+//! Serde only, so the agent stays small: no database, no web framework.
+
+use std::net::{IpAddr, SocketAddr};
+
+use ipnet::IpNet;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Bumped on breaking changes. The server refuses agents speaking an older one.
+pub const VERSION: u32 = 1;
+
+/// Path of the join WebSocket.
+pub const JOIN_PATH: &str = "/agent/join";
+
+/// Path of the long-lived WebSocket.
+pub const CONNECT_PATH: &str = "/agent/connect";
+
+/// What kind of computer the agent runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// Any Linux box.
+    Linux,
+    /// A Mac.
+    Mac,
+    /// A Raspberry Pi.
+    RaspberryPi,
+}
+
+/// Hardware and OS, as the agent sees them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Facts {
+    /// `x86_64`, `aarch64`, `armv7`.
+    pub arch: Option<String>,
+    /// e.g. "Debian GNU/Linux 12 (bookworm)".
+    pub os: Option<String>,
+    /// Kernel release.
+    pub kernel: Option<String>,
+    /// Logical CPUs.
+    pub cpu_cores: Option<u32>,
+    /// Total memory.
+    pub memory_bytes: Option<u64>,
+    /// Total disk of the root filesystem.
+    pub disk_bytes: Option<u64>,
+}
+
+/// The first and only message on `/agent/join`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Join {
+    /// [`VERSION`] of the agent.
+    pub protocol: u32,
+    /// The agent's release, e.g. `0.1.0`.
+    pub agent_version: String,
+    /// The join token, `join_…`.
+    pub token: String,
+    /// Machine name; also its mesh hostname.
+    pub name: String,
+    /// What it is.
+    pub kind: Kind,
+    /// WireGuard public key, base64. The private key never leaves the machine.
+    pub public_key: String,
+    /// Addresses on the machine's own interfaces. If the server sees the connection
+    /// come from one of these, the machine has a public IP (no NAT in between).
+    pub addresses: Vec<IpAddr>,
+    /// Hardware and OS.
+    pub facts: Facts,
+}
+
+/// The server's answer on `/agent/join`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum JoinReply {
+    /// In. Keep `credential` secret: it is how this machine connects from now on.
+    Joined {
+        /// The machine's public id.
+        machine: Uuid,
+        /// For `Authorization: Bearer` on `/agent/connect`. Shown once.
+        credential: String,
+        /// The WireGuard config to apply now.
+        config: Config,
+    },
+    /// Not in.
+    Refused {
+        /// Machine-readable reason, e.g. `token_expired`.
+        code: String,
+        /// For people.
+        message: String,
+        /// How to fix it.
+        hint: Option<String>,
+    },
+}
+
+/// The WireGuard interface the machine should have. Sent whole every time: applying it
+/// twice is harmless.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Config {
+    /// The machine's mesh address with the pool's prefix, e.g. `10.80.1.3/24`.
+    pub address: IpNet,
+    /// UDP port to listen on.
+    pub listen_port: u16,
+    /// The hub forwards traffic between machines, so it needs IP forwarding.
+    pub forward: bool,
+    /// Who to talk to.
+    pub peers: Vec<Peer>,
+}
+
+/// One WireGuard peer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Peer {
+    /// Base64 public key.
+    pub public_key: String,
+    /// Where to reach it; `None` for peers that connect to us.
+    pub endpoint: Option<SocketAddr>,
+    /// Addresses routed to it: the whole pool for the hub, one /32 for a spoke.
+    pub allowed_ips: Vec<IpNet>,
+    /// Keepalive seconds, so NAT mappings stay open.
+    pub keepalive: Option<u16>,
+}
+
+/// Agent to server on `/agent/connect`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AgentMessage {
+    /// First message after connecting.
+    Hello {
+        /// [`VERSION`].
+        protocol: u32,
+        /// The agent's release.
+        agent_version: String,
+        /// Hardware and OS.
+        facts: Facts,
+    },
+    /// Every few seconds: proof of life and what WireGuard sees.
+    Heartbeat {
+        /// Per peer: last handshake and traffic.
+        peers: Vec<PeerStatus>,
+        /// Addresses on the machine's own interfaces.
+        addresses: Vec<IpAddr>,
+    },
+}
+
+/// What WireGuard knows about one peer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerStatus {
+    /// Base64 public key.
+    pub public_key: String,
+    /// Where it was last seen.
+    pub endpoint: Option<SocketAddr>,
+    /// Unix seconds of the last handshake; `None` if never.
+    pub last_handshake: Option<i64>,
+    /// Bytes received from it.
+    pub rx_bytes: u64,
+    /// Bytes sent to it.
+    pub tx_bytes: u64,
+}
+
+/// Server to agent on `/agent/connect`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerMessage {
+    /// Apply this config.
+    Config(Config),
+    /// The server is closing the connection and the agent should not reconnect: the
+    /// machine was removed, or the credential replaced.
+    Goodbye {
+        /// Why, for the agent's log.
+        reason: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_are_tagged_json() {
+        let hb = AgentMessage::Heartbeat { peers: vec![], addresses: vec!["10.0.0.2".parse().expect("ip")] };
+        let json = serde_json::to_value(&hb).expect("json");
+        assert_eq!(json["type"], "heartbeat");
+        assert_eq!(serde_json::from_value::<AgentMessage>(json).expect("back"), hb);
+
+        let refused = JoinReply::Refused { code: "token_expired".into(), message: "m".into(), hint: None };
+        assert_eq!(serde_json::to_value(&refused).expect("json")["type"], "refused");
+
+        let cfg = ServerMessage::Config(Config {
+            address: "10.80.1.3/24".parse().expect("net"),
+            listen_port: 51820,
+            forward: false,
+            peers: vec![],
+        });
+        let json = serde_json::to_string(&cfg).expect("json");
+        assert!(json.contains(r#""type":"config""#) && json.contains(r#""address":"10.80.1.3/24""#), "{json}");
+    }
+}

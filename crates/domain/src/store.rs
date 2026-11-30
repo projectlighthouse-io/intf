@@ -9,15 +9,17 @@ use std::future::Future;
 use crate::{
     activity::{ActivityEvent, NewActivity},
     ids::{
-        ActivityEventId, AgentConnectionId, JoinAttemptId, JoinTokenId, JoinTokenUuid, MachineId, MachineUuid, PoolId,
-        PoolUuid, TeamId,
+        ActivityEventId, AgentConnectionId, JoinAttemptId, JoinTokenId, JoinTokenUuid, MachineId, MachineUuid,
+        PingRunId, PoolId, PoolUuid, TeamId, TerminalSessionId, TerminalSessionUuid, UserId,
     },
     join::{JoinAttempt, JoinError, JoinErrorKind, JoinToken, NewJoinToken, StepState},
-    machines::{Machine, MachineFacts, MachineStatus, MachineWithPresence, NewMachine, PresenceUpdate},
-    mesh::DisconnectReason,
+    machines::{Machine, MachineEdit, MachineFacts, MachineStatus, MachineWithPresence, NewMachine, PresenceUpdate},
+    mesh::{
+        DisconnectReason, LinkPath, MachineMetric, MachinePair, MeshLink, PingRun, TerminalEndReason, TerminalSession,
+    },
     pools::{NewPool, Pool, PoolSettings, PoolSummary},
     time::Timestamp,
-    types::{AgentVersion, Cidr, IpAddress, MachineName, TokenHash},
+    types::{AgentVersion, Bytes, Cidr, IpAddress, Label, MachineName, Millis, TokenHash},
 };
 
 /// Why a store call failed.
@@ -128,6 +130,16 @@ pub trait MachineStore {
     /// Replace what the agent last reported.
     fn save_facts(&self, facts: MachineFacts) -> impl Future<Output = StoreResult<()>> + Send;
 
+    /// A machine (not removed) by public id, whoever's it is. Only for resolving `{machine}`,
+    /// after which the caller checks it is in the pool the user may open.
+    fn find_machine(&self, uuid: MachineUuid) -> impl Future<Output = StoreResult<Option<Machine>>> + Send;
+
+    /// Change name, note, location and labels. A taken name is `Taken("name")`.
+    fn edit_machine(&self, machine: MachineId, edit: MachineEdit) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// The pool's machine labels, by machine.
+    fn labels(&self, pool: PoolId) -> impl Future<Output = StoreResult<Vec<(MachineId, Label)>>> + Send;
+
     /// Store the hash of the machine's agent credential, replacing any older one.
     fn set_agent_secret(&self, machine: MachineId, hash: &TokenHash) -> impl Future<Output = StoreResult<()>> + Send;
 
@@ -224,6 +236,92 @@ pub trait AgentConnectionStore {
 
     /// Close every connection still open: at server start, they died with the old process.
     fn close_all_connections(&self, now: Timestamp) -> impl Future<Output = StoreResult<u64>> + Send;
+}
+
+/// Links between machines, kept up to date from heartbeats.
+pub trait MeshLinkStore {
+    /// Insert or update the link for `pair`.
+    #[allow(clippy::too_many_arguments)]
+    fn upsert_link(
+        &self,
+        pool: PoolId,
+        pair: MachinePair,
+        path: LinkPath,
+        last_handshake_at: Option<Timestamp>,
+        rx: Bytes,
+        tx: Bytes,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// Record a measured round trip on the link.
+    fn set_latency(&self, pair: MachinePair, ms: Millis) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// The pool's links.
+    fn links(&self, pool: PoolId) -> impl Future<Output = StoreResult<Vec<MeshLink>>> + Send;
+}
+
+/// Health samples.
+pub trait MetricsStore {
+    /// Keep one sample. A second sample for the same machine and second is ignored.
+    fn record_metric(&self, metric: MachineMetric) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// A machine's samples since `since`, oldest first.
+    fn metrics(
+        &self,
+        machine: MachineId,
+        since: Timestamp,
+    ) -> impl Future<Output = StoreResult<Vec<MachineMetric>>> + Send;
+
+    /// Delete samples older than `before`; returns how many.
+    fn prune_metrics(&self, before: Timestamp) -> impl Future<Output = StoreResult<u64>> + Send;
+}
+
+/// Ping runs.
+pub trait PingStore {
+    /// A run that has started (replies unknown yet).
+    fn start_ping(
+        &self,
+        from: Option<MachineId>,
+        to: MachineId,
+        by: UserId,
+        count: u8,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<PingRun>> + Send;
+
+    /// The run finished with these replies (ms, or `None` for a lost packet).
+    fn finish_ping(&self, run: PingRunId, replies: &[Option<f64>]) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// The latest run to `to`.
+    fn latest_ping(&self, to: MachineId) -> impl Future<Output = StoreResult<Option<PingRun>>> + Send;
+}
+
+/// Terminal sessions: who opened a shell where, as whom, and how it ended. Never contents.
+pub trait TerminalStore {
+    /// A session opened.
+    fn open_terminal(
+        &self,
+        machine: MachineId,
+        user: UserId,
+        unix_user: &str,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<TerminalSession>> + Send;
+
+    /// A session ended. Ending twice keeps the first.
+    fn close_terminal(
+        &self,
+        session: TerminalSessionId,
+        reason: TerminalEndReason,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// A session by public id.
+    fn terminal(&self, uuid: TerminalSessionUuid) -> impl Future<Output = StoreResult<Option<TerminalSession>>> + Send;
+
+    /// The user's sessions still open, newest first.
+    fn open_terminals(&self, user: UserId) -> impl Future<Output = StoreResult<Vec<TerminalSession>>> + Send;
+
+    /// End every open session (server start: they died with the old process).
+    fn close_all_terminals(&self, now: Timestamp) -> impl Future<Output = StoreResult<u64>> + Send;
 }
 
 /// The activity log.

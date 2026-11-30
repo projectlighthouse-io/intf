@@ -7,6 +7,7 @@ mod activity;
 mod connections;
 mod join;
 mod machines;
+mod mesh;
 mod pools;
 mod teams;
 

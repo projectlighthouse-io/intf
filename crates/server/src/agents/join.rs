@@ -240,6 +240,7 @@ pub(super) fn from_proto(machine: &Machine, f: &proto::Facts, version: &str, now
         cpu_cores: f.cpu_cores.and_then(|c| i32::try_from(c).ok()),
         memory_bytes: f.memory_bytes.and_then(|b| i64::try_from(b).ok()).map(domain::types::Bytes),
         disk_bytes: f.disk_bytes.and_then(|b| i64::try_from(b).ok()).map(domain::types::Bytes),
+        terminal_users: sqlx::types::Json(vec![]),
         reported_at: now,
     }
 }

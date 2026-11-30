@@ -144,8 +144,23 @@ pub struct MachineFacts {
     pub memory_bytes: Option<Bytes>,
     /// Total disk.
     pub disk_bytes: Option<Bytes>,
+    /// Unix users the agent allows terminals for. Empty: terminals are off.
+    pub terminal_users: sqlx::types::Json<Vec<String>>,
     /// When the agent sent these.
     pub reported_at: Timestamp,
+}
+
+/// What a person can change about a machine.
+#[derive(Debug, Clone)]
+pub struct MachineEdit {
+    /// Also its hostname.
+    pub name: MachineName,
+    /// Free text.
+    pub note: Option<String>,
+    /// e.g. "lon1".
+    pub location: Option<String>,
+    /// Replaces all its labels.
+    pub labels: Vec<Label>,
 }
 
 /// What it takes to add a machine. The store allocates `mesh_ip`.

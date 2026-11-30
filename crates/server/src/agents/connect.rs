@@ -168,7 +168,7 @@ async fn heartbeat(
         if current.status == MachineStatus::Online || !(is_hub || fresh) {
             return Ok(());
         }
-        app.store.set_status(machine.id, MachineStatus::Online, now).await?;
+        // Finish the join first, so nobody sees an online machine with a join still going.
         let activity = if current.status == MachineStatus::Joining {
             match finish_join(app, machine, now).await? {
                 Some(token) => Activity::MachineJoined { token },
@@ -177,6 +177,7 @@ async fn heartbeat(
         } else {
             Activity::MachineOnline
         };
+        app.store.set_status(machine.id, MachineStatus::Online, now).await?;
         crate::activity::machine(app, &pool, machine.id, Actor::Agent(machine.id), activity).await;
         Ok::<_, domain::store::StoreError>(())
     }

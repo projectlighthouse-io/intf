@@ -153,6 +153,8 @@ pub struct PingRun {
     pub received: i64,
     /// Mean round trip of the replies.
     pub avg_ms: Option<Millis>,
+    /// Per packet: round trip in ms, `None` if lost. `None` overall while running.
+    pub replies: Option<sqlx::types::Json<Vec<Option<f64>>>>,
     /// Run.
     pub created_at: Timestamp,
 }

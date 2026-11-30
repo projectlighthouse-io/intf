@@ -130,6 +130,7 @@ async fn facts_upsert() {
         cpu_cores: Some(4),
         memory_bytes: None,
         disk_bytes: None,
+        terminal_users: sqlx::types::Json(vec!["sam".into()]),
         reported_at: NOW,
     };
     db.store.save_facts(facts.clone()).await.expect("save");
@@ -183,4 +184,26 @@ async fn agent_connections_open_and_close() {
     db.store.close_connection(a, DisconnectReason::NetworkLost, NOW).await.expect("close");
     assert!(db.store.close_connection(a, DisconnectReason::NetworkLost, NOW).await.is_err(), "closed once");
     assert_eq!(db.store.close_all_connections(NOW).await.expect("all"), 1);
+}
+
+#[tokio::test]
+async fn edit_machine_and_labels() {
+    use domain::machines::MachineEdit;
+    let db = memory().await;
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
+    let a = db.store.add_machine(new_machine(p.id, "pi", 1), NOW).await.expect("pi");
+    db.store.add_machine(new_machine(p.id, "mac", 2), NOW).await.expect("mac");
+    let edit = |name: &str| MachineEdit {
+        name: slug(name),
+        note: Some("attic".into()),
+        location: Some("home".into()),
+        labels: vec![slug("storage"), slug("home")],
+    };
+    db.store.edit_machine(a.id, edit("pi-4")).await.expect("edit");
+    let found = db.store.find_machine(a.uuid).await.expect("db").expect("machine");
+    assert_eq!((found.name.as_str(), found.note.as_deref()), ("pi-4", Some("attic")));
+    let labels: Vec<String> =
+        db.store.labels(p.id).await.expect("labels").into_iter().map(|(_, l)| l.to_string()).collect();
+    assert_eq!(labels, ["home", "storage"]);
+    assert!(matches!(db.store.edit_machine(a.id, edit("mac")).await, Err(StoreError::Taken("name"))));
 }

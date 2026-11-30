@@ -2,11 +2,12 @@ use domain::{
     ids::{MachineId, MachineUuid, PoolId},
     ipam,
     machines::{
-        Machine, MachineFacts, MachinePresence, MachineStatus, MachineWithPresence, NewMachine, PresenceUpdate,
+        Machine, MachineEdit, MachineFacts, MachinePresence, MachineStatus, MachineWithPresence, NewMachine,
+        PresenceUpdate,
     },
     store::{MachineStore, StoreError, StoreResult},
     time::Timestamp,
-    types::{Cidr, IpAddress, TokenHash},
+    types::{Cidr, IpAddress, Label, TokenHash},
 };
 use sqlx::{FromRow, Row, sqlite::SqliteRow};
 
@@ -20,7 +21,8 @@ const MACHINE: &str = "m.id, m.uuid, m.pool_id, m.name, m.kind, m.status, m.note
 const PRESENCE: &str = "p.wg_endpoint, p.public_ip, p.behind_nat, p.last_handshake_at, p.last_seen_at, p.updated_at";
 
 /// Every column `MachineFacts` reads.
-const FACTS: &str = "machine_id, arch, os, kernel, agent_version, cpu_cores, memory_bytes, disk_bytes, reported_at";
+const FACTS: &str =
+    "machine_id, arch, os, kernel, agent_version, cpu_cores, memory_bytes, disk_bytes, terminal_users, reported_at";
 
 fn with_presence(row: &SqliteRow) -> Result<MachineWithPresence, sqlx::Error> {
     let machine = Machine::from_row(row)?;
@@ -191,11 +193,12 @@ impl MachineStore for SqliteStore {
 
     async fn save_facts(&self, f: MachineFacts) -> StoreResult<()> {
         sqlx::query(&format!(
-            "insert into machine_facts ({FACTS}) values (?, ?, ?, ?, ?, ?, ?, ?, ?) \
+            "insert into machine_facts ({FACTS}) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
              on conflict (machine_id) do update set \
                 arch = excluded.arch, os = excluded.os, kernel = excluded.kernel, \
                 agent_version = excluded.agent_version, cpu_cores = excluded.cpu_cores, \
                 memory_bytes = excluded.memory_bytes, disk_bytes = excluded.disk_bytes, \
+                terminal_users = excluded.terminal_users, \
                 reported_at = excluded.reported_at"
         ))
         .bind(f.machine_id)
@@ -206,11 +209,61 @@ impl MachineStore for SqliteStore {
         .bind(f.cpu_cores)
         .bind(f.memory_bytes)
         .bind(f.disk_bytes)
+        .bind(f.terminal_users)
         .bind(f.reported_at)
         .execute(&self.pool)
         .await
         .map_err(db)?;
         Ok(())
+    }
+
+    async fn find_machine(&self, uuid: MachineUuid) -> StoreResult<Option<Machine>> {
+        sqlx::query_as(&format!("select {MACHINE} from machines m where m.uuid = ? and m.removed_at is null"))
+            .bind(uuid)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db)
+    }
+
+    async fn edit_machine(&self, machine: MachineId, edit: MachineEdit) -> StoreResult<()> {
+        let mut tx = self.write_tx().await?;
+        let done =
+            sqlx::query("update machines set name = ?, note = ?, location = ? where id = ? and removed_at is null")
+                .bind(&edit.name)
+                .bind(&edit.note)
+                .bind(&edit.location)
+                .bind(machine)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| unique(e, &[("machines.name", "name")]))?;
+        one_row(done.rows_affected())?;
+        sqlx::query("delete from machine_labels where machine_id = ?")
+            .bind(machine)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        for label in &edit.labels {
+            sqlx::query("insert or ignore into machine_labels (machine_id, label) values (?, ?)")
+                .bind(machine)
+                .bind(label)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+        }
+        tx.commit().await.map_err(db)
+    }
+
+    async fn labels(&self, pool: PoolId) -> StoreResult<Vec<(MachineId, Label)>> {
+        sqlx::query_as(
+            "select l.machine_id, l.label from machine_labels l \
+             join machines m on m.id = l.machine_id \
+             where m.pool_id = ? and m.removed_at is null \
+             order by l.machine_id, l.label",
+        )
+        .bind(pool)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)
     }
 
     async fn set_agent_secret(&self, machine: MachineId, hash: &TokenHash) -> StoreResult<()> {

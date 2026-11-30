@@ -34,8 +34,7 @@ You need:
 ```sh
 make key                                            # .env with a fresh APP_KEY; keep it secret
 make migrate                                        # creates storage/intf.db
-make fe-dev                                         # Vite, in one terminal
-make dev                                            # the panel on http://localhost:3000, in another
+make up                                             # Vite + the panel on http://localhost:3000; Ctrl-C stops both
 ```
 
 1. Open the panel. The first account you register becomes the owner. Sign-up closes after that

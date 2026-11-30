@@ -2,10 +2,17 @@
 CARGO ?= cargo
 DB    ?= storage/intf.db
 
-.PHONY: dev fmt fmt-check lint test check migrate db-reset key types fe-install fe-dev fe-preview fe-check fe-test fe-build
+.PHONY: dev up fmt fmt-check lint test check migrate db-reset key types fe-install fe-dev fe-preview fe-check fe-test fe-build
 
 dev: ## Run the control plane
 	APP_ENV=$${APP_ENV:-development} $(CARGO) run --bin intf -- serve
+
+# Vite and the panel in one terminal. Ctrl-C stops both.
+up: fe-install
+	@trap 'kill 0' INT TERM EXIT; \
+	deno task dev & \
+	APP_ENV=$${APP_ENV:-development} $(CARGO) run --bin intf -- serve & \
+	wait
 
 fmt:
 	$(CARGO) fmt --all

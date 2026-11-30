@@ -292,10 +292,5 @@ async fn finish_join(
         last.finished_at = Some(now);
         app.store.update_attempt(attempt.id, None, &steps, None).await?;
     }
-    let token = sqlx::query_scalar("SELECT t.uuid FROM join_tokens t WHERE t.id = ?")
-        .bind(attempt.join_token_id)
-        .fetch_optional(app.db.pool())
-        .await
-        .map_err(|e| domain::store::StoreError::Db(Box::new(e)))?;
-    Ok(token)
+    domain::store::JoinTokenStore::join_token_uuid(&app.store, attempt.join_token_id).await
 }

@@ -39,14 +39,14 @@ pub async fn ready(cx: Cx<App>) -> Result<Response<Body>, AppError> {
     if cx.is_draining() {
         return Ok((StatusCode::SERVICE_UNAVAILABLE, "draining").into_response());
     }
-    sqlx::query("SELECT 1").execute(cx.db.pool()).await?;
+    domain::store::TeamStore::ping(&cx.store).await?;
     Ok("ok".into_response())
 }
 
 /// `GET /up`: the process answers and the database responds. For load balancers and
 /// uptime checks; says nothing else about the app.
 pub async fn up(cx: Cx<App>) -> Result<&'static str, AppError> {
-    sqlx::query("SELECT 1").execute(cx.db.pool()).await?;
+    domain::store::TeamStore::ping(&cx.store).await?;
     Ok("ok")
 }
 

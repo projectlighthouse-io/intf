@@ -55,6 +55,14 @@ impl JoinTokenStore for SqliteStore {
         .map_err(db)
     }
 
+    async fn join_token_uuid(&self, token: JoinTokenId) -> StoreResult<Option<JoinTokenUuid>> {
+        sqlx::query_scalar("SELECT uuid FROM join_tokens WHERE id = ?")
+            .bind(token)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db)
+    }
+
     async fn find_join_token_by_uuid(&self, uuid: JoinTokenUuid) -> StoreResult<Option<JoinToken>> {
         sqlx::query_as(&format!("SELECT {TOKEN} FROM join_tokens WHERE uuid = ?"))
             .bind(uuid)

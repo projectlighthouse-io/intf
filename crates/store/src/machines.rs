@@ -313,4 +313,12 @@ impl MachineStore for SqliteStore {
             .await
             .map_err(db)
     }
+
+    async fn pool_of(&self, machine: MachineId) -> StoreResult<Option<PoolId>> {
+        sqlx::query_scalar("SELECT pool_id FROM machines WHERE id = ?")
+            .bind(machine)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db)
+    }
 }

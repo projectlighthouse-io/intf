@@ -1,5 +1,5 @@
 use domain::{
-    ids::TeamId,
+    ids::{TeamId, UserId},
     store::{StoreResult, TeamStore},
     types::Cidr,
 };
@@ -13,5 +13,27 @@ impl TeamStore for SqliteStore {
             .fetch_one(&self.pool)
             .await
             .map_err(db)
+    }
+
+    async fn current_team(&self, user: UserId) -> StoreResult<Option<TeamId>> {
+        let team: Option<Option<TeamId>> = sqlx::query_scalar("SELECT current_team_id FROM users WHERE id = ?")
+            .bind(user)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db)?;
+        Ok(team.flatten())
+    }
+
+    async fn display_name(&self, user: UserId) -> StoreResult<Option<String>> {
+        let name: Option<Option<String>> = sqlx::query_scalar("SELECT COALESCE(name, email) FROM users WHERE id = ?")
+            .bind(user)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db)?;
+        Ok(name.flatten())
+    }
+
+    async fn ping(&self) -> StoreResult<()> {
+        sqlx::query("SELECT 1").execute(&self.pool).await.map(drop).map_err(db)
     }
 }

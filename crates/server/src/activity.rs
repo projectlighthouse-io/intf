@@ -54,10 +54,9 @@ async fn write(cx: &App, team: TeamId, pool: Option<PoolId>, user: i64, ip: Opti
 /// An account event (sign-in, password, two-factor, ...) in the log of the user's current
 /// team. Skipped while they have none: there's no log to put it in yet.
 pub async fn account(cx: &App, user: i64, ip: Option<ClientIp>, activity: Activity) {
-    let team: Result<Option<i64>, _> =
-        sqlx::query_scalar("SELECT current_team_id FROM users WHERE id = ?").bind(user).fetch_one(cx.db.pool()).await;
-    match team {
-        Ok(Some(team)) => record(cx, team, user, ip, activity).await,
+    use domain::store::TeamStore;
+    match cx.store.current_team(domain::ids::UserId(user)).await {
+        Ok(Some(team)) => record(cx, team.0, user, ip, activity).await,
         Ok(None) => {}
         Err(e) => tracing::error!(error = %e, "activity log: current team"),
     }

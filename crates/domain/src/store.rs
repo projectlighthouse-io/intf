@@ -51,10 +51,19 @@ pub enum StoreError {
 /// Result of a store call.
 pub type StoreResult<T> = Result<T, StoreError>;
 
-/// Team data intf adds to the toolkit's `teams` table.
+/// Team and user data intf reads next to the toolkit's tables.
 pub trait TeamStore {
     /// The range a team's pools are carved from.
     fn mesh_range(&self, team: TeamId) -> impl Future<Output = StoreResult<Cidr>> + Send;
+
+    /// The team a user is working in, if they picked one.
+    fn current_team(&self, user: UserId) -> impl Future<Output = StoreResult<Option<TeamId>>> + Send;
+
+    /// What to call a user in logs: their name, else their email.
+    fn display_name(&self, user: UserId) -> impl Future<Output = StoreResult<Option<String>>> + Send;
+
+    /// The database answers (for readiness checks).
+    fn ping(&self) -> impl Future<Output = StoreResult<()>> + Send;
 }
 
 /// Pools.
@@ -148,6 +157,9 @@ pub trait MachineStore {
 
     /// What the agent last reported, if anything.
     fn facts(&self, machine: MachineId) -> impl Future<Output = StoreResult<Option<MachineFacts>>> + Send;
+
+    /// The pool a machine belongs to (removed machines too).
+    fn pool_of(&self, machine: MachineId) -> impl Future<Output = StoreResult<Option<PoolId>>> + Send;
 }
 
 /// Join tokens.
@@ -162,6 +174,9 @@ pub trait JoinTokenStore {
     /// The token with this hash, without spending a use: to check a join request before
     /// committing to it. Tokens of deleted pools aren't found.
     fn find_join_token(&self, hash: &TokenHash) -> impl Future<Output = StoreResult<Option<JoinToken>>> + Send;
+
+    /// A token's public id from its row id.
+    fn join_token_uuid(&self, token: JoinTokenId) -> impl Future<Output = StoreResult<Option<JoinTokenUuid>>> + Send;
 
     /// A token by public id (any pool): for naming it in the activity feed.
     fn find_join_token_by_uuid(

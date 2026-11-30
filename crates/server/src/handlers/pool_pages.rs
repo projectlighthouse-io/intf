@@ -627,14 +627,7 @@ async fn view(app: &App, machines: &[MachineWithPresence], e: ActivityEvent) -> 
     };
     let machine = e.machine_id.and_then(machine_ref);
     let actor = match e.actor {
-        Actor::User(id) => {
-            sqlx::query_scalar::<_, Option<String>>("SELECT COALESCE(name, email) FROM users WHERE id = ?")
-                .bind(id)
-                .fetch_one(app.db.pool())
-                .await
-                .ok()
-                .flatten()
-        }
+        Actor::User(id) => domain::store::TeamStore::display_name(&app.store, id).await.ok().flatten(),
         Actor::Agent(_) | Actor::System => None,
     };
     let other = |text: String, tone: Tone| EventBody::Other { text, tone };

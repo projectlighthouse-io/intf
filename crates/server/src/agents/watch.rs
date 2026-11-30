@@ -68,13 +68,8 @@ pub async fn tick(app: &App, now: Timestamp, started: Timestamp) -> Result<(), S
         if stalled_before.0 >= started.0 { app.store.stalled_attempts(stalled_before).await? } else { Vec::new() };
     for attempt in stalled {
         let Some(machine_id) = attempt.machine_id else { continue };
-        let machines = sqlx::query_as::<_, (i64,)>("SELECT pool_id FROM machines WHERE id = ?")
-            .bind(machine_id)
-            .fetch_optional(app.db.pool())
-            .await
-            .map_err(|e| StoreError::Db(Box::new(e)))?;
-        let Some((pool_id,)) = machines else { continue };
-        let Some(pool) = app.store.pool_by_id(domain::ids::PoolId(pool_id)).await? else { continue };
+        let Some(pool_id) = app.store.pool_of(machine_id).await? else { continue };
+        let Some(pool) = app.store.pool_by_id(pool_id).await? else { continue };
         let all = app.store.machines(pool.id).await?;
         let hub = pool.hub_machine_id.and_then(|id| all.iter().find(|m| m.machine.id == id));
         let hub_endpoint =

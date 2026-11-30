@@ -5,8 +5,6 @@ import { computed } from 'vue'
 import AuthLayout from '../../layouts/AuthLayout.vue'
 import Button from '../../components/Button.vue'
 import Checkbox from '../../components/Checkbox.vue'
-import Icon from '../../components/Icon.vue'
-import OrDivider from '../../components/OrDivider.vue'
 import PasswordStrength from '../../components/PasswordStrength.vue'
 import TextField from '../../components/TextField.vue'
 import type { SharedProps } from '../../types/shared'
@@ -44,8 +42,6 @@ function submit() {
       </Checkbox>
       <Button type="submit" size="xl" block :loading="form.processing">Create account</Button>
     </form>
-    <OrDivider />
-    <Button href="/register/passkey" variant="secondary" size="xl" block><Icon name="passkey" />Sign up with a passkey</Button>
   </AuthLayout>
 </template>
 

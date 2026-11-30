@@ -376,6 +376,8 @@ export const joinTokens = {
 
 export const account = {
   pool: { uuid: pool.uuid, name: pool.name },
+  created_token: null,
+  status: null,
   profile: { name: 'Sam', email: 'sam@example.com' },
   password_changed_at: secondsAgo(22 * 86_400),
   two_factor: { enabled: true, backup_codes_left: 8 },

@@ -6,19 +6,26 @@
 import { router, useForm } from '@inertiajs/vue3'
 import SettingsLayout from '../../layouts/SettingsLayout.vue'
 import Button from '../../components/Button.vue'
+import CopyField from '../../components/CopyField.vue'
+import Notice from '../../components/Notice.vue'
 import StatusDot from '../../components/StatusDot.vue'
 import { monthYear, wordsAgo } from '../../lib/format'
 import type { AccountSession, ApiToken, Passkey, TwoFactorState } from '../../types/account'
 import type { Uuid } from '../../types/shared'
 
 const props = defineProps<{
-  pool: { uuid: Uuid; name: string }
+  /** Null while the team has no pool yet. */
+  pool: { uuid: Uuid; name: string } | null
   profile: { name: string; email: string }
   password_changed_at: string | null
   two_factor: TwoFactorState
   passkeys: Passkey[]
   sessions: AccountSession[]
   api_tokens: ApiToken[]
+  /** The API token just made, with its secret: this page load only. */
+  created_token: { name: string; secret: string } | null
+  /** A one-off message from the last action. */
+  status: string | null
 }>()
 
 const form = useForm({ name: props.profile.name, email: props.profile.email })
@@ -34,7 +41,12 @@ function active(s: AccountSession): string {
 </script>
 
 <template>
-  <SettingsLayout title="Your account" :pool="pool.uuid" page="account">
+  <SettingsLayout title="Your account" :pool="pool?.uuid" page="account">
+    <Notice v-if="status" :title="status" />
+    <Notice v-if="created_token" :title="`Token ${created_token.name}`" tone="warn">
+      Copy it now: it won’t be shown again.
+      <CopyField :text="created_token.secret" framed />
+    </Notice>
     <section class="card">
       <div class="card-head"><h1>Your account</h1></div>
       <form class="grid" @submit.prevent="save">

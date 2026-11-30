@@ -30,6 +30,35 @@ export const screens: Screen[] = [
   { key: 'RotateKeys', group: 'Settings', component: 'pools/settings', url: `${poolUrl}/settings/rotate-keys`, props: { ...poolSettings, open: 'rotate' } },
   { key: 'JoinTokens', group: 'Settings', component: 'pools/tokens', url: `${poolUrl}/settings/tokens`, props: joinTokens, fill: [['.secret button', '@click']] },
   { key: 'Account', group: 'Settings', component: 'account/show', url: '/account', props: account },
+  // Pages built after the canvas, in the same style (no design board to compare against).
+  { key: 'ChangePassword', group: 'Account', component: 'account/password', url: '/account/password', props: { has_password: true, min_password_length: 12 } },
+  {
+    key: 'TwoFactorSetup', group: 'Account', component: 'account/two-factor', url: '/account/two-factor',
+    props: {
+      status: { enabled: false, confirming: true, backup_codes_left: 0 },
+      setup: { secret: 'JBSWY3DPEHPK3PXP', uri: 'otpauth://totp/intf:sam@example.com?secret=JBSWY3DPEHPK3PXP', qr_svg: '<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#151715"/></svg>' },
+      backup_codes: null,
+      devices: [],
+    },
+  },
+  {
+    key: 'TwoFactorOn', group: 'Account', component: 'account/two-factor', url: '/account/two-factor',
+    props: {
+      status: { enabled: true, confirming: false, backup_codes_left: 8 },
+      setup: null,
+      backup_codes: ['k3j9x2m7qa-p4w8n1v6zt', 'b7c2e9r4ty-h5u1i8o3pl'],
+      devices: [{ uuid: '0193a6f0-0000-7000-8000-000000000131', user_agent: 'Firefox on macOS', ip: '81.2.69.160', expires_at: 1_800_000_000, last_used_at: 1_796_000_000 }],
+    },
+  },
+  { key: 'ConfirmPassword', group: 'Account', component: 'auth/confirm-password', url: '/account/confirm-password', props: { email: 'sam@example.com', has_password: true }, shared: guest },
+  { key: 'AddPasskey', group: 'Account', component: 'account/passkeys-create', url: '/account/passkeys/create', props: { email: 'sam@example.com' } },
+  { key: 'CreateApiToken', group: 'Account', component: 'account/tokens-create', url: '/account/tokens/create', props: { scopes: ['pools:read', 'pools:write', 'machines:read', 'machines:write', 'terminal'] } },
+  { key: 'CreateTeam', group: 'Account', component: 'teams/create', url: '/teams/create', props: {}, shared: guest },
+  {
+    key: 'SelectTeam', group: 'Account', component: 'teams/select', url: '/teams/select', shared: guest,
+    props: { teams: [{ uuid: '0193a6f0-0000-7000-8000-000000000141', name: 'Sam’s lab', role: 'owner', current: true }, { uuid: '0193a6f0-0000-7000-8000-000000000142', name: 'Work', role: 'member', current: false }] },
+  },
+  { key: 'CreatePool', group: 'Pool', component: 'pools/create', url: '/pools/create', props: { default_cidr: '10.80.2.0/24' } },
   { key: 'PoolSwitcher', group: 'Pool', component: 'pools/show', url: poolUrl, props: poolOverview, fill: [['header .switcher', '@click']] },
   {
     key: 'CommandPalette', group: 'Pool',

@@ -11,7 +11,7 @@ import TextField from '../../components/TextField.vue'
 
 const props = defineProps<{ email: string; token: string; min_password_length: number }>()
 
-const form = useForm({ token: props.token, password: '', password_confirmation: '', sign_out_others: true })
+const form = useForm({ token: props.token, email: props.email, password: '', password_confirmation: '', sign_out_others: true })
 const matches = computed(() => form.password_confirmation !== '' && form.password === form.password_confirmation)
 
 function submit() {

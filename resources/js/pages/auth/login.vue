@@ -1,19 +1,24 @@
 <script setup lang="ts">
 /** Sign in with email and password (then 2FA if enabled), or with a passkey. */
 import { Link, useForm, usePage } from '@inertiajs/vue3'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import AuthLayout from '../../layouts/AuthLayout.vue'
 import Button from '../../components/Button.vue'
 import Checkbox from '../../components/Checkbox.vue'
 import Icon from '../../components/Icon.vue'
 import OrDivider from '../../components/OrDivider.vue'
 import TextField from '../../components/TextField.vue'
+import { signIn } from '../../lib/passkeys'
 import type { SharedProps } from '../../types/shared'
 
 const props = defineProps<{ email?: string; can_register: boolean }>()
 
 const host = computed(() => usePage<SharedProps>().props.panel_host)
 const form = useForm({ email: props.email ?? '', password: '', remember: true })
+
+const passkeyError = ref('')
+/** A refused passkey comes back in the page's error bag, not the password form's. */
+const passkeyRefused = computed(() => (usePage().props.errors as Record<string, string> | undefined)?.passkey ?? '')
 
 function submit() {
   form.post('/login', { onFinish: () => form.reset('password') })
@@ -41,11 +46,18 @@ function submit() {
       <Button type="submit" size="xl" block :loading="form.processing">Log in</Button>
     </form>
     <OrDivider />
-    <Button href="/login/passkey" variant="secondary" size="xl" block><Icon name="passkey" />Use a passkey</Button>
+    <Button variant="secondary" size="xl" block @click="signIn((m) => (passkeyError = m))"><Icon name="passkey" />Use a passkey</Button>
+    <p v-if="passkeyError || passkeyRefused" class="error">{{ passkeyError || passkeyRefused }}</p>
   </AuthLayout>
 </template>
 
 <style scoped>
+.error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--danger-text);
+}
+
 .aside-link {
   font-size: 13px;
   color: var(--muted);

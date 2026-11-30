@@ -1,5 +1,9 @@
 # Local development. Loaded on top of default.toml when APP_ENV=development.
 
+[server]
+# Local HTTP: browsers drop Secure cookies on plain http://localhost.
+secure_cookies = false
+
 [logging]
 filter = "env(RUST_LOG, info,server=debug,store=debug)"
 

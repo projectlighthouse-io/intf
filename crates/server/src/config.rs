@@ -17,12 +17,18 @@ pub const DIR: &str = "config";
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// Name and public URL.
+    pub app: AppConfig,
     /// HTTP listener.
     pub server: ServerConfig,
     /// SQLite database.
     pub database: DatabaseConfig,
     /// Log filter and format.
     pub logging: LoggingConfig,
+    /// Browser sessions: cookie name, lifetime, SameSite. `secure` is ignored: it comes
+    /// from `server.secure_cookies`.
+    #[serde(default)]
+    pub session: session::Config,
     /// Outgoing mail. Defaults to the `log` driver.
     #[serde(default)]
     pub mail: mail::Config,
@@ -30,6 +36,17 @@ pub struct Config {
     pub crypt: CryptConfig,
     /// One limit per feature; every [`crate::rate_limit::Feature`] must be present.
     pub rate_limits: RateLimits,
+}
+
+/// `[app]`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppConfig {
+    /// Shown in mail and authenticator apps.
+    pub name: String,
+    /// Where people reach the panel, e.g. `https://panel.sam.dev`. Links in mail point
+    /// here, and passkeys are bound to its host.
+    pub url: String,
 }
 
 /// `[server]`.
@@ -46,6 +63,14 @@ pub struct ServerConfig {
     /// TCP peer is the client.
     #[serde(default)]
     pub trusted_proxies: Vec<ipnet::IpNet>,
+    /// Mark every cookie (session, CSRF, remember me, trusted browser) `Secure`, so
+    /// browsers send it over HTTPS only. On by default; off only for local HTTP.
+    #[serde(default = "yes")]
+    pub secure_cookies: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// `[database]`.
@@ -91,6 +116,13 @@ pub struct CryptConfig {
 }
 
 impl Config {
+    /// The cookie signing/encryption codec, keyed from `APP_KEY`. The key was checked at load.
+    pub fn cookie_codec(&self) -> Result<securecookie::Codec, AppError> {
+        securecookie::Keys::parse(self.crypt.app_key.expose_secret())
+            .map(securecookie::Codec::new)
+            .map_err(|e| AppError::Config(format!("crypt.app_key: {e}")))
+    }
+
     /// Load and check the config in `dir`. Fails on missing env vars, unknown keys,
     /// malformed values or an unusable `APP_KEY`, so a bad deploy stops at startup.
     pub fn load(dir: impl AsRef<Path>) -> Result<Loaded<Self>, AppError> {
@@ -103,6 +135,15 @@ impl Config {
         // The error never includes the key itself.
         crypt::Keys::parse(self.crypt.app_key.expose_secret())
             .map_err(|e| AppError::Config(format!("crypt.app_key: {e}")))?;
+        self.cookie_codec()?;
+        if !(self.app.url.starts_with("https://") || self.app.url.starts_with("http://")) {
+            return Err(AppError::Config("app.url: must start with https:// or http://".into()));
+        }
+        if self.mail.queue {
+            return Err(AppError::Config(
+                "mail.queue: there is no queue worker yet; set it to false".into(),
+            ));
+        }
         crate::rate_limit::check(&self.rate_limits).map_err(AppError::Config)
     }
 }

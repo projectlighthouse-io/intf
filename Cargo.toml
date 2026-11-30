@@ -17,6 +17,11 @@ configured = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "9
 mail = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 db = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 route = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
+csrf = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
+inertia = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
+securecookie = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
+session = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
+validate = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 throttle = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 
 clap = { version = "4", features = ["derive"] }

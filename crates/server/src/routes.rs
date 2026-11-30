@@ -3,7 +3,7 @@
 use std::convert::Infallible;
 
 use route::{
-    BuildError, IntoResponse, Router, Routes,
+    IntoResponse, Router, Routes,
     http::{Request, StatusCode},
 };
 use tower::{
@@ -12,7 +12,9 @@ use tower::{
 };
 
 use crate::{
-    client_ip, handlers,
+    client_ip,
+    error::AppError,
+    handlers,
     middleware::{self, TraceLayer},
     state::App,
 };
@@ -22,9 +24,9 @@ pub fn register(r: &mut Router<App>) {
     r.get("/up", handlers::up).name("up");
 }
 
-/// Build the routes with the request id, tracing and security-header layers. Unmatched
-/// paths get a 404 that goes through the same layers.
-pub fn build(app: App) -> Result<Routes, BuildError> {
+/// Build the routes with every layer: client IP, request id and tracing, security
+/// headers, session, CSRF and Inertia. Unmatched paths get a 404 through the first three.
+pub fn build(app: App) -> Result<Routes, AppError> {
     let hsts = app.cfg.server.hsts;
     let headers = MapResponseLayer::new(move |res| middleware::security_headers(res, hsts));
 
@@ -35,6 +37,24 @@ pub fn build(app: App) -> Result<Routes, BuildError> {
     // First layer added is the outermost: the client IP is known before the span opens,
     // and the span covers the header layer.
     r.layer(client_ip.clone()).layer(TraceLayer).layer(headers.clone());
+
+    let secure = app.cfg.server.secure_cookies;
+    let sessions = session::layer(
+        session::SqliteStore::new(app.db.pool().clone()),
+        app.cfg.cookie_codec()?,
+    )
+    .config(session::Config {
+        secure,
+        ..app.cfg.session.clone()
+    })
+    .map_err(|e| AppError::Config(format!("session: {e}")))?;
+    r.layer(sessions);
+    // Every POST/PUT/PATCH/DELETE needs the token Inertia sends from the XSRF-TOKEN cookie.
+    r.layer(csrf::layer::<session::Session>().secure(secure));
+    // ponytail: no root template or Vite assets until the frontend lands (floor 6); Inertia
+    // visits (JSON) work, a plain browser visit gets the toolkit's bare page.
+    r.layer(inertia::layer());
+
     register(&mut r);
     // Router layers don't wrap the fallback, so it gets its own copy.
     r.fallback(
@@ -43,7 +63,7 @@ pub fn build(app: App) -> Result<Routes, BuildError> {
             .layer(headers)
             .service_fn(not_found),
     );
-    r.build(app)
+    Ok(r.build(app)?)
 }
 
 async fn not_found(_: Request<route::Body>) -> Result<route::http::Response<route::Body>, Infallible> {

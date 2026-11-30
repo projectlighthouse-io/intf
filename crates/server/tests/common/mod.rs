@@ -1,0 +1,203 @@
+//! A test harness: the real route table on a migrated in-memory database, and a client
+//! that keeps cookies and echoes the CSRF token like the Inertia client does.
+#![allow(dead_code)] // each test file uses a different part
+
+use std::{collections::HashMap, sync::Mutex, time::Duration};
+
+use http_body_util::BodyExt;
+use route::{
+    Routes,
+    http::{HeaderMap, Request, Response, StatusCode, header},
+};
+use server::{
+    config::{AppConfig, Config, CryptConfig, DatabaseConfig, LogFormat, LoggingConfig, ServerConfig},
+    database,
+    rate_limit::{Feature, KeySpec, Per, RateLimit},
+    routes,
+    state::App,
+};
+
+/// A config for tests: in-memory SQLite, log mailer, generous limits.
+pub fn config() -> Config {
+    Config {
+        app: AppConfig {
+            name: "intf".into(),
+            url: "http://localhost:3000".into(),
+        },
+        server: ServerConfig {
+            addr: "127.0.0.1:0".parse().expect("addr"),
+            hsts: false,
+            trusted_proxies: vec![],
+            secure_cookies: true,
+        },
+        session: session::Config::default(),
+        database: DatabaseConfig {
+            url: "sqlite::memory:".into(),
+            busy_timeout: Duration::from_secs(1),
+            // One connection: each in-memory connection is its own database.
+            pool: db::PoolConfig {
+                max_connections: 1,
+                ..db::PoolConfig::default()
+            },
+        },
+        logging: LoggingConfig {
+            filter: "off".into(),
+            format: LogFormat::Pretty,
+        },
+        mail: mail::Config::default(),
+        crypt: CryptConfig {
+            app_key: crypt::Keys::generate().into(),
+        },
+        rate_limits: Feature::ALL
+            .iter()
+            .map(|&f| {
+                (
+                    f,
+                    RateLimit {
+                        per: Per::Minute,
+                        max: 100,
+                        by: KeySpec::try_from("ip".to_owned()).expect("spec"),
+                    },
+                )
+            })
+            .collect(),
+    }
+}
+
+/// The app under test.
+pub struct TestApp {
+    pub app: App,
+    pub routes: Routes,
+    cookies: Mutex<HashMap<String, String>>,
+}
+
+/// A response with its body read.
+pub struct Res {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Vec<u8>,
+}
+
+impl Res {
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::from_slice(&self.body).unwrap_or_else(|e| panic!("not JSON ({e}): {}", self.text()))
+    }
+
+    pub fn location(&self) -> Option<&str> {
+        self.headers.get(header::LOCATION).and_then(|v| v.to_str().ok())
+    }
+}
+
+impl TestApp {
+    pub async fn new() -> Self {
+        Self::with(|_| {}).await
+    }
+
+    /// Change the test config before the app starts.
+    pub async fn with(change: impl FnOnce(&mut Config)) -> Self {
+        let mut cfg = config();
+        change(&mut cfg);
+        let db = database::connect(&cfg.database).await.expect("db");
+        database::migrate(&db).await.expect("migrate");
+        let app = App::new(cfg, db).expect("app");
+        let routes = routes::build(app.clone()).expect("routes");
+        Self {
+            app,
+            routes,
+            cookies: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Forget every cookie: a new browser.
+    pub fn new_browser(&self) {
+        self.cookies.lock().expect("lock").clear();
+    }
+
+    pub fn cookie(&self, name: &str) -> Option<String> {
+        self.cookies.lock().expect("lock").get(name).cloned()
+    }
+
+    /// A plain GET, as a browser's first visit.
+    pub async fn get(&self, path: &str) -> Res {
+        self.send("GET", path, None, false).await
+    }
+
+    /// A GET as an Inertia visit (JSON page object).
+    pub async fn visit(&self, path: &str) -> Res {
+        self.send("GET", path, None, true).await
+    }
+
+    /// An Inertia form post with JSON, CSRF token included.
+    pub async fn post(&self, path: &str, json: serde_json::Value) -> Res {
+        self.send("POST", path, Some(json), true).await
+    }
+
+    /// Any method, as an Inertia request with the CSRF token.
+    pub async fn request(&self, method: &str, path: &str, json: Option<serde_json::Value>) -> Res {
+        self.send(method, path, json, true).await
+    }
+
+    async fn send(&self, method: &str, path: &str, json: Option<serde_json::Value>, inertia: bool) -> Res {
+        // A first GET gets the XSRF-TOKEN cookie, as a page load would.
+        if method != "GET" && self.cookie("XSRF-TOKEN").is_none() {
+            Box::pin(self.send("GET", "/up", None, false)).await;
+        }
+        let mut req = Request::builder().method(method).uri(path);
+        let jar = self.cookies.lock().expect("lock").clone();
+        if !jar.is_empty() {
+            let cookie = jar
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("; ");
+            req = req.header(header::COOKIE, cookie);
+        }
+        if let Some(token) = jar.get("XSRF-TOKEN") {
+            req = req.header("x-xsrf-token", token);
+        }
+        if inertia {
+            req = req.header("x-inertia", "true");
+        }
+        let body = match json {
+            Some(v) => {
+                req = req.header(header::CONTENT_TYPE, "application/json");
+                route::body(serde_json::to_vec(&v).expect("json"))
+            }
+            None => route::empty(),
+        };
+        let mut req = req.body(body).expect("request");
+        req.extensions_mut()
+            .insert(route::ClientAddr("127.0.0.1:50000".parse().expect("addr")));
+        let res = self.routes.handle(req).await;
+        self.keep_cookies(&res);
+        let (parts, body) = res.into_parts();
+        let body = body.collect().await.expect("body").to_bytes().to_vec();
+        Res {
+            status: parts.status,
+            headers: parts.headers,
+            body,
+        }
+    }
+
+    fn keep_cookies(&self, res: &Response<route::Body>) {
+        let mut jar = self.cookies.lock().expect("lock");
+        for v in res.headers().get_all(header::SET_COOKIE) {
+            let Some((pair, attrs)) = v.to_str().ok().map(|s| s.split_once(';').unwrap_or((s, ""))) else {
+                continue;
+            };
+            let Some((name, value)) = pair.split_once('=') else {
+                continue;
+            };
+            let expired = attrs.to_ascii_lowercase().contains("max-age=0") || value.is_empty();
+            if expired {
+                jar.remove(name.trim());
+            } else {
+                jar.insert(name.trim().to_owned(), value.trim().to_owned());
+            }
+        }
+    }
+}

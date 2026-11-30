@@ -6,12 +6,13 @@ use route::Routes;
 use crate::{error::AppError, state::App};
 
 /// Every command the binary runs. `serve` runs when none is given.
-pub fn register(routes: &Routes) -> Commands<App> {
+pub fn register(routes: &Routes, sessions: session::SqliteStore) -> Commands<App> {
     Commands::new()
         .default("serve", serve(routes.clone()))
         .add("route:list", route::command::list(routes))
         .add("config:show", crate::config::show)
         .add("migrate", migrate)
+        .add("session:prune", session::command::prune(sessions))
 }
 
 /// Arguments for `serve`. The address comes from `server.addr`.

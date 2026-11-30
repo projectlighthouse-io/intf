@@ -1,5 +1,9 @@
 //! The HTTP stack end to end: real route table and layers, in-memory SQLite.
 
+mod common;
+
+use common::TestApp;
+
 use std::time::Duration;
 
 use http_body_util::BodyExt;
@@ -7,55 +11,10 @@ use route::{
     IntoResponse, Routes,
     http::{Request, Response, StatusCode, header},
 };
-use server::{
-    config::{Config, CryptConfig, DatabaseConfig, LogFormat, LoggingConfig, ServerConfig},
-    database,
-    error::AppError,
-    rate_limit::{Feature, KeySpec, Per, RateLimit},
-    routes,
-    state::App,
-};
+use server::error::AppError;
 
 async fn app(hsts: bool) -> Routes {
-    let cfg = Config {
-        server: ServerConfig {
-            addr: "127.0.0.1:0".parse().expect("addr"),
-            hsts,
-            trusted_proxies: vec![],
-        },
-        database: DatabaseConfig {
-            url: "sqlite::memory:".into(),
-            busy_timeout: Duration::from_secs(1),
-            // One connection: each in-memory connection is its own database.
-            pool: db::PoolConfig {
-                max_connections: 1,
-                ..db::PoolConfig::default()
-            },
-        },
-        logging: LoggingConfig {
-            filter: "off".into(),
-            format: LogFormat::Pretty,
-        },
-        mail: mail::Config::default(),
-        crypt: CryptConfig {
-            app_key: crypt::Keys::generate().into(),
-        },
-        rate_limits: Feature::ALL
-            .iter()
-            .map(|&f| {
-                (
-                    f,
-                    RateLimit {
-                        per: Per::Minute,
-                        max: 5,
-                        by: KeySpec::try_from("ip".to_owned()).expect("spec"),
-                    },
-                )
-            })
-            .collect(),
-    };
-    let db = database::connect(&cfg.database).await.expect("db");
-    routes::build(App::new(cfg, db).expect("app")).expect("routes")
+    TestApp::with(|c| c.server.hsts = hsts).await.routes
 }
 
 async fn get(routes: &Routes, path: &str, request_id: Option<&str>) -> Response<route::Body> {
@@ -140,4 +99,21 @@ fn errors_hide_details_and_429_says_when_to_retry() {
 
     let res = AppError::Config("secret detail".into()).into_response();
     assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn csrf_cookie_follows_secure_cookies() {
+    for secure in [true, false] {
+        let t = TestApp::with(|c| c.server.secure_cookies = secure).await;
+        let res = t.get("/up").await;
+        let cookie = res
+            .headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find(|c| c.starts_with("XSRF-TOKEN="))
+            .expect("XSRF-TOKEN cookie")
+            .to_owned();
+        assert_eq!(cookie.contains("Secure"), secure, "{cookie}");
+    }
 }

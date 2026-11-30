@@ -381,6 +381,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "csrf"
+version = "0.1.1"
+source = "git+https://github.com/projectlighthouse-io/toolkit?rev=90abce6#90abce650b3663c34d0922a3e4b6f697075d9b67"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "getrandom 0.3.4",
+ "http",
+ "http-body",
+ "http-body-util",
+ "route",
+ "serde_urlencoded",
+ "tower",
+ "tracing",
+]
+
+[[package]]
 name = "db"
 version = "0.2.1"
 source = "git+https://github.com/projectlighthouse-io/toolkit?rev=90abce6#90abce650b3663c34d0922a3e4b6f697075d9b67"
@@ -994,6 +1011,20 @@ checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.2",
+]
+
+[[package]]
+name = "inertia"
+version = "0.1.1"
+source = "git+https://github.com/projectlighthouse-io/toolkit?rev=90abce6#90abce650b3663c34d0922a3e4b6f697075d9b67"
+dependencies = [
+ "route",
+ "serde",
+ "serde_json",
+ "session",
+ "tower",
+ "tracing",
+ "validate",
 ]
 
 [[package]]
@@ -1615,6 +1646,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "securecookie"
+version = "0.1.0"
+source = "git+https://github.com/projectlighthouse-io/toolkit?rev=90abce6#90abce650b3663c34d0922a3e4b6f697075d9b67"
+dependencies = [
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "getrandom 0.3.4",
+ "hmac",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1696,12 +1741,17 @@ dependencies = [
  "command",
  "configured",
  "crypt",
+ "csrf",
  "db",
  "http-body-util",
+ "inertia",
  "ipnet",
  "mail",
  "route",
+ "securecookie",
  "serde",
+ "serde_json",
+ "session",
  "sqlx",
  "thiserror",
  "throttle",
@@ -1709,6 +1759,28 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "uuid",
+ "validate",
+]
+
+[[package]]
+name = "session"
+version = "0.1.2"
+source = "git+https://github.com/projectlighthouse-io/toolkit?rev=90abce6#90abce650b3663c34d0922a3e4b6f697075d9b67"
+dependencies = [
+ "base64 0.22.1",
+ "clap",
+ "configured",
+ "csrf",
+ "getrandom 0.3.4",
+ "http",
+ "route",
+ "securecookie",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tower",
+ "tracing",
  "uuid",
 ]
 
@@ -2425,6 +2497,26 @@ dependencies = [
  "js-sys",
  "serde_core",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "validate"
+version = "0.2.0"
+source = "git+https://github.com/projectlighthouse-io/toolkit?rev=90abce6#90abce650b3663c34d0922a3e4b6f697075d9b67"
+dependencies = [
+ "route",
+ "serde",
+ "validate-derive",
+]
+
+[[package]]
+name = "validate-derive"
+version = "0.2.0"
+source = "git+https://github.com/projectlighthouse-io/toolkit?rev=90abce6#90abce650b3663c34d0922a3e4b6f697075d9b67"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

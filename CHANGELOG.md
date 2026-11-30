@@ -42,6 +42,17 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (under Security). Signing out is logged.
 - `intf serve` refuses to start while migrations are pending.
 - A test checks that SQL keywords and functions are uppercase in migrations and Rust (`sql_style`).
+- Postgres: `DATABASE_URL=postgres://…` runs the panel on Postgres (`migrations-pg/`). The store
+  and server test suites run on both (`make test-pg`).
+- One binary: the UI build, the agent binaries and the config are embedded; a `config/` folder
+  on disk still wins in a checkout.
+- `intf backup` / `intf restore` and a daily SQLite backup inside `intf serve`, kept N deep, with an
+  optional upload to an S3-compatible bucket (`BACKUP_S3_*`).
+- `/health/live` and `/health/ready`; `intf serve` drains on SIGTERM (ready turns 503, agents are sent
+  to reconnect, open requests get `server.drain_grace`).
+- Listens on `$PORT` when a platform sets it.
+- `make release` (static Linux binary) and `make deploy HOST=… DOMAIN=…` (systemd + Caddy);
+  `docs/deploy.md`; `config/production.toml` (JSON logs, HSTS, `TRUSTED_PROXY`).
 
 ### Changed
 
@@ -66,6 +77,11 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A second `intf serve` on the same SQLite file now refuses to start instead of sharing it.
+- Agents ping the panel every 20 s (proxies with a 60 s idle timeout no longer cut them) and
+  reconnect with jitter.
+- A stalled join is failed once even when two instances overlap; a ping the agent never answers
+  ends as lost instead of running forever.
 - macOS: the agent addressed `wireguard-go`'s interface by an alias `wg` doesn't know, and started a new
   `wireguard-go` on every config change.
 - macOS `sh` under sudo misread `install.sh` (non-ASCII text).

@@ -271,6 +271,7 @@ onUnmounted(closeMenu)
 
 .item {
   display: block;
+  box-sizing: border-box;
   width: 100%;
   text-align: left;
   padding: 8px 10px;

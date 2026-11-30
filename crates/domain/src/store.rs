@@ -1,0 +1,181 @@
+//! Store traits: the seam between the app and its database. `store` implements them on
+//! SQLite. Every method takes `now` instead of reading a clock, so tests control time.
+//!
+//! Lookups by public uuid are always scoped to their parent (team or pool): a uuid from
+//! another team must not reach the row, even if someone guesses or leaks it.
+
+use std::future::Future;
+
+use crate::{
+    activity::{ActivityEvent, NewActivity},
+    ids::{ActivityEventId, JoinAttemptId, JoinTokenUuid, MachineId, MachineUuid, PoolId, PoolUuid, TeamId},
+    join::{JoinAttempt, JoinError, JoinErrorKind, JoinToken, NewJoinToken, StepState},
+    machines::{Machine, MachineFacts, MachineStatus, MachineWithPresence, NewMachine, PresenceUpdate},
+    pools::{NewPool, Pool, PoolSummary},
+    time::Timestamp,
+    types::{Cidr, IpAddress, Slug, TokenHash},
+};
+
+/// Why a store call failed.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// No such row (or it belongs to someone else, or is soft-deleted).
+    #[error("not found")]
+    NotFound,
+    /// A uniqueness rule refused it; the field says which, e.g. `slug`.
+    #[error("{0} is already taken")]
+    Taken(&'static str),
+    /// No free pool slice left in the team's range.
+    #[error("no free network left in the team's range")]
+    RangeFull,
+    /// No free address left in the pool.
+    #[error("no free address left in the pool")]
+    PoolFull,
+    /// A row in the database doesn't parse (bad JSON, unknown enum value).
+    #[error("corrupt row: {0}")]
+    Corrupt(String),
+    /// The database itself failed.
+    #[error("database: {0}")]
+    Db(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
+/// Result of a store call.
+pub type StoreResult<T> = Result<T, StoreError>;
+
+/// Team data intf adds to the toolkit's `teams` table.
+pub trait TeamStore {
+    /// The range a team's pools are carved from.
+    fn mesh_range(&self, team: TeamId) -> impl Future<Output = StoreResult<Cidr>> + Send;
+}
+
+/// Pools.
+pub trait PoolStore {
+    /// Create a pool with the first free slice of the team's range. Atomic: two pools
+    /// created at once never get overlapping slices.
+    fn create_pool(&self, new: NewPool, now: Timestamp) -> impl Future<Output = StoreResult<Pool>> + Send;
+
+    /// A live pool of `team`.
+    fn pool(&self, team: TeamId, uuid: PoolUuid) -> impl Future<Output = StoreResult<Pool>> + Send;
+
+    /// The team's live pools with machine counts, by name.
+    fn pools(&self, team: TeamId) -> impl Future<Output = StoreResult<Vec<PoolSummary>>> + Send;
+
+    /// Rename a live pool.
+    fn rename_pool(&self, pool: PoolId, name: String, slug: Slug) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// Soft-delete a pool. Refused while it still has machines.
+    fn delete_pool(&self, pool: PoolId, now: Timestamp) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// Make `machine` (which must be in the pool) the hub.
+    fn set_hub(&self, pool: PoolId, machine: MachineId) -> impl Future<Output = StoreResult<()>> + Send;
+}
+
+/// Machines, their presence, facts and labels.
+pub trait MachineStore {
+    /// Add a machine with the first free address in the pool, an empty presence row and
+    /// its labels, in one transaction.
+    fn add_machine(&self, new: NewMachine, now: Timestamp) -> impl Future<Output = StoreResult<Machine>> + Send;
+
+    /// A machine of `pool` that isn't removed.
+    fn machine(&self, pool: PoolId, uuid: MachineUuid) -> impl Future<Output = StoreResult<Machine>> + Send;
+
+    /// The pool's machines that aren't removed, with presence, by name.
+    fn machines(&self, pool: PoolId) -> impl Future<Output = StoreResult<Vec<MachineWithPresence>>> + Send;
+
+    /// The mesh IPs in use in a pool.
+    fn mesh_ips(&self, pool: PoolId) -> impl Future<Output = StoreResult<Vec<IpAddress>>> + Send;
+
+    /// Set the lifecycle state. `joined_at` is set the first time it goes online.
+    fn set_status(
+        &self,
+        machine: MachineId,
+        status: MachineStatus,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// Remove a machine: frees its name and address. Clears it as hub.
+    fn remove_machine(&self, machine: MachineId, now: Timestamp) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// Heartbeat. Touches only `machine_presence`.
+    fn record_presence(
+        &self,
+        machine: MachineId,
+        update: PresenceUpdate,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// Online machines with no heartbeat since `cutoff`: marks them offline and returns them.
+    fn mark_stale_offline(
+        &self,
+        cutoff: Timestamp,
+    ) -> impl Future<Output = StoreResult<Vec<(MachineId, PoolId)>>> + Send;
+
+    /// Replace what the agent last reported.
+    fn save_facts(&self, facts: MachineFacts) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// What the agent last reported, if anything.
+    fn facts(&self, machine: MachineId) -> impl Future<Output = StoreResult<Option<MachineFacts>>> + Send;
+}
+
+/// Join tokens.
+pub trait JoinTokenStore {
+    /// Save a new token.
+    fn create_join_token(
+        &self,
+        new: NewJoinToken,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<JoinToken>> + Send;
+
+    /// The pool's tokens, newest first.
+    fn join_tokens(&self, pool: PoolId) -> impl Future<Output = StoreResult<Vec<JoinToken>>> + Send;
+
+    /// Spend one use of the token with this hash. Atomic: a single-use token used by two
+    /// machines at once succeeds for exactly one. `Ok(Err(..))` says why it was refused.
+    fn use_join_token(
+        &self,
+        hash: &TokenHash,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<Result<JoinToken, JoinErrorKind>>> + Send;
+
+    /// Revoke a token of `pool`. Revoking twice keeps the first time.
+    fn revoke_join_token(
+        &self,
+        pool: PoolId,
+        uuid: JoinTokenUuid,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+}
+
+/// Join attempts.
+pub trait JoinAttemptStore {
+    /// Start an attempt with all steps pending.
+    fn start_attempt(
+        &self,
+        token: crate::ids::JoinTokenId,
+        source_ip: Option<IpAddress>,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<JoinAttempt>> + Send;
+
+    /// Save the attempt's progress.
+    fn update_attempt(
+        &self,
+        attempt: JoinAttemptId,
+        machine: Option<MachineId>,
+        steps: &[StepState],
+        error: Option<&JoinError>,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+}
+
+/// The activity log.
+pub trait ActivityStore {
+    /// Append an event.
+    fn record(&self, event: NewActivity, now: Timestamp) -> impl Future<Output = StoreResult<ActivityEvent>> + Send;
+
+    /// The team's events, newest first: up to `limit` older than `before` (a page cursor).
+    fn activity(
+        &self,
+        team: TeamId,
+        before: Option<ActivityEventId>,
+        limit: u32,
+    ) -> impl Future<Output = StoreResult<Vec<ActivityEvent>>> + Send;
+}

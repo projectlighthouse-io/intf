@@ -9,3 +9,12 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+ipnet = { workspace = true }
+semver = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true, features = ["uuid", "json"] }
+thiserror = { workspace = true }
+uuid = { workspace = true }

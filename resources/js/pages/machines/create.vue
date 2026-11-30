@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * Add a machine: pick its kind, name and labels, copy one command, and watch it join live.
- * The page polls the attempt; when it succeeds or fails the server redirects to the result page.
+ * The page polls the attempt; once it succeeds or fails, polling stops and the result page opens.
  */
 import { router, usePoll } from '@inertiajs/vue3'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -57,8 +57,21 @@ watch([kind, name, labels], () => {
   }, 400)
 })
 
-// Live progress while the machine joins.
-usePoll(2000, { only: ['attempt'] })
+// Live progress while the machine joins; stops when the join ends either way.
+const poll = usePoll(2000, { only: ['attempt'] })
+watch(
+  () => props.attempt,
+  (a) => {
+    if (!a) return
+    const failed = a.error !== undefined || a.steps.some((s) => s.status === 'failed')
+    const joined = a.steps.every((s) => s.status === 'done')
+    if (failed || joined) {
+      poll.stop()
+      router.visit(`${base.value}/join-attempts/${a.uuid}`)
+    }
+  },
+  { immediate: true },
+)
 
 const remaining = ref(0)
 let tick: ReturnType<typeof setInterval> | undefined

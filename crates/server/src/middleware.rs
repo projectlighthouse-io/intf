@@ -65,6 +65,8 @@ where
         req.extensions_mut().insert(RequestId(id.clone()));
 
         let client_ip = req.extensions().get::<ClientIp>().map(|c| c.0);
+        // Partial reloads are mostly polls; logged at debug so they don't drown the log.
+        let partial = req.headers().contains_key("x-inertia-partial-data");
         let span = tracing::info_span!(
             "request",
             method = %req.method(),
@@ -80,7 +82,11 @@ where
                 let Ok(mut res) = fut.await;
                 let status = res.status().as_u16();
                 let latency_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-                tracing::info!(status, latency_ms, "response");
+                if partial && status < 400 {
+                    tracing::debug!(status, latency_ms, "response");
+                } else {
+                    tracing::info!(status, latency_ms, "response");
+                }
                 res.headers_mut().insert(REQUEST_ID, id);
                 Ok(res)
             }

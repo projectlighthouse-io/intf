@@ -188,7 +188,7 @@ export const joinFailed = {
     ...joined.steps.slice(0, 4),
     { step: 'handshake' as const, status: 'failed' as const, started_at: at('16:42:10'), finished_at: at('16:43:11') },
   ],
-  error: { code: 'handshake_timeout' as const, step: 'handshake', after_secs: 60 },
+  error: { code: 'handshake_timeout' as const, step: 'handshake', after_secs: 25 },
   log: [
     { time: '16:42:10', text: 'wg: peer do-lon1-01 added' },
     { time: '16:42:11', text: 'wg: sending handshake initiation' },

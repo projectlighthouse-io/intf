@@ -9,7 +9,6 @@ import AppLayout from '../../layouts/AppLayout.vue'
 import AgentLog from '../../components/AgentLog.vue'
 import Breadcrumbs from '../../components/Breadcrumbs.vue'
 import Button from '../../components/Button.vue'
-import CopyField from '../../components/CopyField.vue'
 import Icon from '../../components/Icon.vue'
 import StatusDot from '../../components/StatusDot.vue'
 import StepMark from '../../components/StepMark.vue'
@@ -47,8 +46,6 @@ const summary = computed(() => {
   return `The ${noun.value} stopped answering while joining.`
 })
 
-const doctor = computed(() => `sudo intf-agent doctor --hub ${hub.value}`)
-
 function retry() {
   router.post(`${base.value}/join-attempts/${props.attempt.uuid}/retry`)
 }
@@ -77,9 +74,8 @@ function cancel() {
             <li>
               <span class="mono num">1</span>
               <div>
-                <div class="fix-title">Run the checker on the {{ noun }}</div>
-                <div class="fix-text">It tests DNS, the control plane and UDP to the hub, and says which one fails.</div>
-                <CopyField :text="doctor" class="doctor" />
+                <div class="fix-title">Try another network</div>
+                <div class="fix-text">Hotel, café and guest Wi-Fi often drop UDP. A phone hotspot usually lets it through; the {{ noun }} comes online by itself.</div>
               </div>
             </li>
             <li>
@@ -93,7 +89,7 @@ function cancel() {
               <span class="mono num">3</span>
               <div>
                 <div class="fix-title">Check the hub’s firewall</div>
-                <div class="fix-text">{{ hub }} must accept UDP {{ wg_port }}. intf opens it, unless a cloud firewall sits in front.</div>
+                <div class="fix-text">{{ hub }} must accept UDP {{ wg_port }}, in its own firewall and in any cloud firewall in front of it.</div>
               </div>
             </li>
           </ol>
@@ -228,11 +224,6 @@ h2 {
   color: var(--muted);
   font-size: 13px;
   margin-top: 2px;
-}
-
-.doctor {
-  margin-top: 8px;
-  max-width: 520px;
 }
 
 .actions {

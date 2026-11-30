@@ -27,4 +27,6 @@ export type ActivityEvent = Base &
     | { kind: 'join_token_created'; machine: null; data: { token_name: string; single_use: boolean; ttl_s: number } }
     | { kind: 'keys_rotated'; machine: null; data: { machines: number; recovered_ms: number } }
     | { kind: 'signed_in_new_device'; machine: null; data: { device: string; place: string; method: 'password' | 'passkey' | 'github' | 'google' } }
+    /** Everything else (renames, hub changes, removals, …): the server words it. */
+    | { kind: 'other'; machine: MachineRef | null; data: { text: string; tone: 'ok' | 'warn' | 'ink' | 'idle' } }
   )

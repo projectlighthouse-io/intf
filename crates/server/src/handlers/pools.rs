@@ -132,52 +132,6 @@ fn description(text: Option<&str>) -> Option<String> {
     text.map(str::trim).filter(|d| !d.is_empty()).map(str::to_owned)
 }
 
-/// One machine on the pool page. Usage and facts fill in with the agent (floors 4-5).
-#[derive(Serialize)]
-pub struct MachineRow {
-    uuid: MachineUuid,
-    name: String,
-    kind: domain::machines::MachineKind,
-    status: MachineStatus,
-    is_hub: bool,
-    location: Option<String>,
-    public_ip: Option<String>,
-    behind_nat: bool,
-    mesh_ip: String,
-}
-
-/// Props for `pools/show`. Capacity, links and diagnosis come with the agent (floors 4-5).
-#[derive(Serialize)]
-pub struct ShowPage {
-    pool: PoolSummary,
-    machines: Vec<MachineRow>,
-    /// The addresses the next machines will get, for the empty pool sketch.
-    next_ips: Vec<String>,
-}
-
-/// `GET /pools/{pool}`.
-pub async fn show(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<ShowPage>> {
-    let pool = &access.pool;
-    let machines = cx.store.machines(pool.id).await.map_err(store_error)?;
-    let taken: Vec<_> = machines.iter().map(|m| m.machine.mesh_ip.0).collect();
-    let next_ips = pool.mesh_cidr.0.hosts().filter(|ip| !taken.contains(ip)).take(3).map(|ip| ip.to_string()).collect();
-    let rows = machines
-        .iter()
-        .map(|m| MachineRow {
-            uuid: m.machine.uuid,
-            name: m.machine.name.to_string(),
-            kind: m.machine.kind,
-            status: m.machine.status,
-            is_hub: pool.hub_machine_id == Some(m.machine.id),
-            location: m.machine.location.clone(),
-            public_ip: m.presence.public_ip.map(|ip| ip.to_string()),
-            behind_nat: m.presence.behind_nat,
-            mesh_ip: m.machine.mesh_ip.to_string(),
-        })
-        .collect();
-    Ok(inertia::render("pools/show", ShowPage { pool: summary(pool, &machines), machines: rows, next_ips }))
-}
-
 /// The pool as the settings form edits it.
 #[derive(Serialize)]
 pub struct SettingsPool {

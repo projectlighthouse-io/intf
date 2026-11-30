@@ -101,5 +101,13 @@ export function describe(e: ActivityEvent, base: string, alerts: boolean): Activ
         after: '',
         detail: dots(e.data.device, e.data.place, e.data.method === 'github' ? 'GitHub' : e.data.method === 'google' ? 'Google' : e.data.method),
       }
+    case 'other':
+      return {
+        dot: e.data.tone,
+        before: `${e.actor ?? 'intf'} ${e.data.text}`,
+        link: null,
+        after: '',
+        detail: e.machine ? ['On ', { mono: e.machine.name }] : [],
+      }
   }
 }

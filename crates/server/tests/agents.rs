@@ -364,3 +364,37 @@ async fn terminal_end_to_end() {
     let s = domain::store::TerminalStore::terminal(&t.app.store, uuid).await.expect("db").expect("session");
     assert!(s.ended_at.is_some());
 }
+
+#[tokio::test]
+async fn pool_overview_network_and_activity() {
+    let m = mesh().await;
+    let base = format!("/pools/{}", m.s.pool.uuid);
+    eventually("a link and metrics", async || {
+        let page = m.s.t.visit(&base).await.json();
+        page["props"]["links"].as_array().is_some_and(|l| !l.is_empty())
+            && page["props"]["machines"][0]["usage"]["cpu_pct"] == 12.5
+    })
+    .await;
+    let page = m.s.t.visit(&base).await.json();
+    let props = &page["props"];
+    assert_eq!(props["machines"].as_array().map(Vec::len), Some(2));
+    assert_eq!(props["links"][0]["to"], "droplet");
+    assert_eq!(props["links"][0]["to_hub"], true);
+    assert!(props["cpu"]["cores"].as_i64().is_some_and(|c| c > 0));
+    assert_eq!(props["mesh"]["total"], 1);
+    assert!(props["offline"].as_array().is_some_and(Vec::is_empty));
+
+    let net = m.s.t.visit(&format!("{base}/network")).await.json();
+    assert_eq!(net["component"], "pools/network");
+    assert_eq!(net["props"]["nodes"].as_array().map(Vec::len), Some(2));
+    assert_eq!(net["props"]["links"][0]["endpoints"][0], "127.0.0.1:51820");
+
+    let feed = m.s.t.visit(&format!("{base}/activity")).await.json();
+    let kinds: Vec<&str> =
+        feed["props"]["events"].as_array().expect("events").iter().filter_map(|e| e["kind"].as_str()).collect();
+    assert!(kinds.contains(&"machine_joined") && kinds.contains(&"join_token_created"), "{kinds:?}");
+    let machines_only = m.s.t.visit(&format!("{base}/activity?filter=machines")).await.json();
+    assert!(
+        machines_only["props"]["events"].as_array().expect("events").iter().all(|e| e["kind"] != "join_token_created")
+    );
+}

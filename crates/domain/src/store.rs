@@ -163,6 +163,12 @@ pub trait JoinTokenStore {
     /// committing to it. Tokens of deleted pools aren't found.
     fn find_join_token(&self, hash: &TokenHash) -> impl Future<Output = StoreResult<Option<JoinToken>>> + Send;
 
+    /// A token by public id (any pool): for naming it in the activity feed.
+    fn find_join_token_by_uuid(
+        &self,
+        uuid: JoinTokenUuid,
+    ) -> impl Future<Output = StoreResult<Option<JoinToken>>> + Send;
+
     /// The pool's tokens, newest first.
     fn join_tokens(&self, pool: PoolId) -> impl Future<Output = StoreResult<Vec<JoinToken>>> + Send;
 
@@ -328,6 +334,20 @@ pub trait TerminalStore {
 pub trait ActivityStore {
     /// Append an event.
     fn record(&self, event: NewActivity, now: Timestamp) -> impl Future<Output = StoreResult<ActivityEvent>> + Send;
+
+    /// The pool's events, newest first: up to `limit` older than `before` (a page cursor).
+    fn pool_activity(
+        &self,
+        pool: PoolId,
+        before: Option<ActivityEventId>,
+        limit: u32,
+    ) -> impl Future<Output = StoreResult<Vec<ActivityEvent>>> + Send;
+
+    /// An event by public id, to turn a page cursor back into an id.
+    fn activity_event(
+        &self,
+        uuid: crate::ids::ActivityEventUuid,
+    ) -> impl Future<Output = StoreResult<Option<ActivityEvent>>> + Send;
 
     /// The team's events, newest first: up to `limit` older than `before` (a page cursor).
     fn activity(

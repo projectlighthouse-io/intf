@@ -1,6 +1,6 @@
 use domain::{
     activity::{Activity, ActivityEvent, Actor, NewActivity},
-    ids::{ActivityEventId, ActivityEventUuid, MachineId, TeamId, UserId},
+    ids::{ActivityEventId, ActivityEventUuid, MachineId, PoolId, TeamId, UserId},
     store::{ActivityStore, StoreError, StoreResult},
     time::Timestamp,
 };
@@ -64,6 +64,35 @@ impl ActivityStore for SqliteStore {
         .await
         .map_err(db)?;
         event(&row)
+    }
+
+    async fn pool_activity(
+        &self,
+        pool: PoolId,
+        before: Option<ActivityEventId>,
+        limit: u32,
+    ) -> StoreResult<Vec<ActivityEvent>> {
+        let rows = sqlx::query(&format!(
+            "select {EVENT} from activity_events \
+             where pool_id = ?1 and (?2 is null or id < ?2) \
+             order by id desc limit ?3"
+        ))
+        .bind(pool)
+        .bind(before)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)?;
+        rows.iter().map(event).collect()
+    }
+
+    async fn activity_event(&self, uuid: ActivityEventUuid) -> StoreResult<Option<ActivityEvent>> {
+        let row = sqlx::query(&format!("select {EVENT} from activity_events where uuid = ?"))
+            .bind(uuid)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db)?;
+        row.as_ref().map(event).transpose()
     }
 
     async fn activity(

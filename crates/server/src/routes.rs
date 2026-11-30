@@ -24,7 +24,9 @@ use crate::{
 
 /// Every route in one place.
 pub fn register(r: &mut Router<App>) {
-    use handlers::{account, accounts, join_tokens, machines, passkeys, pools, teams, terminals, two_factor};
+    use handlers::{
+        account, accounts, join_tokens, machines, passkeys, pool_pages, pools, teams, terminals, two_factor,
+    };
 
     r.get("/up", handlers::up).name("up");
     r.get("/", handlers::home).name("home");
@@ -76,7 +78,9 @@ pub fn register(r: &mut Router<App>) {
         r.post("/account/tokens", handlers::api_tokens::store).name("tokens.store");
         r.delete("/account/tokens/{token}", handlers::api_tokens::destroy).name("tokens.destroy");
         r.delete("/account/social/{provider}", handlers::social::unlink).name("social.unlink");
-        r.get("/pools/{pool}", pools::show).name("pools.show");
+        r.get("/pools/{pool}", pool_pages::show).name("pools.show");
+        r.get("/pools/{pool}/network", pool_pages::network).name("pools.network");
+        r.get("/pools/{pool}/activity", pool_pages::activity).name("pools.activity");
         r.get("/pools/{pool}/settings", pools::settings).name("pools.settings");
         r.get("/pools/{pool}/settings/rotate-keys", pools::settings_rotate).name("pools.settings.rotate");
         r.patch("/pools/{pool}/settings", pools::update).name("pools.update");

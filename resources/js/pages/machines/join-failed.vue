@@ -16,7 +16,9 @@ import StepMark from '../../components/StepMark.vue'
 import { doneTitle, kindNoun } from '../../lib/join'
 import type { JoinAttempt } from '../../types/join'
 
-type JoinErrorCode = 'token_invalid' | 'token_expired' | 'token_used_up' | 'token_revoked' | 'pool_full' | 'handshake_timeout' | 'agent_unsupported' | 'timed_out'
+type JoinErrorCode =
+  | 'token_invalid' | 'token_expired' | 'token_used_up' | 'token_revoked' | 'pool_full' | 'handshake_timeout'
+  | 'agent_unsupported' | 'timed_out' | 'no_hub' | 'name_taken' | 'key_in_use'
 
 const props = defineProps<{
   pool: { uuid: string; name: string }
@@ -39,6 +41,9 @@ const summary = computed(() => {
   if (e.code.startsWith('token_')) return 'The join token wasn’t accepted. Create a new install command and run it again.'
   if (e.code === 'pool_full') return 'There are no free addresses left in this pool’s range.'
   if (e.code === 'agent_unsupported') return 'The agent on the machine is too old for this panel.'
+  if (e.code === 'no_hub') return 'This pool has no hub yet, and this machine is behind NAT. Add a machine with a public IP first.'
+  if (e.code === 'name_taken') return 'Another machine in this pool already has that name.'
+  if (e.code === 'key_in_use') return 'Another machine already uses this WireGuard key. Remove the agent’s state file and join again.'
   return `The ${noun.value} stopped answering while joining.`
 })
 

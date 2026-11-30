@@ -10,6 +10,7 @@ pub mod api_tokens;
 pub mod join_tokens;
 pub mod machines;
 pub mod passkeys;
+pub mod pool_pages;
 pub mod pools;
 pub mod social;
 pub mod teams;

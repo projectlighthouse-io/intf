@@ -61,6 +61,17 @@ async fn unknown_path_is_404_with_the_same_headers() {
 }
 
 #[tokio::test]
+async fn unknown_page_renders_the_error_page() {
+    let t = TestApp::new().await;
+    let res = t.visit("/no/such/page").await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
+    let page = res.json();
+    assert_eq!(page["component"], "errors/show");
+    assert_eq!(page["props"]["status"], 404);
+    assert_eq!(page["props"]["request"], "GET /no/such/page");
+}
+
+#[tokio::test]
 async fn request_id_is_kept_when_well_formed_and_replaced_otherwise() {
     let routes = app(false).await;
 

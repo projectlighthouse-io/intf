@@ -1,11 +1,6 @@
 //! The route table and the layers around it.
 
-use std::convert::Infallible;
-
-use route::{
-    IntoResponse, Router, Routes,
-    http::{Request, StatusCode},
-};
+use route::{Router, Routes, http::StatusCode};
 use tower::{
     ServiceBuilder,
     util::{MapRequestLayer, MapResponseLayer},
@@ -128,7 +123,8 @@ pub fn register(r: &mut Router<App>) {
 }
 
 /// Build the routes with every layer: client IP, request id and tracing, security
-/// headers, session, CSRF and Inertia. Unmatched paths get a 404 through the first three.
+/// headers, session, CSRF and Inertia. Unmatched paths are a file under `public/`, or the
+/// error page as a 404.
 pub fn build(app: App) -> Result<Routes, AppError> {
     let hsts = app.cfg.server.hsts;
     let csp = middleware::csp(&app.cfg.app.url, app.cfg.server.dev_origin.as_deref());
@@ -142,7 +138,31 @@ pub fn build(app: App) -> Result<Routes, AppError> {
     // First layer added is the outermost: the client IP is known before the span opens,
     // and the span covers the header layer.
     r.layer(client_ip.clone()).layer(TraceLayer).layer(headers.clone());
+    page_layers(&mut r, &app)?;
+    register(&mut r);
+    social_routes(&mut r, &app.cfg.socialite)?;
 
+    // Router layers don't wrap the fallback, so it gets its own copies: a file under
+    // public/ (the build's assets, the agents), else a page router whose only route
+    // answers 404, which the error-pages layer renders.
+    let mut missing = Router::new();
+    page_layers(&mut missing, &app)?;
+    missing.get("/{*path}", not_found).name("not-found");
+    let missing = missing.build(app.clone())?;
+    let files = tower_http::services::ServeDir::new(app.cfg.server.root.join("public")).fallback(missing);
+    let boxed = |res: route::http::Response<_>| {
+        use http_body_util::BodyExt;
+        res.map(|b: tower_http::services::fs::ServeFileSystemResponseBody| b.map_err(Into::into).boxed_unsync())
+    };
+    r.fallback(
+        ServiceBuilder::new().layer(client_ip).layer(TraceLayer).layer(headers).map_response(boxed).service(files),
+    );
+    Ok(r.build(app)?)
+}
+
+/// What every page needs, innermost last: session, CSRF, shared props, Inertia, error
+/// pages, sign-in and teams.
+fn page_layers(r: &mut Router<App>, app: &App) -> Result<(), AppError> {
     let secure = app.cfg.server.secure_cookies;
     let sessions = session::layer(session::SqliteStore::new(app.db.pool().clone()), app.cfg.cookie_codec()?)
         .config(session::Config { secure, ..app.cfg.session.clone() })
@@ -151,24 +171,12 @@ pub fn build(app: App) -> Result<Routes, AppError> {
     // Every POST/PUT/PATCH/DELETE needs the token Inertia sends from the XSRF-TOKEN cookie.
     r.layer(csrf::layer::<session::Session>().secure(secure));
     r.layer(MapRequestLayer::new(crate::shared::slot));
-    r.layer(pages(&app)?);
+    r.layer(pages(app)?);
     r.layer(crate::error_pages::ErrorPagesLayer);
-    r.layer(auth_layer(&app)?);
+    r.layer(auth_layer(app)?);
     r.layer(teams::layer(access::teams(&app.db), teams::auth_user(|u: &User| u.id)));
     r.layer(crate::shared::FillLayer(app.clone()));
-
-    register(&mut r);
-    social_routes(&mut r, &app.cfg.socialite)?;
-    // Router layers don't wrap the fallback, so it gets its own copy.
-    // Anything else is a file under public/ (the build's assets), or 404.
-    let files =
-        tower_http::services::ServeDir::new(app.cfg.server.root.join("public")).fallback(tower::service_fn(not_found));
-    let boxed = |res: route::http::Response<_>| {
-        use http_body_util::BodyExt;
-        res.map(|b: tower_http::services::fs::ServeFileSystemResponseBody| b.map_err(Into::into).boxed_unsync())
-    };
-    r.fallback(ServiceBuilder::new().layer(TraceLayer).layer(headers).map_response(boxed).service(files));
-    Ok(r.build(app)?)
+    Ok(())
 }
 
 /// Inertia: the UI's root template, asset tags from Vite (its dev server while
@@ -231,6 +239,7 @@ fn auth_layer(app: &App) -> Result<auth::AuthLayer<UserStore>, AppError> {
     Ok(layer)
 }
 
-async fn not_found(_: Request<route::Body>) -> Result<route::http::Response<route::Body>, Infallible> {
-    Ok((StatusCode::NOT_FOUND, "not found").into_response())
+/// A page that doesn't exist: a bare 404 for the error-pages layer to render.
+async fn not_found(_: route::Cx<App>) -> Result<StatusCode, AppError> {
+    Ok(StatusCode::NOT_FOUND)
 }

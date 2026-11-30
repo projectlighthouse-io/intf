@@ -21,6 +21,13 @@ export function percentOf(part: number | null, total: number | null): number | n
   return part === null || total === null ? null : percent(part, total)
 }
 
+/** A CPU-style percentage people can read at any size: 0.07%, 8.3%, 31%. "—" when unknown. */
+export function pct(v: number | null): string {
+  if (v === null) return '—'
+  const shown = v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : String(Math.round(v))
+  return `${shown}%`
+}
+
 /** A number with its unit, or "—" when the machine doesn't report it. */
 export function orDash(v: number | string | null, unit = ''): string {
   return v === null ? '—' : `${v}${unit}`

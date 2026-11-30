@@ -244,7 +244,7 @@ pub async fn show(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<ShowP
                     os: f.and_then(|f| f.os.clone()).unwrap_or_default(),
                     vm: None,
                 },
-                usage: Usage { cpu_pct: pct.map(one_decimal), mem_used_bytes: mem_used, mem_total_bytes: mem_total },
+                usage: Usage { cpu_pct: pct.map(two_decimals), mem_used_bytes: mem_used, mem_total_bytes: mem_total },
             }
         })
         .collect();
@@ -708,7 +708,7 @@ async fn token_name(app: &App, token: domain::ids::JoinTokenUuid) -> String {
         .unwrap_or_else(|| "a deleted token".into())
 }
 
-/// A percentage as people read it: `0.4123` → `0.4`, `12.56` → `12.6`.
-pub(crate) fn one_decimal(pct: f64) -> f64 {
-    (pct * 10.0).round() / 10.0
+/// A percentage to two decimals: enough for an idle server's `0.07`; the UI picks how many to show.
+pub(crate) fn two_decimals(pct: f64) -> f64 {
+    (pct * 100.0).round() / 100.0
 }

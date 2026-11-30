@@ -157,6 +157,19 @@ export const screens: Screen[] = [
   },
   { key: 'MachineDetail', group: 'Machines', component: 'machines/show', url: `${poolUrl}/machines/${piDetail.machine.uuid}`, props: piDetail },
   {
+    // An idle 1-core droplet, as real ones report: CPU well under 1%, steady memory, no sensors.
+    key: 'MachineIdle', group: 'Machines', component: 'machines/show', url: `${poolUrl}/machines/${piDetail.machine.uuid}`,
+    props: {
+      ...piDetail,
+      resources: {
+        cpu: { pct: 0.07, cores: 1, load_1m: 0, series: Array.from({ length: 240 }, (_, i) => 0.07 + 0.05 * Math.sin(i / 9) + (i % 17 === 0 ? 0.3 : 0)) },
+        memory: { used_bytes: 0.16e9, total_bytes: 0.48e9, swap_used_bytes: 0, series: Array.from({ length: 240 }, (_, i) => 33 + Math.sin(i / 20)) },
+        disk: { used_bytes: 2.2e9, total_bytes: 9.3e9, smart_ok: null },
+        temperature: null,
+      },
+    },
+  },
+  {
     // A machine that hasn't reported load yet: every number is "—", never 0.
     key: 'MachineNoMetrics', group: 'Machines', component: 'machines/show', url: `${poolUrl}/machines/${piDetail.machine.uuid}`,
     props: {

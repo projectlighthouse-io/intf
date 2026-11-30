@@ -18,7 +18,7 @@ import PingPopover, { type PingRun } from '../../components/PingPopover.vue'
 import RemoveMachineDialog from '../../components/RemoveMachineDialog.vue'
 import Sparkline from '../../components/Sparkline.vue'
 import StatusDot from '../../components/StatusDot.vue'
-import { ago, bytes, gb, orDash, percentOf, uptime } from '../../lib/format'
+import { ago, bytes, gb, orDash, pct, percentOf, uptime } from '../../lib/format'
 import { kindNoun } from '../../lib/join'
 import { kindIcon, statusLabel, statusTone } from '../../lib/machines'
 import { useFeatures, useShared } from '../../lib/shared'
@@ -41,9 +41,6 @@ const props = defineProps<{
 
 const features = useFeatures()
 
-// An idle server sits under 1% CPU: on a 0..100 scale that's a flat line on the floor. Scale
-// to the busiest sample instead (at least 0..5%), so changes show; the big number says the level.
-const cpuScale = computed(() => Math.max(5, Math.ceil(Math.max(0, ...props.resources.cpu.series) * 1.25)))
 const shared = useShared()
 const dialog = ref<Dialog | null>(props.open)
 const base = computed(() => `/pools/${props.pool.uuid}`)
@@ -114,14 +111,14 @@ function peerNote(p: PeerRow): string {
           <div class="resources">
             <div class="res">
               <div class="lbl">CPU</div>
-              <div class="big">{{ orDash(r.cpu.pct, '%') }}</div>
-              <Sparkline :values="r.cpu.series" :max="cpuScale" class="spark" />
+              <div class="big">{{ pct(r.cpu.pct) }}</div>
+              <div class="chart"><Sparkline :values="r.cpu.series" :fit="0.1" /></div>
               <div class="note">{{ r.cpu.cores }} {{ r.cpu.cores === 1 ? 'core' : 'cores' }} · load {{ r.cpu.load_1m === null ? '—' : r.cpu.load_1m.toFixed(2) }}</div>
             </div>
             <div class="res">
               <div class="lbl">Memory</div>
               <div class="big">{{ gb(r.memory.used_bytes) }} <span v-if="r.memory.total_bytes !== null" class="unit">/ {{ gb(r.memory.total_bytes) }} GB</span></div>
-              <Sparkline :values="r.memory.series" class="spark" />
+              <div class="chart"><Sparkline :values="r.memory.series" /></div>
               <div class="note">
                 {{ orDash(percentOf(r.memory.used_bytes, r.memory.total_bytes), '%') }}<template v-if="r.memory.swap_used_bytes !== null"> · swap {{ Math.round(r.memory.swap_used_bytes / 1e6) }} MB</template>
               </div>
@@ -129,7 +126,7 @@ function peerNote(p: PeerRow): string {
             <div class="res">
               <div class="lbl">Disk</div>
               <div class="big">{{ gb(r.disk.used_bytes) }} <span v-if="r.disk.total_bytes !== null" class="unit">/ {{ gb(r.disk.total_bytes) }} GB</span></div>
-              <Meter :value="percentOf(r.disk.used_bytes, r.disk.total_bytes) ?? 0" class="disk-bar" />
+              <div class="chart"><Meter :value="percentOf(r.disk.used_bytes, r.disk.total_bytes) ?? 0" class="disk-bar" /></div>
               <div class="note">
                 <template v-if="r.disk.smart_ok !== null">SMART {{ r.disk.smart_ok ? 'OK' : 'warning' }} · </template>{{ orDash(percentOf(r.disk.used_bytes, r.disk.total_bytes), '%') }}
               </div>
@@ -137,7 +134,7 @@ function peerNote(p: PeerRow): string {
             <div v-if="r.temperature" class="res">
               <div class="lbl">Temperature</div>
               <div class="big">{{ r.temperature.celsius }} °C</div>
-              <Sparkline :values="r.temperature.series" class="spark" />
+              <div class="chart"><Sparkline :values="r.temperature.series" /></div>
               <div class="note">{{ r.temperature.throttled ? 'Throttling' : 'No throttling' }}</div>
             </div>
           </div>
@@ -342,6 +339,8 @@ h2 {
 .res {
   padding: 18px 24px;
   box-shadow: 1px 0 0 var(--line);
+  display: flex;
+  flex-direction: column;
 }
 
 .res:last-child {
@@ -361,15 +360,26 @@ h2 {
   color: var(--muted);
 }
 
-.spark {
-  margin-top: 6px;
+/* Every column draws in the same band with the same floor: a line at 0 and a meter sit on
+   one baseline, and the notes under them line up across the card. */
+.chart {
+  height: 32px;
+  margin-top: 10px;
+  display: flex;
+  align-items: flex-end;
+}
+
+.chart > * {
+  width: 100%;
 }
 
 .disk-bar {
-  margin: 18px 0 10px;
+  margin-bottom: 1px;
 }
 
 .note {
+  margin-top: auto;
+  padding-top: 10px;
   color: var(--muted);
   font-size: 12px;
 }

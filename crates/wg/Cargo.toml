@@ -1,6 +1,6 @@
 [package]
 name = "wg"
-description = "WireGuard trait and backends (kernel, fake for tests)"
+description = "WireGuard trait and backends (Linux kernel, fake for tests)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,3 +9,15 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+base64 = "0.22"
+getrandom = "0.3"
+ipnet = { workspace = true }
+proto = { path = "../proto" }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["process", "io-util", "fs"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+
+[dev-dependencies]
+tokio = { workspace = true }

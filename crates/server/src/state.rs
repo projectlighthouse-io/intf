@@ -24,16 +24,20 @@ pub struct App {
     pub db: Db<Primary>,
     /// Per-feature rate limits.
     pub limits: RateLimiter,
+    /// Outgoing mail.
+    pub mailer: Arc<dyn mail::Mailer>,
 }
 
 impl App {
-    /// Wrap the config and database, and build the rate limiters from the config.
+    /// Wrap the config and database, and build the rate limiters and mailer from the config.
     pub fn new(cfg: Config, db: Db<Primary>) -> Result<Self, AppError> {
         let limits = RateLimiter::new(&cfg.rate_limits)?;
+        let mailer = crate::mailer::from_config(&cfg)?;
         Ok(Self {
             cfg: Arc::new(cfg),
             db,
             limits,
+            mailer,
         })
     }
 }

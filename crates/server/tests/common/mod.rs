@@ -67,6 +67,8 @@ pub fn config() -> Config {
 /// The app under test.
 pub struct TestApp {
     pub app: App,
+    /// Every mail the app sent.
+    pub mail: mail::MemoryMailer,
     pub routes: Routes,
     cookies: Mutex<HashMap<String, String>>,
 }
@@ -103,10 +105,13 @@ impl TestApp {
         change(&mut cfg);
         let db = database::connect(&cfg.database).await.expect("db");
         database::migrate(&db).await.expect("migrate");
-        let app = App::new(cfg, db).expect("app");
+        let mut app = App::new(cfg, db).expect("app");
+        let mail = mail::MemoryMailer::new("intf <noreply@intf.test>");
+        app.mailer = std::sync::Arc::new(mail.clone());
         let routes = routes::build(app.clone()).expect("routes");
         Self {
             app,
+            mail,
             routes,
             cookies: Mutex::new(HashMap::new()),
         }

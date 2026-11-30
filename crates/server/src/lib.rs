@@ -6,6 +6,7 @@ pub mod config;
 pub mod database;
 pub mod error;
 pub mod handlers;
+pub mod mailer;
 pub mod middleware;
 pub mod rate_limit;
 pub mod routes;

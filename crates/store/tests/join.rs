@@ -144,3 +144,27 @@ async fn attempts_track_steps_and_errors() {
     assert_eq!(used.len(), 1);
     assert_eq!((used[0].0, used[0].1, used[0].3), (t.id, m.uuid, NOW));
 }
+
+#[tokio::test]
+async fn find_without_spending_and_stalled_attempts() {
+    let db = memory().await;
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
+    let t = db.store.create_join_token(token(p.id, db.user, JoinTokenKind::SingleUse, 1, 1), NOW).await.expect("t");
+    let found = db.store.find_join_token(&t.token_hash).await.expect("db").expect("found");
+    assert_eq!(found.use_count, 0, "not spent");
+    assert!(db.store.find_join_token(&TokenHash(vec![9; 32])).await.expect("db").is_none());
+
+    let m = db.store.add_machine(common::new_machine(p.id, "pi", 1), NOW).await.expect("machine");
+    let a = db.store.start_attempt(t.id, None, NOW).await.expect("attempt");
+    let mut steps = a.steps.0.clone();
+    for s in &mut steps[..4] {
+        s.status = StepStatus::Done;
+    }
+    steps[4].status = StepStatus::Running;
+    db.store.update_attempt(a.id, Some(m.id), &steps, None).await.expect("update");
+
+    assert_eq!(db.store.latest_attempt(m.id).await.expect("db").map(|x| x.id), Some(a.id));
+    assert!(db.store.stalled_attempts(NOW).await.expect("db").is_empty(), "not before the cutoff");
+    let stalled = db.store.stalled_attempts(Timestamp(NOW.0 + 1)).await.expect("db");
+    assert_eq!(stalled.iter().map(|x| x.id).collect::<Vec<_>>(), [a.id]);
+}

@@ -43,6 +43,17 @@ impl JoinTokenStore for SqliteStore {
         .map_err(|e| unique(e, &[("join_tokens.token_hash", "token_hash")]))
     }
 
+    async fn find_join_token(&self, hash: &TokenHash) -> StoreResult<Option<JoinToken>> {
+        sqlx::query_as(&format!(
+            "select {TOKEN} from join_tokens \
+             where token_hash = ? and pool_id in (select id from pools where deleted_at is null)"
+        ))
+        .bind(hash)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)
+    }
+
     async fn join_tokens(&self, pool: PoolId) -> StoreResult<Vec<JoinToken>> {
         sqlx::query_as(&format!("select {TOKEN} from join_tokens where pool_id = ? order by id desc"))
             .bind(pool)
@@ -134,6 +145,27 @@ impl JoinAttemptStore for SqliteStore {
         .bind(Json(JoinAttempt::initial_steps()))
         .bind(now)
         .fetch_one(&self.pool)
+        .await
+        .map_err(db)
+    }
+
+    async fn latest_attempt(&self, machine: MachineId) -> StoreResult<Option<JoinAttempt>> {
+        sqlx::query_as(&format!("select {ATTEMPT} from join_attempts where machine_id = ? order by id desc limit 1"))
+            .bind(machine)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db)
+    }
+
+    async fn stalled_attempts(&self, cutoff: Timestamp) -> StoreResult<Vec<JoinAttempt>> {
+        // The handshake is the last step; `running` there means the rest went fine.
+        sqlx::query_as(&format!(
+            "select {ATTEMPT} from join_attempts \
+             where last_error is null and created_at < ? \
+               and json_extract(steps, '$[#-1].status') = 'running'"
+        ))
+        .bind(cutoff)
+        .fetch_all(&self.pool)
         .await
         .map_err(db)
     }

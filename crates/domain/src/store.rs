@@ -144,6 +144,10 @@ pub trait JoinTokenStore {
         now: Timestamp,
     ) -> impl Future<Output = StoreResult<JoinToken>> + Send;
 
+    /// The token with this hash, without spending a use: to check a join request before
+    /// committing to it. Tokens of deleted pools aren't found.
+    fn find_join_token(&self, hash: &TokenHash) -> impl Future<Output = StoreResult<Option<JoinToken>>> + Send;
+
     /// The pool's tokens, newest first.
     fn join_tokens(&self, pool: PoolId) -> impl Future<Output = StoreResult<Vec<JoinToken>>> + Send;
 
@@ -179,6 +183,12 @@ pub trait JoinAttemptStore {
         source_ip: Option<IpAddress>,
         now: Timestamp,
     ) -> impl Future<Output = StoreResult<JoinAttempt>> + Send;
+
+    /// The machine's most recent attempt.
+    fn latest_attempt(&self, machine: MachineId) -> impl Future<Output = StoreResult<Option<JoinAttempt>>> + Send;
+
+    /// Attempts still waiting for their handshake that started before `cutoff`.
+    fn stalled_attempts(&self, cutoff: Timestamp) -> impl Future<Output = StoreResult<Vec<JoinAttempt>>> + Send;
 
     /// Save the attempt's progress.
     fn update_attempt(

@@ -30,6 +30,7 @@ store = { path = "../store" }
 factor2 = { workspace = true, features = ["sqlite", "throttle"] }
 passkeys = { workspace = true, features = ["sqlite", "throttle"] }
 inertia = { workspace = true, features = ["validate"] }
+proto = { path = "../proto" }
 mail = { workspace = true, features = ["configured"] }
 route = { workspace = true, features = ["server", "command"] }
 securecookie = { workspace = true }

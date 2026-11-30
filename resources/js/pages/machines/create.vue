@@ -125,7 +125,7 @@ const expiresIn = computed(() => `${Math.floor(remaining.value / 60)}:${String(r
             curl -fsSL {{ install_url }} | sudo sh -s -- --join <span class="token">{{ token.preview }}</span> --name {{ name }}
           </CopyField>
           <p class="muted small keys">
-            The agent creates its own WireGuard keys on the {{ kindNoun(kind) }}. The private key never leaves the device. Only the public key is sent here.
+            The agent creates its own WireGuard keys on the machine. The private key never leaves it. Only the public key is sent here.
           </p>
         </div>
       </section>

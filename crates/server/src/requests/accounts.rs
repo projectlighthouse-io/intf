@@ -3,8 +3,9 @@
 use serde::Deserialize;
 use validate::{Messages, Validate};
 
-/// Shortest password accepted. Long beats complex.
-pub const MIN_PASSWORD: usize = 12;
+/// Shortest password any config may allow. The real minimum is
+/// `accounts.min_password_length` (12 unless a config lowers it), checked in the handlers.
+pub const PASSWORD_FLOOR: usize = 8;
 
 /// Longest password accepted: hashing is deliberately slow, so unbounded input would be
 /// a cheap way to burn CPU.
@@ -35,7 +36,7 @@ pub struct Register {
     #[validate(required, email, max = 191)]
     pub email: String,
     /// Password.
-    #[validate(required, min = 12, max = 128)]
+    #[validate(required, min = 8, max = 128)]
     pub password: String,
     /// The terms checkbox.
     #[validate(accepted)]
@@ -62,7 +63,7 @@ pub struct ResetPassword {
     #[validate(required, email, max = 191)]
     pub email: String,
     /// New password.
-    #[validate(required, min = 12, max = 128)]
+    #[validate(required, min = 8, max = 128)]
     pub password: String,
     /// Typed twice.
     #[validate(same = password)]
@@ -91,7 +92,7 @@ pub struct ChangePassword {
     #[validate(required, max = 128)]
     pub current_password: String,
     /// New password.
-    #[validate(required, min = 12, max = 128)]
+    #[validate(required, min = 8, max = 128)]
     pub password: String,
     /// Typed twice.
     #[validate(same = password)]
@@ -110,14 +111,14 @@ fn messages() -> Messages {
     Messages::new()
         .set("password_confirmation.same", "The passwords don't match.")
         .set("terms.accepted", "Please accept the terms.")
-        .set("password.min", "Use at least 12 characters.")
+        .set("password.min", "Use at least 8 characters.")
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn limits_match_the_attributes() {
-        // The attributes need literals; keep the constants (shown to the UI) in step.
-        assert_eq!((super::MIN_PASSWORD, super::MAX_PASSWORD), (12, 128));
+        // The attributes need literals; keep the constants in step.
+        assert_eq!((super::PASSWORD_FLOOR, super::MAX_PASSWORD), (8, 128));
     }
 }

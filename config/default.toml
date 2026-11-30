@@ -21,6 +21,8 @@ secure_cookies = true
 # Off: only the first account (the owner) can sign up. Anyone who reaches a public panel
 # could otherwise make an account.
 registration_open = false
+# Shortest password accepted (8 to 128).
+min_password_length = 12
 
 # Sign-in with GitHub or Google: uncomment a section to turn that provider on.
 # [socialite.github]

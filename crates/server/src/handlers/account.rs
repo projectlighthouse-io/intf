@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     client_ip::ClientIp,
-    requests::accounts::{ChangePassword, ConfirmPassword, MIN_PASSWORD, UpdateProfile},
+    requests::accounts::{ChangePassword, ConfirmPassword, UpdateProfile},
     state::App,
     users::{User, UserStore},
 };
@@ -202,10 +202,13 @@ pub struct PasswordPage {
 }
 
 /// `GET /account/password`.
-pub async fn password_page(user: Authed<User>) -> inertia::Page<PasswordPage> {
+pub async fn password_page(cx: Cx<App>, user: Authed<User>) -> inertia::Page<PasswordPage> {
     inertia::render(
         "account/password",
-        PasswordPage { has_password: user.password_hash.is_some(), min_password_length: MIN_PASSWORD },
+        PasswordPage {
+            has_password: user.password_hash.is_some(),
+            min_password_length: cx.cfg.accounts.min_password_length,
+        },
     )
 }
 
@@ -218,6 +221,7 @@ pub async fn change_password(
     session: Session,
     input: Valid<Json<ChangePassword>>,
 ) -> Result<Redirect> {
+    cx.cfg.accounts.check_password(&input.password).map_err(|m| invalid("password", m))?;
     let users = users(&cx);
     match auth.change_password(&users, &input.current_password, &input.password).await {
         Ok(()) => {}

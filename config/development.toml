@@ -21,3 +21,7 @@ agent_connect  = { per = "minute", max = 1000, by = "machine" }
 ping           = { per = "minute", max = 1000, by = "user" }
 terminal_open  = { per = "minute", max = 1000, by = "user" }
 api            = { per = "minute", max = 1000, by = "token" }
+
+[accounts]
+# Quicker test accounts. Production keeps 12.
+min_password_length = 8

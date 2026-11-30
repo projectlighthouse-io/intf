@@ -13,7 +13,7 @@ use crate::{
     client_ip::ClientIp,
     mailer::deliver,
     rate_limit::{Feature, Subject},
-    requests::accounts::{ForgotPassword, MIN_PASSWORD, Register, ResetPassword},
+    requests::accounts::{ForgotPassword, Register, ResetPassword},
     state::App,
     users::{User, UserStore},
 };
@@ -68,13 +68,14 @@ pub async fn register_page(cx: Cx<App>) -> Result<std::result::Result<inertia::P
     }
     Ok(Ok(inertia::render(
         "auth/register",
-        RegisterPage { name: None, email: None, min_password_length: MIN_PASSWORD },
+        RegisterPage { name: None, email: None, min_password_length: cx.cfg.accounts.min_password_length },
     )))
 }
 
 /// `POST /register`: create the account, mail the verification link, log in.
 pub async fn register(cx: Cx<App>, auth: Auth<User>, ip: ClientIp, input: Valid<Json<Register>>) -> Result<Redirect> {
     // Every key part the request has, so `[rate_limits] register.by` can name any of them.
+    cx.cfg.accounts.check_password(&input.password).map_err(|m| invalid("password", m))?;
     let who = Subject { ip: Some(ip.0), email: Some(input.email.trim()), ..Subject::default() };
     cx.limits.hit(Feature::Register, &who).await.map_err(|e| limited("email", e))?;
 
@@ -177,13 +178,21 @@ pub struct ResetPage {
 }
 
 /// `GET /reset-password/{token}`.
-pub async fn reset_page(Path(token): Path<String>, Query(q): Query<EmailQuery>) -> inertia::Page<ResetPage> {
-    inertia::render("auth/reset-password", ResetPage { email: q.email, token, min_password_length: MIN_PASSWORD })
+pub async fn reset_page(
+    cx: Cx<App>,
+    Path(token): Path<String>,
+    Query(q): Query<EmailQuery>,
+) -> inertia::Page<ResetPage> {
+    inertia::render(
+        "auth/reset-password",
+        ResetPage { email: q.email, token, min_password_length: cx.cfg.accounts.min_password_length },
+    )
 }
 
 /// `POST /reset-password`: set the password, drop "remember me" everywhere, log in here,
 /// and (if asked) end every other session.
 pub async fn reset(cx: Cx<App>, auth: Auth<User>, ip: ClientIp, input: Valid<Json<ResetPassword>>) -> Result<Redirect> {
+    cx.cfg.accounts.check_password(&input.password).map_err(|m| invalid("password", m))?;
     let users = users(&cx);
     let user = match auth::reset_password(&users, input.email.trim(), &input.token, &input.password).await {
         Ok(user) => user,

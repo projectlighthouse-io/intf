@@ -59,13 +59,37 @@ pub struct AppConfig {
 }
 
 /// `[accounts]`.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccountsConfig {
     /// Anyone who reaches the panel may sign up. Off: only the first account can be
     /// created that way (the owner); everyone else is added by them.
     #[serde(default)]
     pub registration_open: bool,
+    /// Shortest password accepted. Long beats complex.
+    #[serde(default = "default_min_password")]
+    pub min_password_length: usize,
+}
+
+fn default_min_password() -> usize {
+    12
+}
+
+impl Default for AccountsConfig {
+    fn default() -> Self {
+        Self { registration_open: false, min_password_length: default_min_password() }
+    }
+}
+
+impl AccountsConfig {
+    /// `Err` with the form message when `password` is shorter than allowed.
+    pub fn check_password(&self, password: &str) -> Result<(), String> {
+        if password.chars().count() < self.min_password_length {
+            Err(format!("Use at least {} characters.", self.min_password_length))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// `[socialite]`: one optional section per provider.
@@ -211,6 +235,10 @@ impl Config {
         self.cookie_codec()?;
         if !(self.app.url.starts_with("https://") || self.app.url.starts_with("http://")) {
             return Err(AppError::Config("app.url: must start with https:// or http://".into()));
+        }
+        let floor = crate::requests::accounts::PASSWORD_FLOOR;
+        if self.accounts.min_password_length < floor || self.accounts.min_password_length > 128 {
+            return Err(AppError::Config(format!("accounts.min_password_length: between {floor} and 128")));
         }
         if self.mail.queue {
             return Err(AppError::Config("mail.queue: there is no queue worker yet; set it to false".into()));

@@ -69,6 +69,20 @@ async fn sign_up_rules() {
 }
 
 #[tokio::test]
+async fn password_minimum_comes_from_config() {
+    let body = json!({ "name": "Sam", "email": "sam@example.com", "password": "ten-chars!", "terms": true });
+    let t = TestApp::new().await;
+    assert_eq!(t.visit("/register").await.json()["props"]["min_password_length"], 12);
+    let res = t.post_json("/register", body.clone()).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(res.json()["errors"]["password"][0], "Use at least 12 characters.");
+
+    let t = TestApp::with(|c| c.accounts.min_password_length = 8).await;
+    assert_eq!(t.visit("/register").await.json()["props"]["min_password_length"], 8);
+    assert!(t.post("/register", body).await.status.is_redirection(), "8 is enough here");
+}
+
+#[tokio::test]
 async fn sign_in_and_out() {
     let t = TestApp::new().await;
     t.register_sam().await;

@@ -21,17 +21,17 @@ done
 
 case "$(uname -s)" in
   Linux) OS=linux ;;
-  Darwin) OS=macos ;;
+  Darwin) OS=darwin ;;
   *) echo "unsupported OS: $(uname -s)" >&2; exit 1 ;;
 esac
 case "$(uname -m)" in
-  x86_64 | amd64) ARCH=x86_64 ;;
-  aarch64 | arm64) ARCH=aarch64 ;;
-  armv7l) ARCH=armv7 ;;
-  *) echo "unsupported CPU: $(uname -m)" >&2; exit 1 ;;
+  x86_64 | amd64) ARCH=amd64 ;;
+  aarch64 | arm64) ARCH=arm64 ;;
+  *) echo "unsupported CPU: $(uname -m) (agents exist for amd64 and arm64)" >&2; exit 1 ;;
 esac
+[ "$OS-$ARCH" != darwin-amd64 ] || { echo "unsupported: Intel Macs (Apple silicon only)" >&2; exit 1; }
 KIND=linux
-if [ "$OS" = macos ]; then
+if [ "$OS" = darwin ]; then
   KIND=mac
 elif grep -qi "raspberry pi" /proc/device-tree/model 2>/dev/null; then
   KIND=raspberry-pi
@@ -48,8 +48,19 @@ else
   export INTF_DRIVER=macos
 fi
 
-echo "Downloading the agent ($OS/$ARCH)…"
-curl -fsSL "$SERVER/agent/intf-agent-$OS-$ARCH" -o /usr/local/bin/intf-agent.new
+echo "Downloading the agent ($OS-$ARCH)…"
+curl -fsSL "$SERVER/agent/$OS-$ARCH/intf-agent" -o /usr/local/bin/intf-agent.new
+WANT="$(curl -fsSL "$SERVER/agent/$OS-$ARCH/intf-agent.sha256")"
+if command -v sha256sum >/dev/null 2>&1; then
+  GOT="$(sha256sum /usr/local/bin/intf-agent.new | cut -d' ' -f1)"
+else
+  GOT="$(shasum -a 256 /usr/local/bin/intf-agent.new | cut -d' ' -f1)"
+fi
+if [ "$GOT" != "$WANT" ]; then
+  rm -f /usr/local/bin/intf-agent.new
+  echo "the downloaded agent doesn't match its sha256; not installing it" >&2
+  exit 1
+fi
 chmod 0755 /usr/local/bin/intf-agent.new
 mv /usr/local/bin/intf-agent.new /usr/local/bin/intf-agent
 
@@ -78,7 +89,7 @@ UNIT
   systemctl daemon-reload
   systemctl enable --now intf-agent
   echo "Done: the agent runs as the intf-agent service."
-elif [ "$OS" = macos ]; then
+elif [ "$OS" = darwin ]; then
   PLIST=/Library/LaunchDaemons/dev.intf.agent.plist
   cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

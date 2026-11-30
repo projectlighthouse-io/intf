@@ -2,7 +2,7 @@
 CARGO ?= cargo
 DB    ?= storage/intf.db
 
-.PHONY: dev up fmt fmt-check lint test check migrate db-reset key types fe-install fe-dev fe-preview fe-check fe-test fe-build
+.PHONY: agents agent-mac dev up fmt fmt-check lint test check migrate db-reset key types fe-install fe-dev fe-preview fe-check fe-test fe-build
 
 dev: ## Run the control plane
 	APP_ENV=$${APP_ENV:-development} $(CARGO) run --bin intf -- serve
@@ -49,6 +49,27 @@ key:
 types:
 	rm -f resources/js/types/*.ts
 	$(CARGO) test -p domain -p server --lib export_bindings > /dev/null
+
+# Agent binaries the panel serves to /install.sh: public/agent/<os>-<arch>/intf-agent plus its
+# sha256. Linux builds are static (musl) through cargo-zigbuild:
+#   brew install zig && cargo install cargo-zigbuild --locked
+#   rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+define publish-agent
+mkdir -p public/agent/$(1)
+cp target/$(2)/release/intf-agent public/agent/$(1)/intf-agent
+cd public/agent/$(1) && shasum -a 256 intf-agent | cut -d' ' -f1 > intf-agent.sha256
+endef
+
+agents:
+	$(CARGO) zigbuild --release -p agent --bin intf-agent --target x86_64-unknown-linux-musl
+	$(CARGO) zigbuild --release -p agent --bin intf-agent --target aarch64-unknown-linux-musl
+	$(call publish-agent,linux-amd64,x86_64-unknown-linux-musl)
+	$(call publish-agent,linux-arm64,aarch64-unknown-linux-musl)
+
+# Built natively: run on an Apple silicon Mac.
+agent-mac:
+	$(CARGO) build --release -p agent --bin intf-agent --target aarch64-apple-darwin
+	$(call publish-agent,darwin-arm64,aarch64-apple-darwin)
 
 # Frontend: Vue + Inertia through Deno (version pinned in .dvmrc); no separate Node.
 fe-install:

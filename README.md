@@ -59,18 +59,18 @@ curl -fsSL https://panel.example/install.sh | sudo sh -s -- --join join_… --na
 `/install.sh` runs these steps:
 
 1. Works out the OS and CPU.
-2. Downloads `intf-agent` from the panel's `public/agent/intf-agent-<os>-<arch>`.
+2. Downloads `intf-agent` from the panel's `public/agent/<os>-<arch>/` and checks its sha256.
 3. Joins the pool.
 4. Installs a service: systemd on Linux, a launch daemon on macOS.
 
-Build the agent for each target you use and put the binaries in `public/agent/`:
+Build the agents into `public/agent/`: `make agents` cross-compiles the static Linux ones with
+cargo-zigbuild (setup in the Makefile), and `make agent-mac` builds the Mac one on a Mac.
 
-| Machine              | File                         | Needs                                         |
-| -------------------- | ---------------------------- | --------------------------------------------- |
-| Linux x86_64         | `intf-agent-linux-x86_64`    | `wireguard-tools` (`apt install wireguard-tools`) |
-| Raspberry Pi (64-bit)| `intf-agent-linux-aarch64`   | `wireguard-tools`                             |
-| Raspberry Pi (32-bit)| `intf-agent-linux-armv7`     | `wireguard-tools`                             |
-| Mac (Apple silicon)  | `intf-agent-macos-aarch64`   | `brew install wireguard-go wireguard-tools`   |
+| Machine                    | Directory      | Needs                                             |
+| -------------------------- | -------------- | ------------------------------------------------- |
+| Linux x86_64               | `linux-amd64`  | `wireguard-tools` (`apt install wireguard-tools`) |
+| Linux arm64 (Raspberry Pi) | `linux-arm64`  | `wireguard-tools`                                 |
+| Mac (Apple silicon)        | `darwin-arm64` | `brew install wireguard-go wireguard-tools`       |
 
 To allow web terminals, name the Unix users they may run as before you install, for example
 `INTF_TERMINAL_USERS=sam`. If you leave it empty, terminals are off on that machine.

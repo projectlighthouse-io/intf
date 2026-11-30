@@ -2,7 +2,7 @@
 CARGO ?= cargo
 DB    ?= storage/intf.db
 
-.PHONY: agents agent-mac dev up fmt fmt-check lint test check migrate db-reset key types fe-install fe-dev fe-preview fe-check fe-test fe-build
+.PHONY: agents agent-mac test-pg dev up fmt fmt-check lint test check migrate db-reset key types fe-install fe-dev fe-preview fe-check fe-test fe-build
 
 dev: ## Run the control plane
 	APP_ENV=$${APP_ENV:-development} $(CARGO) run --bin intf -- serve
@@ -27,6 +27,14 @@ test:
 	$(CARGO) test --workspace
 
 check: fmt-check lint test
+
+# The store suite again, on Postgres (one fresh database per test, named intf_t_…; old ones
+# are dropped first). Local Postgres 18: see .tinker/progress.md, or any server you can reach.
+PG_TEST_URL ?= postgres://intf@127.0.0.1:5432/intf_test
+PSQL ?= $(shell command -v psql || echo /opt/homebrew/opt/libpq/bin/psql)
+test-pg:
+	@$(PSQL) "$(PG_TEST_URL)" -tAc "SELECT 'DROP DATABASE ' || datname || ';' FROM pg_database WHERE datname LIKE 'intf_t_%'" | $(PSQL) "$(PG_TEST_URL)" -q
+	TEST_DATABASE_URL=$(PG_TEST_URL) $(CARGO) test -p store
 
 migrate:
 	$(CARGO) run --bin intf -- migrate

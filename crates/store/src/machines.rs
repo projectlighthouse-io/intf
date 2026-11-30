@@ -9,9 +9,9 @@ use domain::{
     time::Timestamp,
     types::{Cidr, IpAddress, Label, TokenHash},
 };
-use sqlx::{FromRow, Row, sqlite::SqliteRow};
+use sqlx::FromRow;
 
-use crate::{SqliteStore, db, one_row, unique};
+use crate::{BeginWrite, SqliteStore, db, one_row, unique};
 
 /// Every column `Machine` reads, prefixed for joins.
 const MACHINE: &str = "m.id, m.uuid, m.pool_id, m.name, m.kind, m.status, m.note, m.location, m.mesh_ip, \
@@ -25,192 +25,233 @@ const PRESENCE: &str =
 const FACTS: &str = "machine_id, arch, os, kernel, agent_version, cpu_cores, memory_bytes, disk_bytes, terminal_users, reported_at, \
      booted_at";
 
-fn with_presence(row: &SqliteRow) -> Result<MachineWithPresence, sqlx::Error> {
-    let machine = Machine::from_row(row)?;
+/// A machine joined with its presence row.
+#[derive(FromRow)]
+struct PresenceRow {
+    #[sqlx(flatten)]
+    machine: Machine,
+    wg_endpoint: Option<domain::types::Endpoint>,
+    public_ip: Option<IpAddress>,
+    behind_nat: bool,
+    last_handshake_at: Option<Timestamp>,
+    last_seen_at: Option<Timestamp>,
+    offline_since: Option<Timestamp>,
+    updated_at: Timestamp,
+}
+
+fn with_presence(row: PresenceRow) -> MachineWithPresence {
     let presence = MachinePresence {
-        machine_id: machine.id,
-        wg_endpoint: row.try_get("wg_endpoint")?,
-        public_ip: row.try_get("public_ip")?,
-        behind_nat: row.try_get("behind_nat")?,
-        last_handshake_at: row.try_get("last_handshake_at")?,
-        last_seen_at: row.try_get("last_seen_at")?,
-        offline_since: row.try_get("offline_since")?,
-        updated_at: row.try_get("updated_at")?,
+        machine_id: row.machine.id,
+        wg_endpoint: row.wg_endpoint,
+        public_ip: row.public_ip,
+        behind_nat: row.behind_nat,
+        last_handshake_at: row.last_handshake_at,
+        last_seen_at: row.last_seen_at,
+        offline_since: row.offline_since,
+        updated_at: row.updated_at,
     };
-    Ok(MachineWithPresence { machine, presence })
+    MachineWithPresence { machine: row.machine, presence }
 }
 
 impl MachineStore for SqliteStore {
     async fn add_machine(&self, new: NewMachine, now: Timestamp) -> StoreResult<Machine> {
-        let mut tx = self.write_tx().await?;
+        run!(&self.pool, |p| {
+            let mut tx = p.begin_write().await?;
 
-        let net: Cidr = sqlx::query_scalar("SELECT mesh_cidr FROM pools WHERE id = $1 AND deleted_at IS NULL")
-            .bind(new.pool_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db)?;
-        let taken: Vec<IpAddress> =
-            sqlx::query_scalar("SELECT mesh_ip FROM machines WHERE pool_id = $1 AND removed_at IS NULL")
+            let net: Cidr = sqlx::query_scalar("SELECT mesh_cidr FROM pools WHERE id = $1 AND deleted_at IS NULL")
                 .bind(new.pool_id)
-                .fetch_all(&mut *tx)
+                .fetch_one(&mut *tx)
                 .await
                 .map_err(db)?;
-        let taken: Vec<_> = taken.into_iter().map(|ip| ip.0).collect();
-        let ip = ipam::next_free_ip(net.0, &taken).ok_or(StoreError::PoolFull)?;
+            let taken: Vec<IpAddress> =
+                sqlx::query_scalar("SELECT mesh_ip FROM machines WHERE pool_id = $1 AND removed_at IS NULL")
+                    .bind(new.pool_id)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(db)?;
+            let taken: Vec<_> = taken.into_iter().map(|ip| ip.0).collect();
+            let ip = ipam::next_free_ip(net.0, &taken).ok_or(StoreError::PoolFull)?;
 
-        let machine = sqlx::query_as::<_, Machine>(&format!(
-            "INSERT INTO machines (uuid, pool_id, name, kind, mesh_ip, wg_public_key, created_by, created_at) \
+            let machine = sqlx::query_as::<_, Machine>(&format!(
+                "INSERT INTO machines (uuid, pool_id, name, kind, mesh_ip, wg_public_key, created_by, created_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
              RETURNING {}",
-            MACHINE.replace("m.", "")
-        ))
-        .bind(MachineUuid::new())
-        .bind(new.pool_id)
-        .bind(&new.name)
-        .bind(new.kind)
-        .bind(IpAddress(ip))
-        .bind(&new.wg_public_key)
-        .bind(new.created_by)
-        .bind(now)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|e| unique(e, &[("machines.name", "name"), ("machines.wg_public_key", "wg_public_key")]))?;
-
-        sqlx::query("INSERT INTO machine_presence (machine_id, updated_at) VALUES ($1, $2)")
-            .bind(machine.id)
+                MACHINE.replace("m.", "")
+            ))
+            .bind(MachineUuid::new())
+            .bind(new.pool_id)
+            .bind(&new.name)
+            .bind(new.kind)
+            .bind(IpAddress(ip))
+            .bind(&new.wg_public_key)
+            .bind(new.created_by)
             .bind(now)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await
-            .map_err(db)?;
-        for label in &new.labels {
-            sqlx::query("INSERT OR IGNORE INTO machine_labels (machine_id, label) VALUES ($1, $2)")
+            .map_err(|e| {
+                unique(
+                    e,
+                    &[
+                        ("machines.name", "name"),
+                        ("machines_pool_name", "name"),
+                        ("machines.wg_public_key", "wg_public_key"),
+                        ("machines_wg_public_key_key", "wg_public_key"),
+                    ],
+                )
+            })?;
+
+            sqlx::query("INSERT INTO machine_presence (machine_id, updated_at) VALUES ($1, $2)")
                 .bind(machine.id)
-                .bind(label)
+                .bind(now)
                 .execute(&mut *tx)
                 .await
                 .map_err(db)?;
-        }
+            for label in &new.labels {
+                sqlx::query("INSERT INTO machine_labels (machine_id, label) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+                    .bind(machine.id)
+                    .bind(label)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
+            }
 
-        tx.commit().await.map_err(db)?;
-        Ok(machine)
+            tx.commit().await.map_err(db)?;
+            Ok(machine)
+        })
     }
 
     async fn machine(&self, pool: PoolId, uuid: MachineUuid) -> StoreResult<Machine> {
-        sqlx::query_as(&format!(
-            "SELECT {MACHINE} FROM machines m WHERE m.uuid = $1 AND m.pool_id = $2 AND m.removed_at IS NULL"
-        ))
-        .bind(uuid)
-        .bind(pool)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(db)
+        run!(&self.pool, |p| {
+            sqlx::query_as(&format!(
+                "SELECT {MACHINE} FROM machines m WHERE m.uuid = $1 AND m.pool_id = $2 AND m.removed_at IS NULL"
+            ))
+            .bind(uuid)
+            .bind(pool)
+            .fetch_one(p)
+            .await
+            .map_err(db)
+        })
     }
 
     async fn machines(&self, pool: PoolId) -> StoreResult<Vec<MachineWithPresence>> {
-        let rows = sqlx::query(&format!(
-            "SELECT {MACHINE}, {PRESENCE} \
+        run!(&self.pool, |p| {
+            let rows = sqlx::query_as::<_, PresenceRow>(&format!(
+                "SELECT {MACHINE}, {PRESENCE} \
              FROM machines m \
              JOIN machine_presence p ON p.machine_id = m.id \
              WHERE m.pool_id = $1 AND m.removed_at IS NULL \
              ORDER BY m.name"
-        ))
-        .bind(pool)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db)?;
-        rows.iter().map(with_presence).collect::<Result<_, _>>().map_err(db)
+            ))
+            .bind(pool)
+            .fetch_all(p)
+            .await
+            .map_err(db)?;
+            Ok(rows.into_iter().map(with_presence).collect())
+        })
     }
 
     async fn mesh_ips(&self, pool: PoolId) -> StoreResult<Vec<IpAddress>> {
-        sqlx::query_scalar("SELECT mesh_ip FROM machines WHERE pool_id = $1 AND removed_at IS NULL")
-            .bind(pool)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db)
+        run!(&self.pool, |p| {
+            sqlx::query_scalar("SELECT mesh_ip FROM machines WHERE pool_id = $1 AND removed_at IS NULL")
+                .bind(pool)
+                .fetch_all(p)
+                .await
+                .map_err(db)
+        })
     }
 
     async fn set_status(&self, machine: MachineId, status: MachineStatus, now: Timestamp) -> StoreResult<()> {
-        let done = sqlx::query(
-            "UPDATE machines \
+        run!(&self.pool, |p| {
+            let done = sqlx::query(
+                "UPDATE machines \
              SET status = $1, \
                  joined_at = CASE WHEN $1 = 'online' AND joined_at IS NULL THEN $2 ELSE joined_at END \
              WHERE id = $3 AND removed_at IS NULL",
-        )
-        .bind(status)
-        .bind(now)
-        .bind(machine)
-        .execute(&self.pool)
-        .await
-        .map_err(db)?;
-        one_row(done.rows_affected())
+            )
+            .bind(status)
+            .bind(now)
+            .bind(machine)
+            .execute(p)
+            .await
+            .map_err(db)?;
+            one_row(done.rows_affected())
+        })
     }
 
     async fn remove_machine(&self, machine: MachineId, now: Timestamp) -> StoreResult<()> {
-        let mut tx = self.write_tx().await?;
-        let done =
-            sqlx::query("UPDATE machines SET status = 'removed', removed_at = $1 WHERE id = $2 AND removed_at IS NULL")
-                .bind(now)
-                .bind(machine)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-        one_row(done.rows_affected())?;
-        sqlx::query("UPDATE pools SET hub_machine_id = NULL WHERE hub_machine_id = $1")
+        run!(&self.pool, |p| {
+            let mut tx = p.begin_write().await?;
+            let done = sqlx::query(
+                "UPDATE machines SET status = 'removed', removed_at = $1 WHERE id = $2 AND removed_at IS NULL",
+            )
+            .bind(now)
             .bind(machine)
             .execute(&mut *tx)
             .await
             .map_err(db)?;
-        tx.commit().await.map_err(db)
+            one_row(done.rows_affected())?;
+            sqlx::query("UPDATE pools SET hub_machine_id = NULL WHERE hub_machine_id = $1")
+                .bind(machine)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+            tx.commit().await.map_err(db)
+        })
     }
 
     async fn record_presence(&self, machine: MachineId, update: PresenceUpdate, now: Timestamp) -> StoreResult<()> {
-        let done = sqlx::query(
-            "UPDATE machine_presence \
+        run!(&self.pool, |p| {
+            let done = sqlx::query(
+                "UPDATE machine_presence \
              SET wg_endpoint = $1, public_ip = $2, behind_nat = $3, last_handshake_at = $4, last_seen_at = $5, \
                  updated_at = $6 \
              WHERE machine_id = $7",
-        )
-        .bind(update.wg_endpoint)
-        .bind(update.public_ip)
-        .bind(update.behind_nat)
-        .bind(update.last_handshake_at)
-        .bind(now)
-        .bind(now)
-        .bind(machine)
-        .execute(&self.pool)
-        .await
-        .map_err(db)?;
-        one_row(done.rows_affected())
+            )
+            .bind(update.wg_endpoint)
+            .bind(update.public_ip)
+            .bind(update.behind_nat)
+            .bind(update.last_handshake_at)
+            .bind(now)
+            .bind(now)
+            .bind(machine)
+            .execute(p)
+            .await
+            .map_err(db)?;
+            one_row(done.rows_affected())
+        })
     }
 
     async fn mark_stale_offline(&self, cutoff: Timestamp) -> StoreResult<Vec<(MachineId, PoolId)>> {
-        let mut tx = self.write_tx().await?;
-        let gone: Vec<(MachineId, PoolId)> = sqlx::query_as(
-            "UPDATE machines \
+        run!(&self.pool, |p| {
+            let mut tx = p.begin_write().await?;
+            let gone: Vec<(MachineId, PoolId)> = sqlx::query_as(
+                "UPDATE machines \
              SET status = 'offline' \
              WHERE status = 'online' \
                AND removed_at IS NULL \
                AND id IN (SELECT machine_id FROM machine_presence WHERE last_seen_at IS NULL OR last_seen_at < $1) \
              RETURNING id, pool_id",
-        )
-        .bind(cutoff)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(db)?;
-        for (machine, _) in &gone {
-            sqlx::query("UPDATE machine_presence SET offline_since = last_seen_at WHERE machine_id = $1")
-                .bind(machine)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-        }
-        tx.commit().await.map_err(db)?;
-        Ok(gone)
+            )
+            .bind(cutoff)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db)?;
+            for (machine, _) in &gone {
+                sqlx::query("UPDATE machine_presence SET offline_since = last_seen_at WHERE machine_id = $1")
+                    .bind(machine)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
+            }
+            tx.commit().await.map_err(db)?;
+            Ok(gone)
+        })
     }
 
     async fn save_facts(&self, f: MachineFacts) -> StoreResult<()> {
-        sqlx::query(&format!(
-            "INSERT INTO machine_facts ({FACTS}) \
+        run!(&self.pool, |p| {
+            sqlx::query(&format!(
+                "INSERT INTO machine_facts ({FACTS}) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
              ON CONFLICT (machine_id) \
              DO UPDATE SET arch = excluded.arch, os = excluded.os, kernel = excluded.kernel, \
@@ -218,107 +259,123 @@ impl MachineStore for SqliteStore {
                  memory_bytes = excluded.memory_bytes, disk_bytes = excluded.disk_bytes, \
                  terminal_users = excluded.terminal_users, reported_at = excluded.reported_at, \
                  booted_at = excluded.booted_at"
-        ))
-        .bind(f.machine_id)
-        .bind(f.arch)
-        .bind(f.os)
-        .bind(f.kernel)
-        .bind(f.agent_version)
-        .bind(f.cpu_cores)
-        .bind(f.memory_bytes)
-        .bind(f.disk_bytes)
-        .bind(f.terminal_users)
-        .bind(f.reported_at)
-        .bind(f.booted_at)
-        .execute(&self.pool)
-        .await
-        .map_err(db)?;
-        Ok(())
+            ))
+            .bind(f.machine_id)
+            .bind(f.arch)
+            .bind(f.os)
+            .bind(f.kernel)
+            .bind(f.agent_version)
+            .bind(f.cpu_cores)
+            .bind(f.memory_bytes)
+            .bind(f.disk_bytes)
+            .bind(f.terminal_users)
+            .bind(f.reported_at)
+            .bind(f.booted_at)
+            .execute(p)
+            .await
+            .map_err(db)?;
+            Ok(())
+        })
     }
 
     async fn find_machine(&self, uuid: MachineUuid) -> StoreResult<Option<Machine>> {
-        sqlx::query_as(&format!("SELECT {MACHINE} FROM machines m WHERE m.uuid = $1 AND m.removed_at IS NULL"))
-            .bind(uuid)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db)
+        run!(&self.pool, |p| {
+            sqlx::query_as(&format!("SELECT {MACHINE} FROM machines m WHERE m.uuid = $1 AND m.removed_at IS NULL"))
+                .bind(uuid)
+                .fetch_optional(p)
+                .await
+                .map_err(db)
+        })
     }
 
     async fn edit_machine(&self, machine: MachineId, edit: MachineEdit) -> StoreResult<()> {
-        let mut tx = self.write_tx().await?;
-        let done =
-            sqlx::query("UPDATE machines SET name = $1, note = $2, location = $3 WHERE id = $4 AND removed_at IS NULL")
-                .bind(&edit.name)
-                .bind(&edit.note)
-                .bind(&edit.location)
-                .bind(machine)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| unique(e, &[("machines.name", "name")]))?;
-        one_row(done.rows_affected())?;
-        sqlx::query("DELETE FROM machine_labels WHERE machine_id = $1")
+        run!(&self.pool, |p| {
+            let mut tx = p.begin_write().await?;
+            let done = sqlx::query(
+                "UPDATE machines SET name = $1, note = $2, location = $3 WHERE id = $4 AND removed_at IS NULL",
+            )
+            .bind(&edit.name)
+            .bind(&edit.note)
+            .bind(&edit.location)
             .bind(machine)
             .execute(&mut *tx)
             .await
-            .map_err(db)?;
-        for label in &edit.labels {
-            sqlx::query("INSERT OR IGNORE INTO machine_labels (machine_id, label) VALUES ($1, $2)")
+            .map_err(|e| unique(e, &[("machines.name", "name"), ("machines_pool_name", "name")]))?;
+            one_row(done.rows_affected())?;
+            sqlx::query("DELETE FROM machine_labels WHERE machine_id = $1")
                 .bind(machine)
-                .bind(label)
                 .execute(&mut *tx)
                 .await
                 .map_err(db)?;
-        }
-        tx.commit().await.map_err(db)
+            for label in &edit.labels {
+                sqlx::query("INSERT INTO machine_labels (machine_id, label) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+                    .bind(machine)
+                    .bind(label)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
+            }
+            tx.commit().await.map_err(db)
+        })
     }
 
     async fn labels(&self, pool: PoolId) -> StoreResult<Vec<(MachineId, Label)>> {
-        sqlx::query_as(
-            "SELECT l.machine_id, l.label \
+        run!(&self.pool, |p| {
+            sqlx::query_as(
+                "SELECT l.machine_id, l.label \
              FROM machine_labels l \
              JOIN machines m ON m.id = l.machine_id \
              WHERE m.pool_id = $1 AND m.removed_at IS NULL \
              ORDER BY l.machine_id, l.label",
-        )
-        .bind(pool)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db)
+            )
+            .bind(pool)
+            .fetch_all(p)
+            .await
+            .map_err(db)
+        })
     }
 
     async fn set_agent_secret(&self, machine: MachineId, hash: &TokenHash) -> StoreResult<()> {
-        let done = sqlx::query("UPDATE machines SET agent_secret_hash = $1 WHERE id = $2 AND removed_at IS NULL")
-            .bind(hash)
-            .bind(machine)
-            .execute(&self.pool)
-            .await
-            .map_err(db)?;
-        one_row(done.rows_affected())
+        run!(&self.pool, |p| {
+            let done = sqlx::query("UPDATE machines SET agent_secret_hash = $1 WHERE id = $2 AND removed_at IS NULL")
+                .bind(hash)
+                .bind(machine)
+                .execute(p)
+                .await
+                .map_err(db)?;
+            one_row(done.rows_affected())
+        })
     }
 
     async fn machine_by_agent_secret(&self, hash: &TokenHash) -> StoreResult<Option<Machine>> {
-        sqlx::query_as(&format!(
-            "SELECT {MACHINE} FROM machines m WHERE m.agent_secret_hash = $1 AND m.removed_at IS NULL"
-        ))
-        .bind(hash)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(db)
+        run!(&self.pool, |p| {
+            sqlx::query_as(&format!(
+                "SELECT {MACHINE} FROM machines m WHERE m.agent_secret_hash = $1 AND m.removed_at IS NULL"
+            ))
+            .bind(hash)
+            .fetch_optional(p)
+            .await
+            .map_err(db)
+        })
     }
 
     async fn facts(&self, machine: MachineId) -> StoreResult<Option<MachineFacts>> {
-        sqlx::query_as(&format!("SELECT {FACTS} FROM machine_facts WHERE machine_id = $1"))
-            .bind(machine)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db)
+        run!(&self.pool, |p| {
+            sqlx::query_as(&format!("SELECT {FACTS} FROM machine_facts WHERE machine_id = $1"))
+                .bind(machine)
+                .fetch_optional(p)
+                .await
+                .map_err(db)
+        })
     }
 
     async fn pool_of(&self, machine: MachineId) -> StoreResult<Option<PoolId>> {
-        sqlx::query_scalar("SELECT pool_id FROM machines WHERE id = $1")
-            .bind(machine)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db)
+        run!(&self.pool, |p| {
+            sqlx::query_scalar("SELECT pool_id FROM machines WHERE id = $1")
+                .bind(machine)
+                .fetch_optional(p)
+                .await
+                .map_err(db)
+        })
     }
 }

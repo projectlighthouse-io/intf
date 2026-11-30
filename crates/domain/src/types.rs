@@ -4,7 +4,7 @@
 use std::{fmt, net::SocketAddr, str::FromStr};
 
 use serde::{Deserialize, Serialize};
-use sqlx::{Decode, Encode, Sqlite, Type, encode::IsNull, error::BoxDynError, sqlite::SqliteArgumentValue};
+use sqlx::{Decode, Encode, Type, encode::IsNull, error::BoxDynError};
 
 /// A value that failed its check.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -33,21 +33,37 @@ pub enum ParseError {
 /// from the database is a decode error, never a silently wrong value.
 macro_rules! text_column {
     ($($ty:ty),* $(,)?) => {$(
-        impl Type<Sqlite> for $ty {
-            fn type_info() -> sqlx::sqlite::SqliteTypeInfo {
-                <String as Type<Sqlite>>::type_info()
+        impl<DB: sqlx::Database> Type<DB> for $ty
+        where
+            String: Type<DB>,
+        {
+            fn type_info() -> DB::TypeInfo {
+                <String as Type<DB>>::type_info()
+            }
+
+            fn compatible(ty: &DB::TypeInfo) -> bool {
+                <String as Type<DB>>::compatible(ty)
             }
         }
 
-        impl<'q> Encode<'q, Sqlite> for $ty {
-            fn encode_by_ref(&self, buf: &mut Vec<SqliteArgumentValue<'q>>) -> Result<IsNull, BoxDynError> {
-                <String as Encode<'q, Sqlite>>::encode(self.to_string(), buf)
+        impl<'q, DB: sqlx::Database> Encode<'q, DB> for $ty
+        where
+            String: Encode<'q, DB>,
+        {
+            fn encode_by_ref(
+                &self,
+                buf: &mut <DB as sqlx::Database>::ArgumentBuffer<'q>,
+            ) -> Result<IsNull, BoxDynError> {
+                <String as Encode<'q, DB>>::encode(self.to_string(), buf)
             }
         }
 
-        impl<'r> Decode<'r, Sqlite> for $ty {
-            fn decode(value: sqlx::sqlite::SqliteValueRef<'r>) -> Result<Self, BoxDynError> {
-                Ok(<&str as Decode<'r, Sqlite>>::decode(value)?.parse::<Self>()?)
+        impl<'r, DB: sqlx::Database> Decode<'r, DB> for $ty
+        where
+            &'r str: Decode<'r, DB>,
+        {
+            fn decode(value: <DB as sqlx::Database>::ValueRef<'r>) -> Result<Self, BoxDynError> {
+                Ok(<&str as Decode<'r, DB>>::decode(value)?.parse::<Self>()?)
             }
         }
     )*};

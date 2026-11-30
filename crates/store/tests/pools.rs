@@ -56,11 +56,14 @@ async fn another_teams_pool_is_not_found() {
 #[tokio::test]
 async fn range_full() {
     let db = memory().await;
-    sqlx::query("UPDATE teams SET mesh_range = '10.80.0.0/23' WHERE id = $1")
-        .bind(db.team)
-        .execute(&db.pool)
-        .await
-        .expect("shrink range");
+    store::run!(&db.pool, |p| {
+        sqlx::query("UPDATE teams SET mesh_range = '10.80.0.0/23' WHERE id = $1")
+            .bind(db.team)
+            .execute(p)
+            .await
+            .map(drop)
+    })
+    .expect("shrink range");
     db.store.create_pool(new_pool(db.team, "a"), NOW).await.expect("a");
     db.store.create_pool(new_pool(db.team, "b"), NOW).await.expect("b");
     assert!(matches!(db.store.create_pool(new_pool(db.team, "c"), NOW).await, Err(StoreError::RangeFull)));

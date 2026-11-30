@@ -73,12 +73,13 @@ async fn labels_are_saved() {
     let mut new = new_machine(p.id, "pi", 1);
     new.labels = vec![slug("home"), slug("storage"), slug("home")];
     let m = db.store.add_machine(new, NOW).await.expect("pi");
-    let labels: Vec<String> =
+    let labels: Vec<String> = store::run!(&db.pool, |p| {
         sqlx::query_scalar("SELECT label FROM machine_labels WHERE machine_id = $1 ORDER BY label")
             .bind(m.id)
-            .fetch_all(&db.pool)
+            .fetch_all(p)
             .await
-            .expect("labels");
+    })
+    .expect("labels");
     assert_eq!(labels, ["home", "storage"]);
 }
 

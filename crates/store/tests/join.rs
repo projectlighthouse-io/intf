@@ -130,12 +130,17 @@ async fn attempts_track_steps_and_errors() {
     // A later update without a machine keeps the one already set.
     db.store.update_attempt(a.id, None, &steps, Some(&error)).await.expect("UPDATE again");
 
-    let (machine_id, steps_json, error_json): (Option<i64>, String, String) =
-        sqlx::query_as("SELECT machine_id, steps, last_error FROM join_attempts WHERE id = $1")
-            .bind(a.id)
-            .fetch_one(&db.pool)
-            .await
-            .expect("row");
+    // As text on both databases (Postgres keeps JSONB; its text form adds spaces).
+    let (machine_id, steps_json, error_json): (Option<i64>, String, String) = store::run!(&db.pool, |p| {
+        sqlx::query_as(
+            "SELECT machine_id, CAST(steps AS TEXT), CAST(last_error AS TEXT) FROM join_attempts WHERE id = $1",
+        )
+        .bind(a.id)
+        .fetch_one(p)
+        .await
+    })
+    .expect("row");
+    let (steps_json, error_json) = (steps_json.replace(' ', ""), error_json.replace(' ', ""));
     assert_eq!(machine_id, Some(m.id.0));
     assert!(steps_json.contains(r#""status":"failed""#));
     assert!(error_json.contains(r#""code":"timed_out""#));

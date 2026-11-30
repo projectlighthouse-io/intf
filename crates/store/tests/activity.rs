@@ -53,13 +53,16 @@ async fn records_and_pages_newest_first() {
 async fn the_table_rejects_inconsistent_actors() {
     let db = memory().await;
     // A user actor without a user: the CHECK refuses it even if code slips.
-    let bad = sqlx::query(
-        "INSERT INTO activity_events (uuid, team_id, actor_kind, action, created_at) \
-         VALUES ($1, $2, 'user', 'pool.created', 0)",
-    )
-    .bind(uuid::Uuid::now_v7())
-    .bind(db.team)
-    .execute(&db.pool)
-    .await;
+    let bad = store::run!(&db.pool, |p| {
+        sqlx::query(
+            "INSERT INTO activity_events (uuid, team_id, actor_kind, action, created_at) \
+             VALUES ($1, $2, 'user', 'pool.created', 0)",
+        )
+        .bind(uuid::Uuid::now_v7())
+        .bind(db.team)
+        .execute(p)
+        .await
+        .map(drop)
+    });
     assert!(bad.is_err());
 }

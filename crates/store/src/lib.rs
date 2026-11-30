@@ -1,7 +1,22 @@
-//! SQLite implementations of the store traits in `domain::store`.
+//! The store traits in `domain::store`, on SQLite or Postgres.
 //!
-//! Queries name their columns (never `select *`) and are checked by the tests in
-//! `tests/`, which run them against the real migrations on an in-memory database.
+//! Each query is written once and runs on either database: placeholders are `$N` (SQLite
+//! binds those by number too), and `run!` expands a method body once per backend. Where
+//! the dialects differ, the body matches on [`Pool`] itself. Queries name their columns
+//! (never `SELECT *`) and are checked by the tests in `tests/` against the real migrations.
+
+// `run!` must be defined before the modules that use it.
+/// Run `$body` with `$p` bound to the concrete pool: the same code, compiled once for
+/// each database.
+#[macro_export]
+macro_rules! run {
+    ($pool:expr, |$p:ident| $body:expr) => {
+        match $pool {
+            $crate::Pool::Sqlite($p) => $body,
+            $crate::Pool::Postgres($p) => $body,
+        }
+    };
+}
 
 mod activity;
 mod connections;
@@ -11,27 +26,87 @@ mod mesh;
 mod pools;
 mod teams;
 
-use domain::store::StoreError;
-use sqlx::SqlitePool;
+use std::future::Future;
 
-/// All stores, on one SQLite pool. Cheap to clone.
+use domain::store::StoreError;
+use sqlx::{PgPool, SqlitePool, Transaction};
+
+/// The database the stores use.
 #[derive(Debug, Clone)]
-pub struct SqliteStore {
-    pool: SqlitePool,
+pub enum Pool {
+    /// One file, one instance.
+    Sqlite(SqlitePool),
+    /// A server; what App Platform and multi-instance setups use.
+    Postgres(PgPool),
 }
 
-impl SqliteStore {
-    /// Use an open pool. Its connections must have `foreign_keys = ON`.
-    pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+impl Pool {
+    /// Which database, for logs and the few places where SQL differs.
+    pub fn is_postgres(&self) -> bool {
+        matches!(self, Self::Postgres(_))
+    }
+}
+
+/// All stores, on one pool. Cheap to clone.
+#[derive(Debug, Clone)]
+pub struct SqlStore {
+    pool: Pool,
+}
+
+/// The old name, from when the store was SQLite only.
+pub type SqliteStore = SqlStore;
+
+impl SqlStore {
+    /// Use an open pool. SQLite connections must have `foreign_keys = ON`.
+    pub fn new(pool: impl Into<Pool>) -> Self {
+        Self { pool: pool.into() }
     }
 
-    /// A write transaction that takes the write lock up front. SQLite's default (deferred)
-    /// transaction reads first and fails with `SQLITE_BUSY` if another writer got in
-    /// between; IMMEDIATE makes concurrent writers wait their turn instead. Used where we
-    /// read then write based on what we read (allocating a network or an address).
-    async fn write_tx(&self) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, StoreError> {
-        self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)
+    /// The database pool, for callers that need the backend (migrations, backups).
+    pub fn db_pool(&self) -> &Pool {
+        &self.pool
+    }
+}
+
+impl From<SqlitePool> for Pool {
+    fn from(p: SqlitePool) -> Self {
+        Self::Sqlite(p)
+    }
+}
+
+impl From<PgPool> for Pool {
+    fn from(p: PgPool) -> Self {
+        Self::Postgres(p)
+    }
+}
+
+/// A write transaction for read-then-write work (allocating a network or an address,
+/// spending a token use): concurrent writers wait their turn instead of failing.
+trait BeginWrite {
+    type Db: sqlx::Database;
+    fn begin_write(&self) -> impl Future<Output = Result<Transaction<'static, Self::Db>, StoreError>> + Send;
+}
+
+impl BeginWrite for SqlitePool {
+    type Db = sqlx::Sqlite;
+
+    /// SQLite's default (deferred) transaction reads first and fails with `SQLITE_BUSY` if
+    /// another writer got in between; IMMEDIATE takes the write lock up front.
+    async fn begin_write(&self) -> Result<Transaction<'static, sqlx::Sqlite>, StoreError> {
+        self.begin_with("BEGIN IMMEDIATE").await.map_err(db)
+    }
+}
+
+impl BeginWrite for PgPool {
+    type Db = sqlx::Postgres;
+
+    /// The same guarantee as SQLite's: one writer at a time, through a transaction-scoped
+    /// advisory lock released at commit or rollback.
+    // ponytail: one global write lock, like SQLite's; per-pool locks if writes ever contend.
+    async fn begin_write(&self) -> Result<Transaction<'static, sqlx::Postgres>, StoreError> {
+        let mut tx = self.begin().await.map_err(db)?;
+        sqlx::query("SELECT PG_ADVISORY_XACT_LOCK(1)").execute(&mut *tx).await.map_err(db)?;
+        Ok(tx)
     }
 }
 
@@ -45,12 +120,14 @@ fn db(e: sqlx::Error) -> StoreError {
     }
 }
 
-/// Map a unique-constraint failure to [`StoreError::Taken`]. `fields` pairs a column
-/// named in SQLite's message (`UNIQUE constraint failed: machines.pool_id, machines.name`)
-/// with the field reported to the caller. Anything else goes through [`db`].
+/// Map a unique-constraint failure to [`StoreError::Taken`]. `fields` pairs a name with
+/// the field reported to the caller: a column as SQLite's message writes it
+/// (`UNIQUE constraint failed: machines.pool_id, machines.name`) or a constraint or index
+/// name as Postgres reports it (`machines_pool_name`, `machines_wg_public_key_key`).
+/// Anything else goes through [`db`].
 fn unique(e: sqlx::Error, fields: &[(&str, &'static str)]) -> StoreError {
     if let Some(d) = e.as_database_error().filter(|d| d.is_unique_violation()) {
-        let msg = d.message();
+        let msg = format!("{} {}", d.message(), d.constraint().unwrap_or_default());
         if let Some((_, field)) = fields.iter().find(|(column, _)| msg.contains(column)) {
             return StoreError::Taken(field);
         }

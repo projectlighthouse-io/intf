@@ -153,9 +153,7 @@ impl Config {
             return Err(AppError::Config("app.url: must start with https:// or http://".into()));
         }
         if self.mail.queue {
-            return Err(AppError::Config(
-                "mail.queue: there is no queue worker yet; set it to false".into(),
-            ));
+            return Err(AppError::Config("mail.queue: there is no queue worker yet; set it to false".into()));
         }
         crate::rate_limit::check(&self.rate_limits).map_err(AppError::Config)
     }

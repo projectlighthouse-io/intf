@@ -42,8 +42,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response<Body> {
         if let Self::TooManyRequests { retry_after } = self {
             let mut res = (StatusCode::TOO_MANY_REQUESTS, "too many requests").into_response();
-            res.headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from(retry_after_secs(retry_after)));
+            res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(retry_after_secs(retry_after)));
             return res;
         }
         tracing::error!(error = %self, "request failed");

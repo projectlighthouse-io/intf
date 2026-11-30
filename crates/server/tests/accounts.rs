@@ -16,10 +16,7 @@ async fn first_account_signs_up_then_sign_up_closes() {
 
     let res = t.register_sam().await;
     assert_eq!(res.location(), Some("/verify-email"));
-    assert!(
-        t.mail.sent().iter().any(|m| m.to == "sam@example.com"),
-        "verification mail"
-    );
+    assert!(t.mail.sent().iter().any(|m| m.to == "sam@example.com"), "verification mail");
 
     // A second person: sign-up is closed now.
     t.new_browser();
@@ -47,11 +44,7 @@ async fn open_registration_allows_more_accounts_but_not_duplicate_emails() {
             json!({ "name": "Sam", "email": "SAM@example.com", "password": PASSWORD, "terms": true }),
         )
         .await;
-    assert_eq!(
-        res.status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "same address in another case"
-    );
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "same address in another case");
     let res = t
         .post_json(
             "/register",
@@ -82,17 +75,10 @@ async fn sign_in_and_out() {
     t.post("/logout", json!({})).await;
     assert_eq!(t.visit("/account").await.location(), Some("/login"), "signed out");
 
-    let res = t
-        .post_json(
-            "/login",
-            json!({ "email": "sam@example.com", "password": "wrong password!" }),
-        )
-        .await;
+    let res = t.post_json("/login", json!({ "email": "sam@example.com", "password": "wrong password!" })).await;
     assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    let res = t
-        .post("/login", json!({ "email": "Sam@Example.com", "password": PASSWORD }))
-        .await;
+    let res = t.post("/login", json!({ "email": "Sam@Example.com", "password": PASSWORD })).await;
     assert!(res.status.is_redirection(), "{}", res.text());
     let res = t.visit("/account").await;
     assert_eq!(res.json()["component"], "account/show");
@@ -107,32 +93,18 @@ async fn login_is_throttled_from_config() {
     let t = TestApp::with(|c| {
         c.rate_limits.insert(
             Feature::Login,
-            RateLimit {
-                per: Per::Minute,
-                max: 2,
-                by: KeySpec::try_from("ip+email".to_owned()).expect("spec"),
-            },
+            RateLimit { per: Per::Minute, max: 2, by: KeySpec::try_from("ip+email".to_owned()).expect("spec") },
         );
     })
     .await;
     t.register_sam().await;
     t.post("/logout", json!({})).await;
     for _ in 0..2 {
-        t.post_json(
-            "/login",
-            json!({ "email": "sam@example.com", "password": "wrong password!" }),
-        )
-        .await;
+        t.post_json("/login", json!({ "email": "sam@example.com", "password": "wrong password!" })).await;
     }
-    let res = t
-        .post_json("/login", json!({ "email": "sam@example.com", "password": PASSWORD }))
-        .await;
+    let res = t.post_json("/login", json!({ "email": "sam@example.com", "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(
-        res.json()["errors"]["email"].to_string().contains("Too many"),
-        "{}",
-        res.text()
-    );
+    assert!(res.json()["errors"]["email"].to_string().contains("Too many"), "{}", res.text());
 }
 
 #[tokio::test]
@@ -143,8 +115,7 @@ async fn csrf_token_is_required() {
         .body(route::body(r#"{"email":"sam@example.com","password":"x"}"#))
         .expect("request");
     let mut req = req;
-    req.extensions_mut()
-        .insert(route::ClientAddr("127.0.0.1:1".parse().expect("addr")));
+    req.extensions_mut().insert(route::ClientAddr("127.0.0.1:1".parse().expect("addr")));
     let res = t.routes.handle(req).await;
     assert_eq!(res.status().as_u16(), 419);
 }
@@ -155,10 +126,7 @@ async fn email_verification_link() {
     t.register_sam().await;
     let res = t.visit("/verify-email").await;
     assert_eq!(res.json()["component"], "auth/verify-email");
-    assert!(
-        res.json()["props"]["resend_in_seconds"].as_u64().is_some_and(|s| s > 0),
-        "just sent"
-    );
+    assert!(res.json()["props"]["resend_in_seconds"].as_u64().is_some_and(|s| s > 0), "just sent");
 
     let link = link_in_last_mail(&t, "sam@example.com");
     assert!(link.starts_with("http://localhost:3000/verify-email/"), "{link}");
@@ -166,8 +134,7 @@ async fn email_verification_link() {
     t.new_browser();
     assert_eq!(t.get(&path_of(&link)).await.location(), Some("/login"));
 
-    t.post("/login", json!({ "email": "sam@example.com", "password": PASSWORD }))
-        .await;
+    t.post("/login", json!({ "email": "sam@example.com", "password": PASSWORD })).await;
     assert_eq!(t.visit("/verify-email").await.location(), Some("/"), "verified now");
     let used_again = t.get(&path_of(&link)).await;
     assert!(used_again.status.is_redirection());
@@ -180,9 +147,7 @@ async fn forgotten_password() {
     t.post("/logout", json!({})).await;
 
     // Unknown addresses get the same answer and no mail.
-    let res = t
-        .post("/forgot-password", json!({ "email": "nobody@example.com" }))
-        .await;
+    let res = t.post("/forgot-password", json!({ "email": "nobody@example.com" })).await;
     assert_eq!(res.json()["props"]["sent_to"], "nobody@example.com");
     assert!(!t.mail.sent().iter().any(|m| m.to == "nobody@example.com"));
 
@@ -210,13 +175,9 @@ async fn forgotten_password() {
     assert!(t.visit("/account").await.json()["props"]["password_changed_at"].is_string());
 
     t.post("/logout", json!({})).await;
-    let old = t
-        .post_json("/login", json!({ "email": "sam@example.com", "password": PASSWORD }))
-        .await;
+    let old = t.post_json("/login", json!({ "email": "sam@example.com", "password": PASSWORD })).await;
     assert_eq!(old.status, StatusCode::UNPROCESSABLE_ENTITY, "old password is gone");
-    let res = t
-        .post("/login", json!({ "email": "sam@example.com", "password": new }))
-        .await;
+    let res = t.post("/login", json!({ "email": "sam@example.com", "password": new })).await;
     assert!(res.status.is_redirection());
 }
 
@@ -225,29 +186,11 @@ async fn sudo_mode_guards_profile_changes() {
     let t = TestApp::new().await;
     t.register_sam().await;
     // Fresh sign-in counts as no confirmation yet: JSON clients get 423.
-    let res = t
-        .request(
-            "PATCH",
-            "/account",
-            Some(json!({ "name": "Sam K", "email": "sam@example.com" })),
-        )
-        .await;
-    assert!(
-        matches!(res.status.as_u16(), 302 | 303 | 409 | 423),
-        "{} {}",
-        res.status,
-        res.text()
-    );
+    let res = t.request("PATCH", "/account", Some(json!({ "name": "Sam K", "email": "sam@example.com" }))).await;
+    assert!(matches!(res.status.as_u16(), 302 | 303 | 409 | 423), "{} {}", res.status, res.text());
 
-    t.post("/account/confirm-password", json!({ "password": PASSWORD }))
-        .await;
-    let res = t
-        .request(
-            "PATCH",
-            "/account",
-            Some(json!({ "name": "Sam K", "email": "sam@example.com" })),
-        )
-        .await;
+    t.post("/account/confirm-password", json!({ "password": PASSWORD })).await;
+    let res = t.request("PATCH", "/account", Some(json!({ "name": "Sam K", "email": "sam@example.com" }))).await;
     assert!(res.status.is_redirection(), "{} {}", res.status, res.text());
     assert_eq!(t.visit("/account").await.json()["props"]["profile"]["name"], "Sam K");
 }

@@ -60,12 +60,7 @@ where
     }
 
     fn call(&mut self, mut req: Request<B>) -> Self::Future {
-        let id = req
-            .headers()
-            .get(&REQUEST_ID)
-            .filter(|v| is_valid_id(v))
-            .cloned()
-            .unwrap_or_else(new_id);
+        let id = req.headers().get(&REQUEST_ID).filter(|v| is_valid_id(v)).cloned().unwrap_or_else(new_id);
         req.headers_mut().insert(REQUEST_ID, id.clone());
         req.extensions_mut().insert(RequestId(id.clone()));
 
@@ -126,10 +121,7 @@ pub fn security_headers(mut res: Response<Body>, hsts: bool) -> Response<Body> {
     set(header::X_FRAME_OPTIONS, "DENY");
     set(header::REFERRER_POLICY, "strict-origin-when-cross-origin");
     set(HeaderName::from_static("cross-origin-opener-policy"), "same-origin");
-    set(
-        HeaderName::from_static("permissions-policy"),
-        "camera=(), microphone=(), geolocation=(), payment=()",
-    );
+    set(HeaderName::from_static("permissions-policy"), "camera=(), microphone=(), geolocation=(), payment=()");
     if hsts {
         set(header::STRICT_TRANSPORT_SECURITY, HSTS);
     }

@@ -13,41 +13,23 @@ use domain::{
 #[tokio::test]
 async fn machines_get_addresses_in_order_and_reuse_freed_ones() {
     let db = memory().await;
-    let p = db
-        .store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("pool");
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     let a = db.store.add_machine(new_machine(p.id, "a", 1), NOW).await.expect("a");
     let b = db.store.add_machine(new_machine(p.id, "b", 2), NOW).await.expect("b");
-    assert_eq!(
-        (a.mesh_ip.to_string(), b.mesh_ip.to_string()),
-        ("10.80.0.1".into(), "10.80.0.2".into())
-    );
+    assert_eq!((a.mesh_ip.to_string(), b.mesh_ip.to_string()), ("10.80.0.1".into(), "10.80.0.2".into()));
     assert_eq!(a.status, MachineStatus::Joining);
 
     db.store.remove_machine(a.id, NOW).await.expect("remove");
-    let c = db
-        .store
-        .add_machine(new_machine(p.id, "a", 3), NOW)
-        .await
-        .expect("name and ip free again");
+    let c = db.store.add_machine(new_machine(p.id, "a", 3), NOW).await.expect("name and ip free again");
     assert_eq!(c.mesh_ip, a.mesh_ip);
 }
 
 #[tokio::test]
 async fn name_and_key_are_unique() {
     let db = memory().await;
-    let p = db
-        .store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("pool");
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     db.store.add_machine(new_machine(p.id, "pi", 1), NOW).await.expect("pi");
-    assert!(matches!(
-        db.store.add_machine(new_machine(p.id, "pi", 2), NOW).await,
-        Err(StoreError::Taken("name"))
-    ));
+    assert!(matches!(db.store.add_machine(new_machine(p.id, "pi", 2), NOW).await, Err(StoreError::Taken("name"))));
     assert!(matches!(
         db.store.add_machine(new_machine(p.id, "mac", 1), NOW).await,
         Err(StoreError::Taken("wg_public_key"))
@@ -62,64 +44,32 @@ async fn pool_full() {
     let p = db.store.create_pool(new, NOW).await.expect("pool");
     db.store.add_machine(new_machine(p.id, "a", 1), NOW).await.expect("a");
     db.store.add_machine(new_machine(p.id, "b", 2), NOW).await.expect("b");
-    assert!(matches!(
-        db.store.add_machine(new_machine(p.id, "c", 3), NOW).await,
-        Err(StoreError::PoolFull)
-    ));
+    assert!(matches!(db.store.add_machine(new_machine(p.id, "c", 3), NOW).await, Err(StoreError::PoolFull)));
 }
 
 #[tokio::test]
 async fn deleted_pool_takes_no_machines() {
     let db = memory().await;
-    let p = db
-        .store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("pool");
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     db.store.delete_pool(p.id, NOW).await.expect("delete");
-    assert!(matches!(
-        db.store.add_machine(new_machine(p.id, "a", 1), NOW).await,
-        Err(StoreError::NotFound)
-    ));
+    assert!(matches!(db.store.add_machine(new_machine(p.id, "a", 1), NOW).await, Err(StoreError::NotFound)));
 }
 
 #[tokio::test]
 async fn lookups_are_scoped_to_the_pool() {
     let db = memory().await;
-    let home = db
-        .store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("home");
-    let cloud = db
-        .store
-        .create_pool(new_pool(db.team, "cloud"), NOW)
-        .await
-        .expect("cloud");
-    let m = db
-        .store
-        .add_machine(new_machine(home.id, "pi", 1), NOW)
-        .await
-        .expect("pi");
+    let home = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("home");
+    let cloud = db.store.create_pool(new_pool(db.team, "cloud"), NOW).await.expect("cloud");
+    let m = db.store.add_machine(new_machine(home.id, "pi", 1), NOW).await.expect("pi");
     assert_eq!(db.store.machine(home.id, m.uuid).await.expect("found").id, m.id);
-    assert!(matches!(
-        db.store.machine(cloud.id, m.uuid).await,
-        Err(StoreError::NotFound)
-    ));
-    assert!(matches!(
-        db.store.machine(home.id, MachineUuid::new()).await,
-        Err(StoreError::NotFound)
-    ));
+    assert!(matches!(db.store.machine(cloud.id, m.uuid).await, Err(StoreError::NotFound)));
+    assert!(matches!(db.store.machine(home.id, MachineUuid::new()).await, Err(StoreError::NotFound)));
 }
 
 #[tokio::test]
 async fn labels_are_saved() {
     let db = memory().await;
-    let p = db
-        .store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("pool");
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     let mut new = new_machine(p.id, "pi", 1);
     new.labels = vec![slug("home"), slug("storage"), slug("home")];
     let m = db.store.add_machine(new, NOW).await.expect("pi");
@@ -135,27 +85,17 @@ async fn labels_are_saved() {
 #[tokio::test]
 async fn status_presence_and_offline_detection() {
     let db = memory().await;
-    let p = db
-        .store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("pool");
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     let m = db.store.add_machine(new_machine(p.id, "pi", 1), NOW).await.expect("pi");
 
-    db.store
-        .set_status(m.id, MachineStatus::Online, NOW)
-        .await
-        .expect("online");
+    db.store.set_status(m.id, MachineStatus::Online, NOW).await.expect("online");
     let update = PresenceUpdate {
         wg_endpoint: Some("81.2.3.4:41641".parse().expect("endpoint")),
         public_ip: Some("81.2.3.4".parse().expect("ip")),
         behind_nat: false,
         last_handshake_at: Some(NOW),
     };
-    db.store
-        .record_presence(m.id, update.clone(), NOW)
-        .await
-        .expect("heartbeat");
+    db.store.record_presence(m.id, update.clone(), NOW).await.expect("heartbeat");
 
     let list = db.store.machines(p.id).await.expect("machines");
     assert_eq!(list.len(), 1);
@@ -168,30 +108,16 @@ async fn status_presence_and_offline_detection() {
     assert!(db.store.mark_stale_offline(NOW).await.expect("check").is_empty());
     let later = Timestamp(NOW.0 + 1);
     assert_eq!(db.store.mark_stale_offline(later).await.expect("check"), [(m.id, p.id)]);
-    assert!(
-        db.store.mark_stale_offline(later).await.expect("again").is_empty(),
-        "only online ones flip"
-    );
+    assert!(db.store.mark_stale_offline(later).await.expect("again").is_empty(), "only online ones flip");
 
-    db.store
-        .set_status(m.id, MachineStatus::Online, Timestamp(NOW.0 + 50))
-        .await
-        .expect("back");
-    assert_eq!(
-        db.store.machine(p.id, m.uuid).await.expect("m").joined_at,
-        Some(NOW),
-        "joined_at kept"
-    );
+    db.store.set_status(m.id, MachineStatus::Online, Timestamp(NOW.0 + 50)).await.expect("back");
+    assert_eq!(db.store.machine(p.id, m.uuid).await.expect("m").joined_at, Some(NOW), "joined_at kept");
 }
 
 #[tokio::test]
 async fn facts_upsert() {
     let db = memory().await;
-    let p = db
-        .store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("pool");
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     let m = db.store.add_machine(new_machine(p.id, "pi", 1), NOW).await.expect("pi");
     assert_eq!(db.store.facts(m.id).await.expect("none"), None);
 
@@ -215,11 +141,7 @@ async fn facts_upsert() {
 #[tokio::test]
 async fn concurrent_joins_get_distinct_addresses() {
     let db = file("ipam-race").await;
-    let p = db
-        .store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("pool");
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     let tasks: Vec<_> = (0..20u8)
         .map(|n| {
             let store = db.store.clone();

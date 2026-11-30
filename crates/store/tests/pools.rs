@@ -12,10 +12,7 @@ use domain::{
 #[tokio::test]
 async fn pools_get_consecutive_slices_of_the_team_range() {
     let db = memory().await;
-    assert_eq!(
-        db.store.mesh_range(db.team).await.expect("range").to_string(),
-        "10.80.0.0/16"
-    );
+    assert_eq!(db.store.mesh_range(db.team).await.expect("range").to_string(), "10.80.0.0/16");
 
     let a = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("a");
     let b = db.store.create_pool(new_pool(db.team, "cloud"), NOW).await.expect("b");
@@ -30,51 +27,28 @@ async fn a_deleted_pool_frees_its_slice_and_slug() {
     let a = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("a");
     db.store.delete_pool(a.id, NOW).await.expect("delete");
 
-    let again = db
-        .store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("same slug again");
+    let again = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("same slug again");
     assert_eq!(again.mesh_cidr, a.mesh_cidr);
-    assert!(matches!(
-        db.store.pool(db.team, a.uuid).await,
-        Err(StoreError::NotFound)
-    ));
+    assert!(matches!(db.store.pool(db.team, a.uuid).await, Err(StoreError::NotFound)));
 }
 
 #[tokio::test]
 async fn slug_is_unique_per_team_only() {
     let db = memory().await;
-    db.store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("first");
-    assert!(matches!(
-        db.store.create_pool(new_pool(db.team, "home"), NOW).await,
-        Err(StoreError::Taken("slug"))
-    ));
+    db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("first");
+    assert!(matches!(db.store.create_pool(new_pool(db.team, "home"), NOW).await, Err(StoreError::Taken("slug"))));
 
     let other = new_team(&db.pool).await;
-    db.store
-        .create_pool(new_pool(other, "home"), NOW)
-        .await
-        .expect("other team may reuse it");
+    db.store.create_pool(new_pool(other, "home"), NOW).await.expect("other team may reuse it");
 }
 
 #[tokio::test]
 async fn another_teams_pool_is_not_found() {
     let db = memory().await;
-    let p = db
-        .store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("pool");
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     let other = new_team(&db.pool).await;
     assert!(matches!(db.store.pool(other, p.uuid).await, Err(StoreError::NotFound)));
-    assert!(matches!(
-        db.store.pool(db.team, PoolUuid::new()).await,
-        Err(StoreError::NotFound)
-    ));
+    assert!(matches!(db.store.pool(db.team, PoolUuid::new()).await, Err(StoreError::NotFound)));
     assert_eq!(db.store.pool(db.team, p.uuid).await.expect("own").id, p.id);
 }
 
@@ -88,29 +62,16 @@ async fn range_full() {
         .expect("shrink range");
     db.store.create_pool(new_pool(db.team, "a"), NOW).await.expect("a");
     db.store.create_pool(new_pool(db.team, "b"), NOW).await.expect("b");
-    assert!(matches!(
-        db.store.create_pool(new_pool(db.team, "c"), NOW).await,
-        Err(StoreError::RangeFull)
-    ));
+    assert!(matches!(db.store.create_pool(new_pool(db.team, "c"), NOW).await, Err(StoreError::RangeFull)));
 }
 
 #[tokio::test]
 async fn summaries_count_machines() {
     let db = memory().await;
-    let p = db
-        .store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("pool");
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     let a = db.store.add_machine(new_machine(p.id, "pi", 1), NOW).await.expect("pi");
-    db.store
-        .add_machine(new_machine(p.id, "mac", 2), NOW)
-        .await
-        .expect("mac");
-    db.store
-        .set_status(a.id, MachineStatus::Offline, NOW)
-        .await
-        .expect("offline");
+    db.store.add_machine(new_machine(p.id, "mac", 2), NOW).await.expect("mac");
+    db.store.set_status(a.id, MachineStatus::Offline, NOW).await.expect("offline");
 
     let list = db.store.pools(db.team).await.expect("pools");
     assert_eq!(list.len(), 1);
@@ -120,75 +81,30 @@ async fn summaries_count_machines() {
 #[tokio::test]
 async fn rename_and_delete_rules() {
     let db = memory().await;
-    let p = db
-        .store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("pool");
-    db.store
-        .create_pool(new_pool(db.team, "cloud"), NOW)
-        .await
-        .expect("cloud");
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
+    db.store.create_pool(new_pool(db.team, "cloud"), NOW).await.expect("cloud");
 
-    db.store
-        .rename_pool(p.id, "Home lab".into(), slug("lab"))
-        .await
-        .expect("rename");
-    assert!(matches!(
-        db.store.rename_pool(p.id, "x".into(), slug("cloud")).await,
-        Err(StoreError::Taken("slug"))
-    ));
+    db.store.rename_pool(p.id, "Home lab".into(), slug("lab")).await.expect("rename");
+    assert!(matches!(db.store.rename_pool(p.id, "x".into(), slug("cloud")).await, Err(StoreError::Taken("slug"))));
 
-    let m = db
-        .store
-        .add_machine(new_machine(p.id, "pi", 1), NOW)
-        .await
-        .expect("machine");
-    assert!(matches!(
-        db.store.delete_pool(p.id, NOW).await,
-        Err(StoreError::InUse(_))
-    ));
+    let m = db.store.add_machine(new_machine(p.id, "pi", 1), NOW).await.expect("machine");
+    assert!(matches!(db.store.delete_pool(p.id, NOW).await, Err(StoreError::InUse(_))));
     db.store.remove_machine(m.id, NOW).await.expect("remove");
     db.store.delete_pool(p.id, NOW).await.expect("now empty");
-    assert!(matches!(
-        db.store.delete_pool(p.id, NOW).await,
-        Err(StoreError::NotFound)
-    ));
+    assert!(matches!(db.store.delete_pool(p.id, NOW).await, Err(StoreError::NotFound)));
 }
 
 #[tokio::test]
 async fn hub_must_be_a_machine_of_the_pool() {
     let db = memory().await;
-    let home = db
-        .store
-        .create_pool(new_pool(db.team, "home"), NOW)
-        .await
-        .expect("home");
-    let cloud = db
-        .store
-        .create_pool(new_pool(db.team, "cloud"), NOW)
-        .await
-        .expect("cloud");
-    let droplet = db
-        .store
-        .add_machine(new_machine(cloud.id, "droplet", 1), NOW)
-        .await
-        .expect("droplet");
+    let home = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("home");
+    let cloud = db.store.create_pool(new_pool(db.team, "cloud"), NOW).await.expect("cloud");
+    let droplet = db.store.add_machine(new_machine(cloud.id, "droplet", 1), NOW).await.expect("droplet");
 
-    assert!(matches!(
-        db.store.set_hub(home.id, droplet.id).await,
-        Err(StoreError::NotFound)
-    ));
+    assert!(matches!(db.store.set_hub(home.id, droplet.id).await, Err(StoreError::NotFound)));
     db.store.set_hub(cloud.id, droplet.id).await.expect("hub");
-    assert_eq!(
-        db.store.pool(db.team, cloud.uuid).await.expect("pool").hub_machine_id,
-        Some(droplet.id)
-    );
+    assert_eq!(db.store.pool(db.team, cloud.uuid).await.expect("pool").hub_machine_id, Some(droplet.id));
 
     db.store.remove_machine(droplet.id, NOW).await.expect("remove");
-    assert_eq!(
-        db.store.pool(db.team, cloud.uuid).await.expect("pool").hub_machine_id,
-        None,
-        "removal clears hub"
-    );
+    assert_eq!(db.store.pool(db.team, cloud.uuid).await.expect("pool").hub_machine_id, None, "removal clears hub");
 }

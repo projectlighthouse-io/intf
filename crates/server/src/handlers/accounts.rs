@@ -44,13 +44,7 @@ pub struct LoginPage {
 
 /// `GET /login`.
 pub async fn login_page(cx: Cx<App>) -> Result<inertia::Page<LoginPage>> {
-    Ok(inertia::render(
-        "auth/login",
-        LoginPage {
-            email: None,
-            can_register: can_register(&cx).await?,
-        },
-    ))
+    Ok(inertia::render("auth/login", LoginPage { email: None, can_register: can_register(&cx).await? }))
 }
 
 /// `POST /logout`.
@@ -74,45 +68,25 @@ pub async fn register_page(cx: Cx<App>) -> Result<std::result::Result<inertia::P
     }
     Ok(Ok(inertia::render(
         "auth/register",
-        RegisterPage {
-            name: None,
-            email: None,
-            min_password_length: MIN_PASSWORD,
-        },
+        RegisterPage { name: None, email: None, min_password_length: MIN_PASSWORD },
     )))
 }
 
 /// `POST /register`: create the account, mail the verification link, log in.
 pub async fn register(cx: Cx<App>, auth: Auth<User>, ip: ClientIp, input: Valid<Json<Register>>) -> Result<Redirect> {
     // Every key part the request has, so `[rate_limits] register.by` can name any of them.
-    let who = Subject {
-        ip: Some(ip.0),
-        email: Some(input.email.trim()),
-        ..Subject::default()
-    };
-    cx.limits
-        .hit(Feature::Register, &who)
-        .await
-        .map_err(|e| limited("email", e))?;
+    let who = Subject { ip: Some(ip.0), email: Some(input.email.trim()), ..Subject::default() };
+    cx.limits.hit(Feature::Register, &who).await.map_err(|e| limited("email", e))?;
 
     let users = users(&cx);
     let hash = auth::hash_password(&input.password).await.map_err(server_error)?;
-    let created = users
-        .create_if(
-            input.name.trim(),
-            input.email.trim(),
-            &hash,
-            cx.cfg.accounts.registration_open,
-        )
-        .await;
+    let created =
+        users.create_if(input.name.trim(), input.email.trim(), &hash, cx.cfg.accounts.registration_open).await;
     let user = match created {
         Ok(Some(user)) => user,
         // Someone else took the first account between page load and submit.
         Ok(None) => {
-            return Err(invalid(
-                "email",
-                "Sign-up is closed. Ask the owner of this panel for an account.",
-            ));
+            return Err(invalid("email", "Sign-up is closed. Ask the owner of this panel for an account."));
         }
         Err(e) if is_unique_violation(&e) => return Err(invalid("email", "That email already has an account.")),
         Err(e) => return Err(server_error(e)),
@@ -126,8 +100,7 @@ pub async fn register(cx: Cx<App>, auth: Auth<User>, ip: ClientIp, input: Valid<
 }
 
 fn is_unique_violation(e: &sqlx::Error) -> bool {
-    e.as_database_error()
-        .is_some_and(sqlx::error::DatabaseError::is_unique_violation)
+    e.as_database_error().is_some_and(sqlx::error::DatabaseError::is_unique_violation)
 }
 
 /// Props for `auth/forgot-password`.
@@ -141,14 +114,7 @@ pub struct ForgotPage {
 
 /// `GET /forgot-password`.
 pub async fn forgot_page(_: ()) -> inertia::Page<ForgotPage> {
-    inertia::render(
-        "auth/forgot-password",
-        ForgotPage {
-            email: None,
-            sent_to: None,
-            link_minutes: link_minutes(),
-        },
-    )
+    inertia::render("auth/forgot-password", ForgotPage { email: None, sent_to: None, link_minutes: link_minutes() })
 }
 
 fn link_minutes() -> u64 {
@@ -164,15 +130,8 @@ pub async fn forgot(
     input: Valid<Json<ForgotPassword>>,
 ) -> Result<inertia::Page<ForgotPage>> {
     let email = input.email.trim();
-    let who = Subject {
-        ip: Some(ip.0),
-        email: Some(email),
-        ..Subject::default()
-    };
-    cx.limits
-        .hit(Feature::PasswordReset, &who)
-        .await
-        .map_err(|e| limited("email", e))?;
+    let who = Subject { ip: Some(ip.0), email: Some(email), ..Subject::default() };
+    cx.limits.hit(Feature::PasswordReset, &who).await.map_err(|e| limited("email", e))?;
     match auth::reset_link_token(&users(&cx), email).await {
         Ok((user, token)) => send_reset_link(&cx, &user.email, &token).await,
         Err(ResetError::UnknownUser | ResetError::Throttled) => {}
@@ -180,23 +139,13 @@ pub async fn forgot(
     }
     Ok(inertia::render(
         "auth/forgot-password",
-        ForgotPage {
-            email: Some(email.to_owned()),
-            sent_to: Some(email.to_owned()),
-            link_minutes: link_minutes(),
-        },
+        ForgotPage { email: Some(email.to_owned()), sent_to: Some(email.to_owned()), link_minutes: link_minutes() },
     ))
 }
 
 async fn send_reset_link(cx: &App, email: &str, token: &str) {
     let link = format!("{}/reset-password/{token}?email={}", cx.cfg.app.url, url_encode(email));
-    deliver(
-        cx,
-        include_str!("../../../../resources/mail/reset-password.md"),
-        email,
-        &[("link", &link)],
-    )
-    .await;
+    deliver(cx, include_str!("../../../../resources/mail/reset-password.md"), email, &[("link", &link)]).await;
 }
 
 /// Percent-encode everything outside the unreserved set.
@@ -229,14 +178,7 @@ pub struct ResetPage {
 
 /// `GET /reset-password/{token}`.
 pub async fn reset_page(Path(token): Path<String>, Query(q): Query<EmailQuery>) -> inertia::Page<ResetPage> {
-    inertia::render(
-        "auth/reset-password",
-        ResetPage {
-            email: q.email,
-            token,
-            min_password_length: MIN_PASSWORD,
-        },
-    )
+    inertia::render("auth/reset-password", ResetPage { email: q.email, token, min_password_length: MIN_PASSWORD })
 }
 
 /// `POST /reset-password`: set the password, drop "remember me" everywhere, log in here,
@@ -246,23 +188,15 @@ pub async fn reset(cx: Cx<App>, auth: Auth<User>, input: Valid<Json<ResetPasswor
     let user = match auth::reset_password(&users, input.email.trim(), &input.token, &input.password).await {
         Ok(user) => user,
         Err(ResetError::InvalidToken | ResetError::UnknownUser) => {
-            return Err(invalid(
-                "password",
-                "This reset link is invalid or has expired. Ask for a new one.",
-            ));
+            return Err(invalid("password", "This reset link is invalid or has expired. Ask for a new one."));
         }
         Err(e) => return Err(server_error(e)),
     };
     users.set_remember_token(user.id, None).await.map_err(server_error)?;
-    users
-        .password_changed(user.id, Timestamp::now().secs())
-        .await
-        .map_err(server_error)?;
+    users.password_changed(user.id, Timestamp::now().secs()).await.map_err(server_error)?;
     auth.login(&user);
     if input.sign_out_others {
-        auth.revoke_other_sessions(&users.sessions())
-            .await
-            .map_err(server_error)?;
+        auth.revoke_other_sessions(&users.sessions()).await.map_err(server_error)?;
     }
     Ok(Redirect::to("/"))
 }
@@ -299,9 +233,7 @@ pub async fn verify_notice(
     if user.email_verified_at.is_some() {
         return Ok(Err(Redirect::to("/")));
     }
-    let last = auth::Verifications::last_verification_at(&users(&cx), user.id)
-        .await
-        .map_err(server_error)?;
+    let last = auth::Verifications::last_verification_at(&users(&cx), user.id).await.map_err(server_error)?;
     let every = i64::try_from(auth::VERIFY_THROTTLE.as_secs()).unwrap_or(60);
     let resend_in = last.map_or(0, |at| (at + every - Timestamp::now().secs()).max(0));
     Ok(Ok(inertia::render(
@@ -317,9 +249,7 @@ pub async fn verify_notice(
 
 /// `POST /email/verification-notification`: a new link, at most one a minute.
 pub async fn verify_resend(cx: Cx<App>, user: Authed<User>, session: Session) -> Result<Redirect> {
-    let token = auth::verification_token(&users(&cx), &user, None)
-        .await
-        .map_err(verify_failed)?;
+    let token = auth::verification_token(&users(&cx), &user, None).await.map_err(verify_failed)?;
     send_verification_link(&cx, &user.email, &token).await;
     flash(&session, "A new link is on its way.");
     Ok(Redirect::to_route("verification.notice"))
@@ -343,10 +273,9 @@ pub async fn verify(cx: Cx<App>, auth: Auth<User>, session: Session, Path(token)
 pub(crate) fn verify_failed(e: VerifyError) -> Response<Body> {
     match e {
         VerifyError::AlreadyVerified => invalid("email", "Your email address is already verified."),
-        VerifyError::Throttled(wait) => invalid(
-            "email",
-            format!("Wait {} seconds before asking for another link.", wait.as_secs().max(1)),
-        ),
+        VerifyError::Throttled(wait) => {
+            invalid("email", format!("Wait {} seconds before asking for another link.", wait.as_secs().max(1)))
+        }
         VerifyError::EmailTaken => invalid("email", "That email already has an account."),
         VerifyError::InvalidToken => invalid("email", "This link is invalid or has expired."),
         VerifyError::Other(e) => server_error(e),

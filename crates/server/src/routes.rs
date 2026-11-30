@@ -33,55 +33,38 @@ pub fn register(r: &mut Router<App>) {
         r.layer(auth::guest::<User>());
         r.get("/login", accounts::login_page).name("login");
         r.post("/login", two_factor::login).name("login.store");
-        r.get("/two-factor", two_factor::challenge_page)
-            .name("two-factor.login");
-        r.post("/two-factor/challenge", two_factor::challenge)
-            .name("two-factor.challenge");
+        r.get("/two-factor", two_factor::challenge_page).name("two-factor.login");
+        r.post("/two-factor/challenge", two_factor::challenge).name("two-factor.challenge");
         r.get("/register", accounts::register_page).name("register");
         r.post("/register", accounts::register).name("register.store");
-        r.get("/forgot-password", accounts::forgot_page)
-            .name("password.request");
+        r.get("/forgot-password", accounts::forgot_page).name("password.request");
         r.post("/forgot-password", accounts::forgot).name("password.email");
-        r.get("/reset-password/{token}", accounts::reset_page)
-            .name("password.reset");
+        r.get("/reset-password/{token}", accounts::reset_page).name("password.reset");
         r.post("/reset-password", accounts::reset).name("password.update");
     });
 
     // The verification link works signed in or not, in any browser.
-    r.get("/verify-email/{token}", accounts::verify)
-        .name("verification.verify");
+    r.get("/verify-email/{token}", accounts::verify).name("verification.verify");
 
     r.group("", |r| {
         r.layer(auth::require::<User>());
         r.post("/logout", accounts::logout).name("logout");
-        r.get("/verify-email", accounts::verify_notice)
-            .name("verification.notice");
-        r.post("/email/verification-notification", accounts::verify_resend)
-            .name("verification.send");
+        r.get("/verify-email", accounts::verify_notice).name("verification.notice");
+        r.post("/email/verification-notification", accounts::verify_resend).name("verification.send");
         r.get("/account", account::show).name("account");
         r.patch("/account", account::update).name("account.update");
         r.get("/account/password", account::password_page).name("password.edit");
-        r.post("/account/password", account::change_password)
-            .name("password.change");
-        r.get("/account/confirm-password", account::confirm_page)
-            .name("password.confirm");
-        r.post("/account/confirm-password", account::confirm)
-            .name("password.confirm.store");
-        r.delete("/account/sessions", account::end_other_sessions)
-            .name("sessions.destroy-others");
-        r.delete("/account/sessions/{session}", account::end_session)
-            .name("sessions.destroy");
+        r.post("/account/password", account::change_password).name("password.change");
+        r.get("/account/confirm-password", account::confirm_page).name("password.confirm");
+        r.post("/account/confirm-password", account::confirm).name("password.confirm.store");
+        r.delete("/account/sessions", account::end_other_sessions).name("sessions.destroy-others");
+        r.delete("/account/sessions/{session}", account::end_session).name("sessions.destroy");
         r.get("/account/two-factor", two_factor::show).name("two-factor.show");
-        r.post("/account/two-factor", two_factor::enable)
-            .name("two-factor.enable");
-        r.post("/account/two-factor/confirm", two_factor::confirm)
-            .name("two-factor.confirm");
-        r.delete("/account/two-factor", two_factor::disable)
-            .name("two-factor.disable");
-        r.post("/account/two-factor/backup-codes", two_factor::regenerate)
-            .name("two-factor.backup-codes");
-        r.delete("/account/two-factor/devices/{device}", two_factor::forget_device)
-            .name("two-factor.devices.destroy");
+        r.post("/account/two-factor", two_factor::enable).name("two-factor.enable");
+        r.post("/account/two-factor/confirm", two_factor::confirm).name("two-factor.confirm");
+        r.delete("/account/two-factor", two_factor::disable).name("two-factor.disable");
+        r.post("/account/two-factor/backup-codes", two_factor::regenerate).name("two-factor.backup-codes");
+        r.delete("/account/two-factor/devices/{device}", two_factor::forget_device).name("two-factor.devices.destroy");
     });
 }
 
@@ -100,15 +83,9 @@ pub fn build(app: App) -> Result<Routes, AppError> {
     r.layer(client_ip.clone()).layer(TraceLayer).layer(headers.clone());
 
     let secure = app.cfg.server.secure_cookies;
-    let sessions = session::layer(
-        session::SqliteStore::new(app.db.pool().clone()),
-        app.cfg.cookie_codec()?,
-    )
-    .config(session::Config {
-        secure,
-        ..app.cfg.session.clone()
-    })
-    .map_err(|e| AppError::Config(format!("session: {e}")))?;
+    let sessions = session::layer(session::SqliteStore::new(app.db.pool().clone()), app.cfg.cookie_codec()?)
+        .config(session::Config { secure, ..app.cfg.session.clone() })
+        .map_err(|e| AppError::Config(format!("session: {e}")))?;
     r.layer(sessions);
     // Every POST/PUT/PATCH/DELETE needs the token Inertia sends from the XSRF-TOKEN cookie.
     r.layer(csrf::layer::<session::Session>().secure(secure));
@@ -119,12 +96,7 @@ pub fn build(app: App) -> Result<Routes, AppError> {
 
     register(&mut r);
     // Router layers don't wrap the fallback, so it gets its own copy.
-    r.fallback(
-        ServiceBuilder::new()
-            .layer(TraceLayer)
-            .layer(headers)
-            .service_fn(not_found),
-    );
+    r.fallback(ServiceBuilder::new().layer(TraceLayer).layer(headers).service_fn(not_found));
     Ok(r.build(app)?)
 }
 

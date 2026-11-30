@@ -157,9 +157,7 @@ impl TryFrom<String> for KeySpec {
                 "machine" => KeyPart::Machine,
                 "token" => KeyPart::Token,
                 other => {
-                    return Err(format!(
-                        "unknown rate limit key `{other}`: use ip, email, user, machine, token"
-                    ));
+                    return Err(format!("unknown rate limit key `{other}`: use ip, email, user, machine, token"));
                 }
             };
             if parts.contains(&part) {
@@ -174,11 +172,7 @@ impl TryFrom<String> for KeySpec {
 /// Every feature has a limit and no limit is zero. A missing limit would silently leave
 /// a feature unprotected, so this is a startup error.
 pub fn check(limits: &RateLimits) -> Result<(), String> {
-    let missing: Vec<&str> = Feature::ALL
-        .iter()
-        .filter(|f| !limits.contains_key(f))
-        .map(|f| f.as_str())
-        .collect();
+    let missing: Vec<&str> = Feature::ALL.iter().filter(|f| !limits.contains_key(f)).map(|f| f.as_str()).collect();
     if !missing.is_empty() {
         return Err(format!("rate_limits: no limit for {}", missing.join(", ")));
     }
@@ -222,50 +216,30 @@ impl RateLimiter {
         check(cfg).map_err(AppError::Config)?;
         let limits = cfg
             .iter()
-            .map(|(&f, l)| {
-                (
-                    f,
-                    (
-                        l.by.clone(),
-                        Limiter::memory(SlidingWindow::new(l.max, l.per.duration())),
-                    ),
-                )
-            })
+            .map(|(&f, l)| (f, (l.by.clone(), Limiter::memory(SlidingWindow::new(l.max, l.per.duration())))))
             .collect();
         let windows = cfg.iter().map(|(&f, l)| (f, (l.max, l.per.duration()))).collect();
-        Ok(Self {
-            limits: Arc::new(limits),
-            windows: Arc::new(windows),
-        })
+        Ok(Self { limits: Arc::new(limits), windows: Arc::new(windows) })
     }
 
     /// A limiter with `feature`'s window and max, for a toolkit crate that counts and keys
     /// hits itself (login: email and IP; two-factor: user and IP). Its `by` is not used.
     pub fn standalone(&self, feature: Feature) -> Option<Limiter<SlidingWindow>> {
-        self.windows
-            .get(&feature)
-            .map(|&(max, window)| Limiter::memory(SlidingWindow::new(max, window)))
+        self.windows.get(&feature).map(|&(max, window)| Limiter::memory(SlidingWindow::new(max, window)))
     }
 
     /// Count one hit of `feature` for `who`. Over the limit:
     /// [`AppError::TooManyRequests`], which answers `429` with `Retry-After`.
     pub async fn hit(&self, feature: Feature, who: &Subject<'_>) -> Result<(), AppError> {
-        let (by, limiter) = self
-            .limits
-            .get(&feature)
-            .ok_or_else(|| AppError::RateLimit(format!("no limiter for {feature}")))?;
+        let (by, limiter) =
+            self.limits.get(&feature).ok_or_else(|| AppError::RateLimit(format!("no limiter for {feature}")))?;
         let key = key(feature, by, who)?;
-        let decision = limiter
-            .hit(&key)
-            .await
-            .map_err(|e| AppError::RateLimit(format!("{feature}: {e}")))?;
+        let decision = limiter.hit(&key).await.map_err(|e| AppError::RateLimit(format!("{feature}: {e}")))?;
         if decision.allowed {
             Ok(())
         } else {
             tracing::warn!(%feature, "rate limited");
-            Err(AppError::TooManyRequests {
-                retry_after: decision.retry_after,
-            })
+            Err(AppError::TooManyRequests { retry_after: decision.retry_after })
         }
     }
 }
@@ -280,11 +254,7 @@ fn key(feature: Feature, by: &KeySpec, who: &Subject<'_>) -> Result<String, AppE
         let _ = match part {
             KeyPart::Ip => write!(key, "{sep}ip={}", who.ip.ok_or_else(|| missing("ip"))?),
             KeyPart::Email => {
-                write!(
-                    key,
-                    "{sep}email={}",
-                    who.email.ok_or_else(|| missing("email"))?.trim().to_lowercase()
-                )
+                write!(key, "{sep}email={}", who.email.ok_or_else(|| missing("email"))?.trim().to_lowercase())
             }
             KeyPart::User => write!(key, "{sep}user={}", who.user.ok_or_else(|| missing("user"))?),
             KeyPart::Machine => write!(key, "{sep}machine={}", who.machine.ok_or_else(|| missing("machine"))?),
@@ -301,11 +271,7 @@ mod tests {
     use super::*;
 
     fn limit(max: u64) -> RateLimit {
-        RateLimit {
-            per: Per::Minute,
-            max,
-            by: KeySpec(vec![KeyPart::Ip]),
-        }
+        RateLimit { per: Per::Minute, max, by: KeySpec(vec![KeyPart::Ip]) }
     }
 
     #[test]
@@ -323,16 +289,7 @@ mod tests {
     fn limiter(max: u64, by: &str) -> RateLimiter {
         let cfg: RateLimits = Feature::ALL
             .iter()
-            .map(|&f| {
-                (
-                    f,
-                    RateLimit {
-                        per: Per::Minute,
-                        max,
-                        by: KeySpec::try_from(by.to_owned()).expect("spec"),
-                    },
-                )
-            })
+            .map(|&f| (f, RateLimit { per: Per::Minute, max, by: KeySpec::try_from(by.to_owned()).expect("spec") }))
             .collect();
         RateLimiter::new(&cfg).expect("limiter")
     }
@@ -344,10 +301,7 @@ mod tests {
     #[tokio::test]
     async fn denies_after_max_hits_with_retry_after() {
         let l = limiter(2, "ip");
-        let who = Subject {
-            ip: ip(1),
-            ..Subject::default()
-        };
+        let who = Subject { ip: ip(1), ..Subject::default() };
         l.hit(Feature::Join, &who).await.expect("1st");
         l.hit(Feature::Join, &who).await.expect("2nd");
         match l.hit(Feature::Join, &who).await {
@@ -359,14 +313,8 @@ mod tests {
     #[tokio::test]
     async fn keys_and_features_are_counted_apart() {
         let l = limiter(1, "ip");
-        let a = Subject {
-            ip: ip(1),
-            ..Subject::default()
-        };
-        let b = Subject {
-            ip: ip(2),
-            ..Subject::default()
-        };
+        let a = Subject { ip: ip(1), ..Subject::default() };
+        let b = Subject { ip: ip(2), ..Subject::default() };
         l.hit(Feature::Join, &a).await.expect("a");
         l.hit(Feature::Join, &b).await.expect("other ip");
         l.hit(Feature::Ping, &a).await.expect("other feature");
@@ -376,11 +324,7 @@ mod tests {
     #[tokio::test]
     async fn email_is_case_folded() {
         let l = limiter(1, "ip+email");
-        let who = |email| Subject {
-            ip: ip(1),
-            email: Some(email),
-            ..Subject::default()
-        };
+        let who = |email| Subject { ip: ip(1), email: Some(email), ..Subject::default() };
         l.hit(Feature::Login, &who("Ada@Example.com")).await.expect("first");
         assert!(l.hit(Feature::Login, &who(" ada@example.com")).await.is_err());
     }
@@ -388,15 +332,7 @@ mod tests {
     #[tokio::test]
     async fn missing_key_part_is_an_error_not_a_pass() {
         let l = limiter(5, "ip+email");
-        let err = l
-            .hit(
-                Feature::Login,
-                &Subject {
-                    ip: ip(1),
-                    ..Subject::default()
-                },
-            )
-            .await;
+        let err = l.hit(Feature::Login, &Subject { ip: ip(1), ..Subject::default() }).await;
         assert!(matches!(err, Err(AppError::RateLimit(m)) if m.contains("email")));
     }
 

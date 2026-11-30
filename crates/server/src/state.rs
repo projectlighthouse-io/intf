@@ -39,13 +39,7 @@ impl App {
         let limits = RateLimiter::new(&cfg.rate_limits)?;
         let mailer = crate::mailer::from_config(&cfg)?;
         let two_factor = Arc::new(two_factor(&cfg, &db, &limits)?);
-        Ok(Self {
-            cfg: Arc::new(cfg),
-            db,
-            limits,
-            mailer,
-            two_factor,
-        })
+        Ok(Self { cfg: Arc::new(cfg), db, limits, mailer, two_factor })
     }
 }
 
@@ -55,10 +49,7 @@ fn two_factor(cfg: &Config, db: &Db<Primary>, limits: &RateLimiter) -> Result<Tw
     use configured::ExposeSecret;
     let keys = crypt::Keys::parse(cfg.crypt.app_key.expose_secret())
         .map_err(|e| AppError::Config(format!("crypt.app_key: {e}")))?;
-    let settings = factor2::Config {
-        secure: cfg.server.secure_cookies,
-        ..factor2::Config::default()
-    };
+    let settings = factor2::Config { secure: cfg.server.secure_cookies, ..factor2::Config::default() };
     let mut tf = factor2::TwoFactor::new(
         factor2::SqliteStore::new(db.pool().clone()),
         crypt::Encrypter::new(keys),

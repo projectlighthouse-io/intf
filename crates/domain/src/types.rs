@@ -71,15 +71,10 @@ impl FromStr for Slug {
 
     fn from_str(s: &str) -> Result<Self, ParseError> {
         let ok = (1..=63).contains(&s.len())
-            && s.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
             && !s.starts_with('-')
             && !s.ends_with('-');
-        if ok {
-            Ok(Self(s.to_owned()))
-        } else {
-            Err(ParseError::Slug)
-        }
+        if ok { Ok(Self(s.to_owned())) } else { Err(ParseError::Slug) }
     }
 }
 
@@ -140,15 +135,9 @@ impl FromStr for WgPublicKey {
         let b = s.as_bytes();
         let body_ok = b.len() == 44
             && b[43] == b'='
-            && b[..43]
-                .iter()
-                .all(|c| c.is_ascii_alphanumeric() || *c == b'+' || *c == b'/')
+            && b[..43].iter().all(|c| c.is_ascii_alphanumeric() || *c == b'+' || *c == b'/')
             && b"AEIMQUYcgkosw048".contains(&b[42]);
-        if body_ok {
-            Ok(Self(s.to_owned()))
-        } else {
-            Err(ParseError::WgKey)
-        }
+        if body_ok { Ok(Self(s.to_owned())) } else { Err(ParseError::WgKey) }
     }
 }
 
@@ -183,11 +172,7 @@ impl FromStr for Cidr {
     fn from_str(s: &str) -> Result<Self, ParseError> {
         let net: ipnet::IpNet = s.parse().map_err(|_| ParseError::Cidr)?;
         // `10.80.1.7/24` is a typo for a host, not a network: refuse it.
-        if net.trunc() == net {
-            Ok(Self(net))
-        } else {
-            Err(ParseError::Cidr)
-        }
+        if net.trunc() == net { Ok(Self(net)) } else { Err(ParseError::Cidr) }
     }
 }
 
@@ -322,37 +307,15 @@ mod tests {
 
     #[test]
     fn wireguard_keys() {
-        assert!(
-            "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg="
-                .parse::<WgPublicKey>()
-                .is_ok()
-        );
-        assert!(
-            "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8D="
-                .parse::<WgPublicKey>()
-                .is_err(),
-            "short"
-        );
-        assert!(
-            "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dh="
-                .parse::<WgPublicKey>()
-                .is_err(),
-            "stray bits"
-        );
-        assert!(
-            "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8D!="
-                .parse::<WgPublicKey>()
-                .is_err(),
-            "bad char"
-        );
+        assert!("xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=".parse::<WgPublicKey>().is_ok());
+        assert!("xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8D=".parse::<WgPublicKey>().is_err(), "short");
+        assert!("xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dh=".parse::<WgPublicKey>().is_err(), "stray bits");
+        assert!("xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8D!=".parse::<WgPublicKey>().is_err(), "bad char");
     }
 
     #[test]
     fn cidr_must_be_a_network() {
-        assert_eq!(
-            "10.80.1.0/24".parse::<Cidr>().map(|c| c.to_string()),
-            Ok("10.80.1.0/24".into())
-        );
+        assert_eq!("10.80.1.0/24".parse::<Cidr>().map(|c| c.to_string()), Ok("10.80.1.0/24".into()));
         assert_eq!("10.80.1.7/24".parse::<Cidr>(), Err(ParseError::Cidr));
         assert!("nonsense".parse::<Cidr>().is_err());
     }

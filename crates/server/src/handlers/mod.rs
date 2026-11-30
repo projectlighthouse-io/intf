@@ -49,13 +49,9 @@ pub(crate) fn server_error(e: impl std::fmt::Display) -> Response<Body> {
 /// A rate-limit refusal as a form error under `field`; anything else as itself.
 pub(crate) fn limited(field: &'static str, e: AppError) -> Response<Body> {
     match e {
-        AppError::TooManyRequests { retry_after } => invalid(
-            field,
-            format!(
-                "Too many attempts. Try again in {} seconds.",
-                retry_after.as_secs().max(1)
-            ),
-        ),
+        AppError::TooManyRequests { retry_after } => {
+            invalid(field, format!("Too many attempts. Try again in {} seconds.", retry_after.as_secs().max(1)))
+        }
         other => other.into_response(),
     }
 }

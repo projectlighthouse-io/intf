@@ -61,14 +61,10 @@ impl JoinToken {
             return Some(JoinErrorKind::TokenRevoked { revoked_at });
         }
         if self.expires_at <= now {
-            return Some(JoinErrorKind::TokenExpired {
-                expired_at: self.expires_at,
-            });
+            return Some(JoinErrorKind::TokenExpired { expired_at: self.expires_at });
         }
         if self.use_count >= self.max_uses {
-            return Some(JoinErrorKind::TokenUsedUp {
-                max_uses: self.max_uses,
-            });
+            return Some(JoinErrorKind::TokenUsedUp { max_uses: self.max_uses });
         }
         None
     }
@@ -168,11 +164,7 @@ pub fn status_of(steps: &[StepState]) -> JoinAttemptStatus {
             StepStatus::Pending | StepStatus::Running => all_done = false,
         }
     }
-    if all_done {
-        JoinAttemptStatus::Succeeded
-    } else {
-        JoinAttemptStatus::InProgress
-    }
+    if all_done { JoinAttemptStatus::Succeeded } else { JoinAttemptStatus::InProgress }
 }
 
 /// The error code alone, for activity events.
@@ -335,12 +327,7 @@ impl JoinAttempt {
     pub fn initial_steps() -> Vec<StepState> {
         JoinStep::ALL
             .into_iter()
-            .map(|step| StepState {
-                step,
-                status: StepStatus::Pending,
-                started_at: None,
-                finished_at: None,
-            })
+            .map(|step| StepState { step, status: StepStatus::Pending, started_at: None, finished_at: None })
             .collect()
     }
 }
@@ -368,10 +355,7 @@ mod tests {
             status_of(&steps)
         };
         assert_eq!(status(&[Done, Done, Done, Done, Done]), JoinAttemptStatus::Succeeded);
-        assert_eq!(
-            status(&[Done, Done, Running, Pending, Pending]),
-            JoinAttemptStatus::InProgress
-        );
+        assert_eq!(status(&[Done, Done, Running, Pending, Pending]), JoinAttemptStatus::InProgress);
         assert_eq!(status(&[Done, Done, Done, Failed, Pending]), JoinAttemptStatus::Failed);
         assert_eq!(status(&[]), JoinAttemptStatus::InProgress, "no steps is never success");
     }
@@ -414,17 +398,8 @@ mod tests {
         };
         let now = Timestamp(100);
         assert_eq!(token(None, 200, 0).unusable(now), None);
-        assert_eq!(
-            token(None, 100, 0).unusable(now).map(|k| k.code()),
-            Some(JoinErrorCode::TokenExpired)
-        );
-        assert_eq!(
-            token(None, 200, 1).unusable(now).map(|k| k.code()),
-            Some(JoinErrorCode::TokenUsedUp)
-        );
-        assert_eq!(
-            token(Some(50), 200, 0).unusable(now).map(|k| k.code()),
-            Some(JoinErrorCode::TokenRevoked)
-        );
+        assert_eq!(token(None, 100, 0).unusable(now).map(|k| k.code()), Some(JoinErrorCode::TokenExpired));
+        assert_eq!(token(None, 200, 1).unusable(now).map(|k| k.code()), Some(JoinErrorCode::TokenUsedUp));
+        assert_eq!(token(Some(50), 200, 0).unusable(now).map(|k| k.code()), Some(JoinErrorCode::TokenRevoked));
     }
 }

@@ -44,10 +44,7 @@ impl ActivityStore for SqliteStore {
             Actor::Agent(machine) => ("agent", None, Some(machine)),
             Actor::System => ("system", None, e.machine_id),
         };
-        let (action, data) = e
-            .activity
-            .to_columns()
-            .map_err(|err| StoreError::Corrupt(err.to_string()))?;
+        let (action, data) = e.activity.to_columns().map_err(|err| StoreError::Corrupt(err.to_string()))?;
         let row = sqlx::query(&format!(
             "insert into activity_events \
                 (uuid, team_id, pool_id, machine_id, actor_kind, actor_user_id, action, data, ip, created_at) \

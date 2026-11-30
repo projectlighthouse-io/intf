@@ -58,9 +58,5 @@ fn unique(e: sqlx::Error, fields: &[(&str, &'static str)]) -> StoreError {
 
 /// `NotFound` when an update or delete matched no row.
 fn one_row(rows_affected: u64) -> Result<(), StoreError> {
-    if rows_affected == 0 {
-        Err(StoreError::NotFound)
-    } else {
-        Ok(())
-    }
+    if rows_affected == 0 { Err(StoreError::NotFound) } else { Ok(()) }
 }

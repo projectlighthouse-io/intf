@@ -31,8 +31,6 @@ async fn run() -> Result<(), AppError> {
     let app = App::new(cfg, db)?;
 
     let router = routes::build(app.clone())?;
-    commands::register(&router, session::SqliteStore::new(app.db.pool().clone()))
-        .run(app, std::env::args())
-        .await;
+    commands::register(&router, session::SqliteStore::new(app.db.pool().clone())).run(app, std::env::args()).await;
     Ok(())
 }

@@ -34,12 +34,7 @@ impl Timestamp {
         let days = self.0.div_euclid(86_400);
         let secs = self.0.rem_euclid(86_400);
         let (y, m, d) = civil_from_days(days);
-        format!(
-            "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
-            secs / 3600,
-            secs % 3600 / 60,
-            secs % 60
-        )
+        format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", secs / 3600, secs % 3600 / 60, secs % 60)
     }
 
     /// `self - d`, clamped instead of overflowing.
@@ -84,10 +79,7 @@ mod tests {
         assert_eq!(Timestamp(951_782_400).to_rfc3339(), "2000-02-29T00:00:00Z");
         assert_eq!(Timestamp(1_796_017_555).to_rfc3339(), "2026-11-30T05:45:55Z");
         assert_eq!(Timestamp(-1).to_rfc3339(), "1969-12-31T23:59:59Z");
-        assert_eq!(
-            serde_json::to_string(&Rfc3339(Timestamp(0))).expect("json"),
-            r#""1970-01-01T00:00:00Z""#
-        );
+        assert_eq!(serde_json::to_string(&Rfc3339(Timestamp(0))).expect("json"), r#""1970-01-01T00:00:00Z""#);
     }
 
     #[test]

@@ -32,12 +32,7 @@ async fn text(res: Response<route::Body>) -> String {
 
 fn assert_security_headers(res: &Response<route::Body>) {
     let h = res.headers();
-    assert!(
-        h[header::CONTENT_SECURITY_POLICY]
-            .to_str()
-            .expect("csp")
-            .contains("frame-ancestors 'none'")
-    );
+    assert!(h[header::CONTENT_SECURITY_POLICY].to_str().expect("csp").contains("frame-ancestors 'none'"));
     assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
     assert_eq!(h[header::X_FRAME_OPTIONS], "DENY");
     assert!(h.contains_key(header::REFERRER_POLICY));
@@ -80,20 +75,12 @@ async fn request_id_is_kept_when_well_formed_and_replaced_otherwise() {
 #[tokio::test]
 async fn hsts_only_when_enabled() {
     let res = get(&app(true).await, "/up", None).await;
-    assert!(
-        res.headers()[header::STRICT_TRANSPORT_SECURITY]
-            .to_str()
-            .expect("hsts")
-            .starts_with("max-age=")
-    );
+    assert!(res.headers()[header::STRICT_TRANSPORT_SECURITY].to_str().expect("hsts").starts_with("max-age="));
 }
 
 #[test]
 fn errors_hide_details_and_429_says_when_to_retry() {
-    let res = AppError::TooManyRequests {
-        retry_after: Duration::from_millis(1500),
-    }
-    .into_response();
+    let res = AppError::TooManyRequests { retry_after: Duration::from_millis(1500) }.into_response();
     assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(res.headers()[header::RETRY_AFTER], "2");
 

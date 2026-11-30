@@ -51,14 +51,12 @@ impl PoolStore for SqliteStore {
     }
 
     async fn pool(&self, team: TeamId, uuid: PoolUuid) -> StoreResult<Pool> {
-        sqlx::query_as(&format!(
-            "select {POOL} from pools where uuid = ? and team_id = ? and deleted_at is null"
-        ))
-        .bind(uuid)
-        .bind(team)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(db)
+        sqlx::query_as(&format!("select {POOL} from pools where uuid = ? and team_id = ? and deleted_at is null"))
+            .bind(uuid)
+            .bind(team)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(db)
     }
 
     async fn pools(&self, team: TeamId) -> StoreResult<Vec<PoolSummary>> {

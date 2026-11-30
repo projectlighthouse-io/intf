@@ -20,10 +20,7 @@ use server::{
 /// A config for tests: in-memory SQLite, log mailer, generous limits.
 pub fn config() -> Config {
     Config {
-        app: AppConfig {
-            name: "intf".into(),
-            url: "http://localhost:3000".into(),
-        },
+        app: AppConfig { name: "intf".into(), url: "http://localhost:3000".into() },
         server: ServerConfig {
             addr: "127.0.0.1:0".parse().expect("addr"),
             hsts: false,
@@ -36,30 +33,15 @@ pub fn config() -> Config {
             url: "sqlite::memory:".into(),
             busy_timeout: Duration::from_secs(1),
             // One connection: each in-memory connection is its own database.
-            pool: db::PoolConfig {
-                max_connections: 1,
-                ..db::PoolConfig::default()
-            },
+            pool: db::PoolConfig { max_connections: 1, ..db::PoolConfig::default() },
         },
-        logging: LoggingConfig {
-            filter: "off".into(),
-            format: LogFormat::Pretty,
-        },
+        logging: LoggingConfig { filter: "off".into(), format: LogFormat::Pretty },
         mail: mail::Config::default(),
-        crypt: CryptConfig {
-            app_key: crypt::Keys::generate().into(),
-        },
+        crypt: CryptConfig { app_key: crypt::Keys::generate().into() },
         rate_limits: Feature::ALL
             .iter()
             .map(|&f| {
-                (
-                    f,
-                    RateLimit {
-                        per: Per::Minute,
-                        max: 100,
-                        by: KeySpec::try_from("ip".to_owned()).expect("spec"),
-                    },
-                )
+                (f, RateLimit { per: Per::Minute, max: 100, by: KeySpec::try_from("ip".to_owned()).expect("spec") })
             })
             .collect(),
     }
@@ -97,13 +79,7 @@ impl Res {
 
 /// The first link in the last mail to `to`.
 pub fn link_in_last_mail(t: &TestApp, to: &str) -> String {
-    let mail = t
-        .mail
-        .sent()
-        .into_iter()
-        .rev()
-        .find(|m| m.to == to)
-        .unwrap_or_else(|| panic!("no mail to {to}"));
+    let mail = t.mail.sent().into_iter().rev().find(|m| m.to == to).unwrap_or_else(|| panic!("no mail to {to}"));
     let start = mail.text.find("http").expect("a link");
     let rest = &mail.text[start..];
     let end = rest.find([')', ' ', '\n']).unwrap_or(rest.len());
@@ -113,9 +89,7 @@ pub fn link_in_last_mail(t: &TestApp, to: &str) -> String {
 /// The path (and query) of an absolute link.
 pub fn path_of(link: &str) -> String {
     let after_scheme = link.split_once("://").map_or(link, |(_, rest)| rest);
-    after_scheme
-        .find('/')
-        .map_or("/".to_owned(), |i| after_scheme[i..].to_owned())
+    after_scheme.find('/').map_or("/".to_owned(), |i| after_scheme[i..].to_owned())
 }
 
 pub const PASSWORD: &str = "correct horse battery";
@@ -147,12 +121,7 @@ impl TestApp {
         let mail = mail::MemoryMailer::new("intf <noreply@intf.test>");
         app.mailer = std::sync::Arc::new(mail.clone());
         let routes = routes::build(app.clone()).expect("routes");
-        Self {
-            app,
-            mail,
-            routes,
-            cookies: Mutex::new(HashMap::new()),
-        }
+        Self { app, mail, routes, cookies: Mutex::new(HashMap::new()) }
     }
 
     /// Forget every cookie: a new browser.
@@ -197,11 +166,7 @@ impl TestApp {
         let mut req = Request::builder().method(method).uri(path);
         let jar = self.cookies.lock().expect("lock").clone();
         if !jar.is_empty() {
-            let cookie = jar
-                .iter()
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect::<Vec<_>>()
-                .join("; ");
+            let cookie = jar.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
             req = req.header(header::COOKIE, cookie);
         }
         if let Some(token) = jar.get("XSRF-TOKEN") {
@@ -220,17 +185,12 @@ impl TestApp {
             None => route::empty(),
         };
         let mut req = req.body(body).expect("request");
-        req.extensions_mut()
-            .insert(route::ClientAddr("127.0.0.1:50000".parse().expect("addr")));
+        req.extensions_mut().insert(route::ClientAddr("127.0.0.1:50000".parse().expect("addr")));
         let res = self.routes.handle(req).await;
         self.keep_cookies(&res);
         let (parts, body) = res.into_parts();
         let body = body.collect().await.expect("body").to_bytes().to_vec();
-        Res {
-            status: parts.status,
-            headers: parts.headers,
-            body,
-        }
+        Res { status: parts.status, headers: parts.headers, body }
     }
 
     fn keep_cookies(&self, res: &Response<route::Body>) {

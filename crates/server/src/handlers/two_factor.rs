@@ -39,8 +39,7 @@ fn failed(e: factor2::Error) -> Response<Body> {
 
 fn with_cookie(redirect: Redirect, cookie: &str) -> Result<Response<Body>> {
     let mut res = redirect.into_response();
-    res.headers_mut()
-        .append(header::SET_COOKIE, HeaderValue::from_str(cookie).map_err(server_error)?);
+    res.headers_mut().append(header::SET_COOKIE, HeaderValue::from_str(cookie).map_err(server_error)?);
     Ok(res)
 }
 
@@ -94,12 +93,7 @@ pub async fn challenge_page(
     session: Session,
 ) -> std::result::Result<inertia::Page<ChallengePage>, Redirect> {
     match cx.two_factor.pending(&session) {
-        Some(_) => Ok(inertia::render(
-            "auth/two-factor",
-            ChallengePage {
-                trust_days: trust_days(&cx),
-            },
-        )),
+        Some(_) => Ok(inertia::render("auth/two-factor", ChallengePage { trust_days: trust_days(&cx) })),
         None => Err(Redirect::to_route("login")),
     }
 }
@@ -119,20 +113,13 @@ pub async fn challenge(
         (Some(backup), _) => Code::Backup(backup),
         (None, code) => Code::Totp(code.as_deref().unwrap_or_default()),
     };
-    let field = if input.backup_code.is_some() {
-        "backup_code"
-    } else {
-        "code"
-    };
+    let field = if input.backup_code.is_some() { "backup_code" } else { "code" };
     let ip = Some(ip.0);
     let passed = match tf.challenge(&session, ip, code).await {
         Ok(passed) => passed,
         Err(ChallengeError::NoPending) => return Ok(Redirect::to_route("login").into_response()),
         Err(ChallengeError::Throttled(wait)) => {
-            return Err(invalid(
-                field,
-                format!("Too many attempts. Try again in {} seconds.", wait.as_secs().max(1)),
-            ));
+            return Err(invalid(field, format!("Too many attempts. Try again in {} seconds.", wait.as_secs().max(1))));
         }
         Err(ChallengeError::InvalidCode { .. }) => return Err(invalid(field, "That code didn't work.")),
         Err(ChallengeError::Other(e)) => return Err(failed(e)),
@@ -170,22 +157,10 @@ pub struct SettingsPage {
 pub async fn show(cx: Cx<App>, user: Authed<User>, session: Session) -> Result<inertia::Page<SettingsPage>> {
     let tf = &cx.two_factor;
     let status = tf.status(user.id).await.map_err(failed)?;
-    let setup = if status.confirming {
-        Some(tf.setup(user.id, &user.email).await.map_err(failed)?)
-    } else {
-        None
-    };
+    let setup = if status.confirming { Some(tf.setup(user.id, &user.email).await.map_err(failed)?) } else { None };
     let devices = tf.devices(user.id).await.map_err(failed)?;
     let backup_codes = session.get(CODES).ok().flatten();
-    Ok(inertia::render(
-        "account/two-factor",
-        SettingsPage {
-            status,
-            setup,
-            backup_codes,
-            devices,
-        },
-    ))
+    Ok(inertia::render("account/two-factor", SettingsPage { status, setup, backup_codes, devices }))
 }
 
 /// `POST /account/two-factor`: start setting up. Sudo mode: someone with a stolen session

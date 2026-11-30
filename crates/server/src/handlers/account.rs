@@ -91,9 +91,7 @@ pub struct AccountPage {
 /// `GET /account`.
 pub async fn show(cx: Cx<App>, user: Authed<User>, session: Session) -> Result<inertia::Page<AccountPage>> {
     let current = session.public_id();
-    let mut devices = session::Devices::devices(&users(&cx).sessions(), user.id)
-        .await
-        .map_err(server_error)?;
+    let mut devices = session::Devices::devices(&users(&cx).sessions(), user.id).await.map_err(server_error)?;
     devices.sort_by_key(|d| std::cmp::Reverse(d.last_seen_at));
     let sessions = devices
         .into_iter()
@@ -114,10 +112,7 @@ pub async fn show(cx: Cx<App>, user: Authed<User>, session: Session) -> Result<i
         "account/show",
         AccountPage {
             pool: None,
-            profile: Profile {
-                name: user.name.clone().unwrap_or_default(),
-                email: user.email.clone(),
-            },
+            profile: Profile { name: user.name.clone().unwrap_or_default(), email: user.email.clone() },
             password_changed_at: user.password_changed_at.map(|t| Rfc3339(Timestamp(t))),
             two_factor,
             passkeys: vec![],
@@ -140,14 +135,9 @@ pub async fn update(
     users.set_name(user.id, input.name.trim()).await.map_err(server_error)?;
     let email = input.email.trim();
     if !email.eq_ignore_ascii_case(&user.email) {
-        let token = auth::verification_token(&users, &user, Some(email))
-            .await
-            .map_err(verify_failed)?;
+        let token = auth::verification_token(&users, &user, Some(email)).await.map_err(verify_failed)?;
         send_verification_link(&cx, email, &token).await;
-        flash(
-            &session,
-            &format!("We sent a link to {email}. Your address changes once you open it."),
-        );
+        flash(&session, &format!("We sent a link to {email}. Your address changes once you open it."));
     }
     Ok(Redirect::to_route("account"))
 }
@@ -164,10 +154,7 @@ pub struct PasswordPage {
 pub async fn password_page(user: Authed<User>) -> inertia::Page<PasswordPage> {
     inertia::render(
         "account/password",
-        PasswordPage {
-            has_password: user.password_hash.is_some(),
-            min_password_length: MIN_PASSWORD,
-        },
+        PasswordPage { has_password: user.password_hash.is_some(), min_password_length: MIN_PASSWORD },
     )
 }
 
@@ -180,10 +167,7 @@ pub async fn change_password(
     input: Valid<Json<ChangePassword>>,
 ) -> Result<Redirect> {
     let users = users(&cx);
-    match auth
-        .change_password(&users, &input.current_password, &input.password)
-        .await
-    {
+    match auth.change_password(&users, &input.current_password, &input.password).await {
         Ok(()) => {}
         Err(ChangeError::WrongPassword) => {
             return Err(invalid("current_password", "That's not your current password."));
@@ -198,10 +182,7 @@ pub async fn change_password(
         Err(ChangeError::Other(e)) => return Err(server_error(e)),
     }
     if let Some(user) = auth.user() {
-        users
-            .password_changed(user.id, Timestamp::now().secs())
-            .await
-            .map_err(server_error)?;
+        users.password_changed(user.id, Timestamp::now().secs()).await.map_err(server_error)?;
     }
     flash(&session, "Password changed.");
     Ok(Redirect::to_route("account"))
@@ -220,10 +201,7 @@ pub struct ConfirmPage {
 pub async fn confirm_page(user: Authed<User>) -> inertia::Page<ConfirmPage> {
     inertia::render(
         "auth/confirm-password",
-        ConfirmPage {
-            email: user.email.clone(),
-            has_password: user.password_hash.is_some(),
-        },
+        ConfirmPage { email: user.email.clone(), has_password: user.password_hash.is_some() },
     )
 }
 
@@ -247,11 +225,7 @@ pub async fn end_session(
     _: RecentlyConfirmed<User>,
     Path(id): Path<uuid::Uuid>,
 ) -> Result<Redirect> {
-    match auth
-        .revoke_session(&users(&cx).sessions(), id)
-        .await
-        .map_err(server_error)?
-    {
+    match auth.revoke_session(&users(&cx).sessions(), id).await.map_err(server_error)? {
         true => Ok(Redirect::to_route("account")),
         false => Err(StatusCode::NOT_FOUND.into_response()),
     }
@@ -259,24 +233,17 @@ pub async fn end_session(
 
 /// `DELETE /account/sessions`: sign out everywhere else.
 pub async fn end_other_sessions(cx: Cx<App>, auth: Auth<User>, _: RecentlyConfirmed<User>) -> Result<Redirect> {
-    auth.revoke_other_sessions(&users(&cx).sessions())
-        .await
-        .map_err(server_error)?;
+    auth.revoke_other_sessions(&users(&cx).sessions()).await.map_err(server_error)?;
     Ok(Redirect::to_route("account"))
 }
 
 /// "Firefox on macOS" from a user agent. Good enough to recognise your own browsers.
 pub fn describe_user_agent(ua: &str) -> String {
-    let browser = [
-        ("Edg/", "Edge"),
-        ("Firefox/", "Firefox"),
-        ("Chrome/", "Chrome"),
-        ("Safari/", "Safari"),
-        ("curl/", "curl"),
-    ]
-    .iter()
-    .find(|(needle, _)| ua.contains(needle))
-    .map_or("Unknown browser", |(_, name)| name);
+    let browser =
+        [("Edg/", "Edge"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari"), ("curl/", "curl")]
+            .iter()
+            .find(|(needle, _)| ua.contains(needle))
+            .map_or("Unknown browser", |(_, name)| name);
     let os = [
         ("iPhone", "iOS"),
         ("iPad", "iPadOS"),

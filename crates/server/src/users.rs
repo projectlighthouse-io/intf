@@ -39,10 +39,7 @@ pub struct User {
 impl std::fmt::Debug for User {
     /// Never prints the hashes or tokens.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("User")
-            .field("id", &self.id)
-            .field("uuid", &self.uuid)
-            .finish_non_exhaustive()
+        f.debug_struct("User").field("id", &self.id).field("uuid", &self.uuid).finish_non_exhaustive()
     }
 }
 
@@ -96,18 +93,12 @@ impl UserStore {
 
     /// Whether any account exists. Before the first one, sign-up is open.
     pub async fn any(&self) -> Result<bool, sqlx::Error> {
-        sqlx::query_scalar("select exists (select 1 from users)")
-            .fetch_one(self.db.pool())
-            .await
+        sqlx::query_scalar("select exists (select 1 from users)").fetch_one(self.db.pool()).await
     }
 
     /// Change the display name.
     pub async fn set_name(&self, id: i64, name: &str) -> Result<(), sqlx::Error> {
-        sqlx::query("update users set name = ? where id = ?")
-            .bind(name)
-            .bind(id)
-            .execute(self.db.pool())
-            .await?;
+        sqlx::query("update users set name = ? where id = ?").bind(name).bind(id).execute(self.db.pool()).await?;
         Ok(())
     }
 
@@ -178,10 +169,7 @@ impl auth::Remember for UserStore {
 impl auth::Resets for UserStore {
     async fn store_reset(&self, id: i64, hash: String, created_at: i64) -> Result<(), auth::Error> {
         let mut tx = self.db.pool().begin().await?;
-        sqlx::query("delete from password_resets where user_id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query("delete from password_resets where user_id = ?").bind(id).execute(&mut *tx).await?;
         sqlx::query("insert into password_resets (user_id, token_hash, created_at) values (?, ?, ?)")
             .bind(id)
             .bind(hash)
@@ -193,19 +181,14 @@ impl auth::Resets for UserStore {
     }
 
     async fn find_reset(&self, id: i64) -> Result<Option<(String, i64)>, auth::Error> {
-        Ok(
-            sqlx::query_as("select token_hash, created_at from password_resets where user_id = ?")
-                .bind(id)
-                .fetch_optional(self.db.pool())
-                .await?,
-        )
+        Ok(sqlx::query_as("select token_hash, created_at from password_resets where user_id = ?")
+            .bind(id)
+            .fetch_optional(self.db.pool())
+            .await?)
     }
 
     async fn delete_reset(&self, id: i64) -> Result<(), auth::Error> {
-        sqlx::query("delete from password_resets where user_id = ?")
-            .bind(id)
-            .execute(self.db.pool())
-            .await?;
+        sqlx::query("delete from password_resets where user_id = ?").bind(id).execute(self.db.pool()).await?;
         Ok(())
     }
 }
@@ -242,12 +225,10 @@ impl auth::Verifications for UserStore {
     }
 
     async fn last_verification_at(&self, id: i64) -> Result<Option<i64>, auth::Error> {
-        Ok(
-            sqlx::query_scalar("select max(created_at) from email_verifications where user_id = ?")
-                .bind(id)
-                .fetch_one(self.db.pool())
-                .await?,
-        )
+        Ok(sqlx::query_scalar("select max(created_at) from email_verifications where user_id = ?")
+            .bind(id)
+            .fetch_one(self.db.pool())
+            .await?)
     }
 
     async fn verification_by_token(&self, hash: &[u8]) -> Result<Option<auth::Verification<i64>>, auth::Error> {
@@ -257,15 +238,13 @@ impl auth::Verifications for UserStore {
         .bind(hash)
         .fetch_optional(self.db.pool())
         .await?;
-        Ok(
-            row.map(|(id, user, email, expires_at, verified_at)| auth::Verification {
-                id,
-                user,
-                email,
-                expires_at,
-                verified_at,
-            }),
-        )
+        Ok(row.map(|(id, user, email, expires_at, verified_at)| auth::Verification {
+            id,
+            user,
+            email,
+            expires_at,
+            verified_at,
+        }))
     }
 
     async fn complete_verification(&self, link: i64, user: i64, email: &str, now: i64) -> Result<bool, auth::Error> {

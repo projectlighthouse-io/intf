@@ -27,9 +27,7 @@ fn serve(routes: Routes) -> impl AsyncFnOnce(&App, ServeArgs) -> Result<(), AppE
             .await
             .map_err(|e| AppError::Config(format!("server.addr {addr}: {e}")))?;
         tracing::info!(%addr, "listening");
-        route::serve(listener, routes)
-            .await
-            .map_err(|e| AppError::Config(format!("serve: {e}")))
+        route::serve(listener, routes).await.map_err(|e| AppError::Config(format!("serve: {e}")))
     }
 }
 

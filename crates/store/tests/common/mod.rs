@@ -55,11 +55,8 @@ pub async fn file(name: &str) -> Db {
 }
 
 async fn open(opts: SqliteConnectOptions, max: u32, file: Option<std::path::PathBuf>) -> Db {
-    let pool = SqlitePoolOptions::new()
-        .max_connections(max)
-        .connect_with(opts.foreign_keys(true))
-        .await
-        .expect("connect");
+    let pool =
+        SqlitePoolOptions::new().max_connections(max).connect_with(opts.foreign_keys(true)).await.expect("connect");
     sqlx::migrate!("../../migrations").run(&pool).await.expect("migrate");
     let user =
         sqlx::query_scalar("insert into users (uuid, name, email) values (?, 'Sam', 'sam@example.com') returning id")
@@ -69,13 +66,7 @@ async fn open(opts: SqliteConnectOptions, max: u32, file: Option<std::path::Path
             .map(UserId)
             .expect("user");
     let team = new_team(&pool).await;
-    Db {
-        store: SqliteStore::new(pool.clone()),
-        pool,
-        user,
-        team,
-        file,
-    }
+    Db { store: SqliteStore::new(pool.clone()), pool, user, team, file }
 }
 
 /// Another team, with the default mesh range.
@@ -93,13 +84,7 @@ pub fn slug(s: &str) -> Slug {
 }
 
 pub fn new_pool(team: TeamId, name: &str) -> NewPool {
-    NewPool {
-        team_id: team,
-        name: name.into(),
-        slug: slug(name),
-        description: None,
-        prefix_len: 24,
-    }
+    NewPool { team_id: team, name: name.into(), slug: slug(name), description: None, prefix_len: 24 }
 }
 
 /// A distinct, valid WireGuard key per `n`.

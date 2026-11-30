@@ -210,10 +210,7 @@ mod tests {
         let a = Activity::MachineJoined { token: t };
         let (action, data) = a.to_columns().expect("columns");
         assert_eq!(action, "machine.joined");
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&data).expect("json"),
-            serde_json::json!({ "token": t })
-        );
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&data).expect("json"), serde_json::json!({ "token": t }));
         assert_eq!(Activity::from_columns(&action, &data).expect("back"), a);
     }
 
@@ -221,17 +218,12 @@ mod tests {
     fn unit_variants_store_empty_object() {
         let (action, data) = Activity::PoolKeysRotated.to_columns().expect("columns");
         assert_eq!((action.as_str(), data.as_str()), ("pool.keys_rotated", "{}"));
-        assert_eq!(
-            Activity::from_columns(&action, &data).expect("back"),
-            Activity::PoolKeysRotated
-        );
+        assert_eq!(Activity::from_columns(&action, &data).expect("back"), Activity::PoolKeysRotated);
     }
 
     #[test]
     fn optional_only_fields_round_trip() {
-        let a = Activity::MachineOffline {
-            last_handshake_at: None,
-        };
+        let a = Activity::MachineOffline { last_handshake_at: None };
         let (action, data) = a.to_columns().expect("columns");
         assert_eq!(Activity::from_columns(&action, &data).expect("back"), a);
     }

@@ -44,13 +44,11 @@ impl JoinTokenStore for SqliteStore {
     }
 
     async fn join_tokens(&self, pool: PoolId) -> StoreResult<Vec<JoinToken>> {
-        sqlx::query_as(&format!(
-            "select {TOKEN} from join_tokens where pool_id = ? order by id desc"
-        ))
-        .bind(pool)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db)
+        sqlx::query_as(&format!("select {TOKEN} from join_tokens where pool_id = ? order by id desc"))
+            .bind(pool)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db)
     }
 
     async fn use_join_token(&self, hash: &TokenHash, now: Timestamp) -> StoreResult<Result<JoinToken, JoinErrorKind>> {
@@ -83,9 +81,7 @@ impl JoinTokenStore for SqliteStore {
         Ok(Err(match token {
             None => JoinErrorKind::TokenInvalid,
             // Usable now but refused a moment ago: another agent took the last use.
-            Some(t) => t
-                .unusable(now)
-                .unwrap_or(JoinErrorKind::TokenUsedUp { max_uses: t.max_uses }),
+            Some(t) => t.unusable(now).unwrap_or(JoinErrorKind::TokenUsedUp { max_uses: t.max_uses }),
         }))
     }
 

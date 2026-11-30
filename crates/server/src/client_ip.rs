@@ -32,8 +32,7 @@ pub fn tag<B>(mut req: Request<B>, trusted: &[IpNet]) -> Request<B> {
     if let Some(&ClientAddr(peer)) = req.extensions().get::<ClientAddr>() {
         let ip = resolve(peer.ip(), req.headers(), trusted);
         req.extensions_mut().insert(ClientIp(ip));
-        req.extensions_mut()
-            .insert(ClientAddr(std::net::SocketAddr::new(ip, peer.port())));
+        req.extensions_mut().insert(ClientAddr(std::net::SocketAddr::new(ip, peer.port())));
     }
     req
 }
@@ -51,12 +50,8 @@ pub fn resolve(peer: IpAddr, headers: &HeaderMap, trusted: &[IpNet]) -> IpAddr {
         return client;
     }
     // Several headers count as one comma-separated list, in order.
-    let hops: Vec<&str> = headers
-        .get_all("x-forwarded-for")
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .collect();
+    let hops: Vec<&str> =
+        headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).collect();
     for hop in hops.iter().rev() {
         let Ok(ip) = hop.trim().parse::<IpAddr>().map(|ip| ip.to_canonical()) else {
             break;
@@ -94,24 +89,16 @@ mod tests {
     #[test]
     fn tag_rewrites_client_addr_for_toolkit_layers() {
         let mut req = Request::new(());
-        req.headers_mut()
-            .append("x-forwarded-for", HeaderValue::from_static("1.2.3.4"));
-        req.extensions_mut()
-            .insert(ClientAddr("127.0.0.1:5000".parse().expect("addr")));
+        req.headers_mut().append("x-forwarded-for", HeaderValue::from_static("1.2.3.4"));
+        req.extensions_mut().insert(ClientAddr("127.0.0.1:5000".parse().expect("addr")));
         let req = tag(req, &proxies());
         assert_eq!(req.extensions().get::<ClientIp>(), Some(&ClientIp(ip("1.2.3.4"))));
-        assert_eq!(
-            req.extensions().get::<ClientAddr>().map(|a| a.0.ip()),
-            Some(ip("1.2.3.4"))
-        );
+        assert_eq!(req.extensions().get::<ClientAddr>().map(|a| a.0.ip()), Some(ip("1.2.3.4")));
     }
 
     #[test]
     fn untrusted_peer_header_is_ignored() {
-        assert_eq!(
-            resolve(ip("203.0.113.7"), &xff(&["1.2.3.4"]), &proxies()),
-            ip("203.0.113.7")
-        );
+        assert_eq!(resolve(ip("203.0.113.7"), &xff(&["1.2.3.4"]), &proxies()), ip("203.0.113.7"));
     }
 
     #[test]
@@ -133,17 +120,11 @@ mod tests {
 
     #[test]
     fn garbage_stops_at_last_good_hop() {
-        assert_eq!(
-            resolve(ip("127.0.0.1"), &xff(&["1.2.3.4, nonsense, 10.0.0.9"]), &proxies()),
-            ip("10.0.0.9")
-        );
+        assert_eq!(resolve(ip("127.0.0.1"), &xff(&["1.2.3.4, nonsense, 10.0.0.9"]), &proxies()), ip("10.0.0.9"));
     }
 
     #[test]
     fn ipv4_mapped_peer_is_matched_as_ipv4() {
-        assert_eq!(
-            resolve(ip("::ffff:127.0.0.1"), &xff(&["1.2.3.4"]), &proxies()),
-            ip("1.2.3.4")
-        );
+        assert_eq!(resolve(ip("::ffff:127.0.0.1"), &xff(&["1.2.3.4"]), &proxies()), ip("1.2.3.4"));
     }
 }

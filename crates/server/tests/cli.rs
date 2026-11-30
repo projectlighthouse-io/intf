@@ -5,18 +5,9 @@ use std::process::{Command, Output};
 fn intf(args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_intf"));
     // `config/` lives at the workspace root.
-    cmd.current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .args(args);
+    cmd.current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).args(args);
     // Start from a clean slate so a developer's .env or shell does not leak in.
-    for var in [
-        "APP_ENV",
-        "APP_KEY",
-        "DATABASE_URL",
-        "MAIL_URL",
-        "RUST_LOG",
-        "LOG_FORMAT",
-        "INTF_ADDR",
-    ] {
+    for var in ["APP_ENV", "APP_KEY", "DATABASE_URL", "MAIL_URL", "RUST_LOG", "LOG_FORMAT", "INTF_ADDR"] {
         cmd.env_remove(var);
     }
     cmd.env("DATABASE_URL", "sqlite::memory:").envs(env.iter().copied());

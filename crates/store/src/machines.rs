@@ -69,12 +69,7 @@ impl MachineStore for SqliteStore {
         .bind(now)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|e| {
-            unique(
-                e,
-                &[("machines.name", "name"), ("machines.wg_public_key", "wg_public_key")],
-            )
-        })?;
+        .map_err(|e| unique(e, &[("machines.name", "name"), ("machines.wg_public_key", "wg_public_key")]))?;
 
         sqlx::query("insert into machine_presence (machine_id, updated_at) values (?, ?)")
             .bind(machine.id)

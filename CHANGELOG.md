@@ -57,3 +57,11 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sessions, CSRF protection and Inertia responses. One `server.secure_cookies` switch marks
   every cookie `Secure`.
 - Toolkit layers (login throttling, the device list) see the real client IP behind a trusted proxy.
+- Pools: create one (the next free /24 of the team's range, or a private IPv4 network you pick,
+  never overlapping another pool), view it, change its name, description, WireGuard port and
+  keepalive, pick a hub (it needs a public IP), and delete it once it has no machines.
+- Join tokens: single use or reusable, expiring from 15 minutes to 7 days, with labels for the
+  machines that join. The secret is shown once and stored as a hash; tokens can be revoked.
+- Pool pages are open only to members of the pool's team (others get "not found"); creating,
+  changing and deleting pools and tokens is for owners and admins.
+- Pool and token changes are written to the activity log.

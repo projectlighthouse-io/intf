@@ -104,7 +104,8 @@ pub enum JoinReply {
 pub struct Config {
     /// The machine's mesh address with the pool's prefix, e.g. `10.80.1.3/24`.
     pub address: IpNet,
-    /// UDP port to listen on.
+    /// UDP port to listen on; 0 for any free port (machines that only dial out, so a port
+    /// another program holds, like OrbStack forwarding a VM's 51820, can't get in the way).
     pub listen_port: u16,
     /// The hub forwards traffic between machines, so it needs IP forwarding.
     pub forward: bool,

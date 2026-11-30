@@ -37,7 +37,9 @@ pub fn config_for(pool: &Pool, machine: &domain::machines::Machine, machines: &[
             .into_iter()
             .collect()
     };
-    proto::Config { address, listen_port: pool.wg_port.0, forward: is_hub, peers }
+    // Only the hub is dialled, so only the hub needs the pool's port.
+    let listen_port = if is_hub { pool.wg_port.0 } else { 0 };
+    proto::Config { address, listen_port, forward: is_hub, peers }
 }
 
 #[cfg(test)]
@@ -104,6 +106,7 @@ mod tests {
         let ms = [machine(1, Some("203.0.113.10")), machine(2, None), machine(3, None)];
         let cfg = config_for(&pool(Some(1)), &ms[0].machine, &ms);
         assert!(cfg.forward);
+        assert_eq!(cfg.listen_port, 51820, "everyone dials the hub's port");
         assert_eq!(cfg.address.to_string(), "10.80.1.1/24");
         assert_eq!(cfg.peers.len(), 2);
         assert_eq!(cfg.peers[0].allowed_ips, ["10.80.1.2/32".parse::<IpNet>().expect("net")]);
@@ -115,6 +118,7 @@ mod tests {
         let ms = [machine(1, Some("203.0.113.10")), machine(2, None), machine(3, None)];
         let cfg = config_for(&pool(Some(1)), &ms[1].machine, &ms);
         assert!(!cfg.forward);
+        assert_eq!(cfg.listen_port, 0, "a spoke only dials out: any free port");
         assert_eq!(cfg.peers.len(), 1);
         let hub = &cfg.peers[0];
         assert_eq!(hub.endpoint, Some("203.0.113.10:51820".parse().expect("addr")));

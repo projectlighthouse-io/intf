@@ -1,0 +1,10 @@
+[package]
+name = "agent"
+description = "intf agent: runs on each machine and joins it to the mesh"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+[[bin]]
+name = "intf-agent"
+path = "src/main.rs"

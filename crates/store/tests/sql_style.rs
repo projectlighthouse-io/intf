@@ -204,6 +204,17 @@ fn rust_sql(src: &str) -> Vec<(usize, String)> {
     out
 }
 
+/// Where `sql` uses a `?` placeholder, outside quotes.
+fn placeholder(sql: &str) -> Option<usize> {
+    let mut quoted = false;
+    sql.char_indices().find_map(|(i, c)| {
+        if c == '\'' {
+            quoted = !quoted;
+        }
+        (c == '?' && !quoted).then_some(i)
+    })
+}
+
 fn line_of(src: &str, offset: usize) -> usize {
     src[..offset].matches('\n').count() + 1
 }
@@ -229,6 +240,10 @@ fn sql_keywords_are_uppercase() {
             for (at, word) in lowercase_keywords(&body) {
                 problems.push(format!("{}:{}: {word}", path.display(), line_of(&src, start + at)));
             }
+            // `$1, $2, …`: the same text runs on SQLite and Postgres; `?` is SQLite only.
+            if let Some(at) = placeholder(&body) {
+                problems.push(format!("{}:{}: `?` placeholder (use $N)", path.display(), line_of(&src, start + at)));
+            }
         }
     }
     assert!(problems.is_empty(), "lowercase SQL keywords:\n{}", problems.join("\n"));
@@ -243,4 +258,6 @@ fn the_checker_catches_and_spares() {
     assert_eq!(words("CREATE TABLE s (key TEXT PRIMARY key)"), ["key"], "the column `key` is fine");
     assert_eq!(words("SELECT count(*), max FROM t"), ["count"], "a column called max isn't a call");
     assert_eq!(rust_sql(r#"query("select 1") ; msg("Delete the file")"#).len(), 1);
+    assert_eq!(placeholder("SELECT x FROM t WHERE id = ?"), Some(27));
+    assert_eq!(placeholder("SELECT '?' FROM t WHERE id = $1"), None);
 }

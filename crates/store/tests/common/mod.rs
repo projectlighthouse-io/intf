@@ -59,7 +59,7 @@ async fn open(opts: SqliteConnectOptions, max: u32, file: Option<std::path::Path
         SqlitePoolOptions::new().max_connections(max).connect_with(opts.foreign_keys(true)).await.expect("connect");
     sqlx::migrate!("../../migrations").run(&pool).await.expect("migrate");
     let user =
-        sqlx::query_scalar("INSERT INTO users (uuid, name, email) VALUES (?, 'Sam', 'sam@example.com') RETURNING id")
+        sqlx::query_scalar("INSERT INTO users (uuid, name, email) VALUES ($1, 'Sam', 'sam@example.com') RETURNING id")
             .bind(uuid::Uuid::now_v7())
             .fetch_one(&pool)
             .await
@@ -71,7 +71,7 @@ async fn open(opts: SqliteConnectOptions, max: u32, file: Option<std::path::Path
 
 /// Another team, with the default mesh range.
 pub async fn new_team(pool: &SqlitePool) -> TeamId {
-    sqlx::query_scalar("INSERT INTO teams (uuid, name) VALUES (?, 'Lab') RETURNING id")
+    sqlx::query_scalar("INSERT INTO teams (uuid, name) VALUES ($1, 'Lab') RETURNING id")
         .bind(uuid::Uuid::now_v7())
         .fetch_one(pool)
         .await

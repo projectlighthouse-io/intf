@@ -47,7 +47,7 @@ impl ActivityStore for SqliteStore {
         let (action, data) = e.activity.to_columns().map_err(|err| StoreError::Corrupt(err.to_string()))?;
         let row = sqlx::query(&format!(
             "INSERT INTO activity_events (uuid, team_id, pool_id, machine_id, actor_kind, actor_user_id, action, data, ip, created_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
              RETURNING {EVENT}"
         ))
         .bind(ActivityEventUuid::new())
@@ -76,10 +76,10 @@ impl ActivityStore for SqliteStore {
             // The pool's events, and its team's own (sign-ins, two-factor, tokens), which have no pool.
             "SELECT {EVENT} \
              FROM activity_events \
-             WHERE (pool_id = ?1 OR (pool_id IS NULL AND team_id = (SELECT team_id FROM pools WHERE id = ?1))) \
-               AND (?2 IS NULL OR id < ?2) \
+             WHERE (pool_id = $1 OR (pool_id IS NULL AND team_id = (SELECT team_id FROM pools WHERE id = $1))) \
+               AND ($2 IS NULL OR id < $2) \
              ORDER BY id DESC \
-             LIMIT ?3"
+             LIMIT $3"
         ))
         .bind(pool)
         .bind(before)
@@ -91,7 +91,7 @@ impl ActivityStore for SqliteStore {
     }
 
     async fn activity_event(&self, uuid: ActivityEventUuid) -> StoreResult<Option<ActivityEvent>> {
-        let row = sqlx::query(&format!("SELECT {EVENT} FROM activity_events WHERE uuid = ?"))
+        let row = sqlx::query(&format!("SELECT {EVENT} FROM activity_events WHERE uuid = $1"))
             .bind(uuid)
             .fetch_optional(&self.pool)
             .await
@@ -108,9 +108,9 @@ impl ActivityStore for SqliteStore {
         let rows = sqlx::query(&format!(
             "SELECT {EVENT} \
              FROM activity_events \
-             WHERE team_id = ?1 AND (?2 IS NULL OR id < ?2) \
+             WHERE team_id = $1 AND ($2 IS NULL OR id < $2) \
              ORDER BY id DESC \
-             LIMIT ?3"
+             LIMIT $3"
         ))
         .bind(team)
         .bind(before)

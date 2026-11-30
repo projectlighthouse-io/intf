@@ -131,7 +131,7 @@ async fn attempts_track_steps_and_errors() {
     db.store.update_attempt(a.id, None, &steps, Some(&error)).await.expect("UPDATE again");
 
     let (machine_id, steps_json, error_json): (Option<i64>, String, String) =
-        sqlx::query_as("SELECT machine_id, steps, last_error FROM join_attempts WHERE id = ?")
+        sqlx::query_as("SELECT machine_id, steps, last_error FROM join_attempts WHERE id = $1")
             .bind(a.id)
             .fetch_one(&db.pool)
             .await

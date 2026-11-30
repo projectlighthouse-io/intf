@@ -8,7 +8,7 @@ use crate::{SqliteStore, db};
 
 impl TeamStore for SqliteStore {
     async fn mesh_range(&self, team: TeamId) -> StoreResult<Cidr> {
-        sqlx::query_scalar("SELECT mesh_range FROM teams WHERE id = ?")
+        sqlx::query_scalar("SELECT mesh_range FROM teams WHERE id = $1")
             .bind(team)
             .fetch_one(&self.pool)
             .await
@@ -16,7 +16,7 @@ impl TeamStore for SqliteStore {
     }
 
     async fn current_team(&self, user: UserId) -> StoreResult<Option<TeamId>> {
-        let team: Option<Option<TeamId>> = sqlx::query_scalar("SELECT current_team_id FROM users WHERE id = ?")
+        let team: Option<Option<TeamId>> = sqlx::query_scalar("SELECT current_team_id FROM users WHERE id = $1")
             .bind(user)
             .fetch_optional(&self.pool)
             .await
@@ -25,7 +25,7 @@ impl TeamStore for SqliteStore {
     }
 
     async fn display_name(&self, user: UserId) -> StoreResult<Option<String>> {
-        let name: Option<Option<String>> = sqlx::query_scalar("SELECT COALESCE(name, email) FROM users WHERE id = ?")
+        let name: Option<Option<String>> = sqlx::query_scalar("SELECT COALESCE(name, email) FROM users WHERE id = $1")
             .bind(user)
             .fetch_optional(&self.pool)
             .await

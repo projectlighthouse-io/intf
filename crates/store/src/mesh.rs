@@ -37,7 +37,7 @@ impl MeshLinkStore for SqliteStore {
     ) -> StoreResult<()> {
         sqlx::query(
             "INSERT INTO mesh_links (pool_id, machine_a_id, machine_b_id, path, last_handshake_at, rx_bytes, tx_bytes, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
              ON CONFLICT (machine_a_id, machine_b_id) \
              DO UPDATE SET path = excluded.path, last_handshake_at = excluded.last_handshake_at, \
                  rx_bytes = excluded.rx_bytes, tx_bytes = excluded.tx_bytes, updated_at = excluded.updated_at",
@@ -57,7 +57,7 @@ impl MeshLinkStore for SqliteStore {
     }
 
     async fn set_latency(&self, pair: MachinePair, ms: Millis) -> StoreResult<()> {
-        sqlx::query("UPDATE mesh_links SET latency_ms = ? WHERE machine_a_id = ? AND machine_b_id = ?")
+        sqlx::query("UPDATE mesh_links SET latency_ms = $1 WHERE machine_a_id = $2 AND machine_b_id = $3")
             .bind(ms)
             .bind(pair.a())
             .bind(pair.b())
@@ -72,7 +72,7 @@ impl MeshLinkStore for SqliteStore {
         sqlx::query_as(&format!(
             "SELECT {LINK} \
              FROM mesh_links \
-             WHERE pool_id = ? \
+             WHERE pool_id = $1 \
                AND machine_a_id IN (SELECT id FROM machines WHERE removed_at IS NULL) \
                AND machine_b_id IN (SELECT id FROM machines WHERE removed_at IS NULL) \
              ORDER BY machine_a_id, machine_b_id"
@@ -86,24 +86,26 @@ impl MeshLinkStore for SqliteStore {
 
 impl MetricsStore for SqliteStore {
     async fn record_metric(&self, m: MachineMetric) -> StoreResult<()> {
-        sqlx::query(&format!("INSERT OR IGNORE INTO machine_metrics ({METRIC}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"))
-            .bind(m.machine_id)
-            .bind(m.recorded_at)
-            .bind(m.cpu_pct)
-            .bind(m.load_1m)
-            .bind(m.mem_used_bytes)
-            .bind(m.disk_used_bytes)
-            .bind(m.temp_c)
-            .bind(m.swap_used_bytes)
-            .execute(&self.pool)
-            .await
-            .map_err(db)?;
+        sqlx::query(&format!(
+            "INSERT OR IGNORE INTO machine_metrics ({METRIC}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
+        ))
+        .bind(m.machine_id)
+        .bind(m.recorded_at)
+        .bind(m.cpu_pct)
+        .bind(m.load_1m)
+        .bind(m.mem_used_bytes)
+        .bind(m.disk_used_bytes)
+        .bind(m.temp_c)
+        .bind(m.swap_used_bytes)
+        .execute(&self.pool)
+        .await
+        .map_err(db)?;
         Ok(())
     }
 
     async fn metrics(&self, machine: MachineId, since: Timestamp) -> StoreResult<Vec<MachineMetric>> {
         sqlx::query_as(&format!(
-            "SELECT {METRIC} FROM machine_metrics WHERE machine_id = ? AND recorded_at >= ? ORDER BY recorded_at"
+            "SELECT {METRIC} FROM machine_metrics WHERE machine_id = $1 AND recorded_at >= $2 ORDER BY recorded_at"
         ))
         .bind(machine)
         .bind(since)
@@ -113,7 +115,7 @@ impl MetricsStore for SqliteStore {
     }
 
     async fn prune_metrics(&self, before: Timestamp) -> StoreResult<u64> {
-        let done = sqlx::query("DELETE FROM machine_metrics WHERE recorded_at < ?")
+        let done = sqlx::query("DELETE FROM machine_metrics WHERE recorded_at < $1")
             .bind(before)
             .execute(&self.pool)
             .await
@@ -133,7 +135,7 @@ impl PingStore for SqliteStore {
     ) -> StoreResult<PingRun> {
         sqlx::query_as(&format!(
             "INSERT INTO ping_runs (uuid, from_machine_id, to_machine_id, requested_by, sent, received, created_at) \
-             VALUES (?, ?, ?, ?, ?, 0, ?) \
+             VALUES ($1, $2, $3, $4, $5, 0, $6) \
              RETURNING {PING}"
         ))
         .bind(PingRunUuid::new())
@@ -152,7 +154,7 @@ impl PingStore for SqliteStore {
         #[allow(clippy::cast_precision_loss)] // at most 10 packets
         let avg = (!got.is_empty()).then(|| got.iter().sum::<f64>() / got.len() as f64);
         let done = sqlx::query(
-            "UPDATE ping_runs SET sent = ?, received = ?, avg_ms = ?, replies = ? WHERE id = ? AND replies IS NULL",
+            "UPDATE ping_runs SET sent = $1, received = $2, avg_ms = $3, replies = $4 WHERE id = $5 AND replies IS NULL",
         )
         .bind(i64::try_from(replies.len()).unwrap_or(i64::MAX))
         .bind(i64::try_from(got.len()).unwrap_or(i64::MAX))
@@ -166,7 +168,7 @@ impl PingStore for SqliteStore {
     }
 
     async fn latest_ping(&self, to: MachineId) -> StoreResult<Option<PingRun>> {
-        sqlx::query_as(&format!("SELECT {PING} FROM ping_runs WHERE to_machine_id = ? ORDER BY id DESC LIMIT 1"))
+        sqlx::query_as(&format!("SELECT {PING} FROM ping_runs WHERE to_machine_id = $1 ORDER BY id DESC LIMIT 1"))
             .bind(to)
             .fetch_optional(&self.pool)
             .await
@@ -183,7 +185,7 @@ impl TerminalStore for SqliteStore {
         now: Timestamp,
     ) -> StoreResult<TerminalSession> {
         sqlx::query_as(&format!(
-            "INSERT INTO terminal_sessions (uuid, machine_id, user_id, unix_user, started_at) VALUES (?, ?, ?, ?, ?) RETURNING {TERMINAL}"
+            "INSERT INTO terminal_sessions (uuid, machine_id, user_id, unix_user, started_at) VALUES ($1, $2, $3, $4, $5) RETURNING {TERMINAL}"
         ))
         .bind(TerminalSessionUuid::new())
         .bind(machine)
@@ -201,19 +203,20 @@ impl TerminalStore for SqliteStore {
         reason: TerminalEndReason,
         now: Timestamp,
     ) -> StoreResult<bool> {
-        let done =
-            sqlx::query("UPDATE terminal_sessions SET ended_at = ?, end_reason = ? WHERE id = ? AND ended_at IS NULL")
-                .bind(now)
-                .bind(reason)
-                .bind(session)
-                .execute(&self.pool)
-                .await
-                .map_err(db)?;
+        let done = sqlx::query(
+            "UPDATE terminal_sessions SET ended_at = $1, end_reason = $2 WHERE id = $3 AND ended_at IS NULL",
+        )
+        .bind(now)
+        .bind(reason)
+        .bind(session)
+        .execute(&self.pool)
+        .await
+        .map_err(db)?;
         Ok(done.rows_affected() == 1)
     }
 
     async fn terminal(&self, uuid: TerminalSessionUuid) -> StoreResult<Option<TerminalSession>> {
-        sqlx::query_as(&format!("SELECT {TERMINAL} FROM terminal_sessions WHERE uuid = ?"))
+        sqlx::query_as(&format!("SELECT {TERMINAL} FROM terminal_sessions WHERE uuid = $1"))
             .bind(uuid)
             .fetch_optional(&self.pool)
             .await
@@ -222,7 +225,7 @@ impl TerminalStore for SqliteStore {
 
     async fn open_terminals(&self, user: UserId) -> StoreResult<Vec<TerminalSession>> {
         sqlx::query_as(&format!(
-            "SELECT {TERMINAL} FROM terminal_sessions WHERE user_id = ? AND ended_at IS NULL ORDER BY id DESC"
+            "SELECT {TERMINAL} FROM terminal_sessions WHERE user_id = $1 AND ended_at IS NULL ORDER BY id DESC"
         ))
         .bind(user)
         .fetch_all(&self.pool)
@@ -232,7 +235,7 @@ impl TerminalStore for SqliteStore {
 
     async fn close_all_terminals(&self, now: Timestamp) -> StoreResult<u64> {
         let done = sqlx::query(
-            "UPDATE terminal_sessions SET ended_at = ?, end_reason = 'disconnected' WHERE ended_at IS NULL",
+            "UPDATE terminal_sessions SET ended_at = $1, end_reason = 'disconnected' WHERE ended_at IS NULL",
         )
         .bind(now)
         .execute(&self.pool)

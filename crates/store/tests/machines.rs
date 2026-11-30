@@ -74,7 +74,7 @@ async fn labels_are_saved() {
     new.labels = vec![slug("home"), slug("storage"), slug("home")];
     let m = db.store.add_machine(new, NOW).await.expect("pi");
     let labels: Vec<String> =
-        sqlx::query_scalar("SELECT label FROM machine_labels WHERE machine_id = ? ORDER BY label")
+        sqlx::query_scalar("SELECT label FROM machine_labels WHERE machine_id = $1 ORDER BY label")
             .bind(m.id)
             .fetch_all(&db.pool)
             .await

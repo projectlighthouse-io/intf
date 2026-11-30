@@ -282,11 +282,52 @@ impl fmt::Display for AgentVersion {
 
 text_column!(Slug, WgPublicKey, Cidr, IpAddress, Endpoint, AgentVersion);
 
+/// Stores an unsigned newtype as a wider signed integer: Postgres has no unsigned types,
+/// so `u16` and `u32` can't be bound there directly. Reading checks the range.
+macro_rules! unsigned_column {
+    ($ty:ident($inner:ty) as $wide:ty) => {
+        impl<DB: sqlx::Database> sqlx::Type<DB> for $ty
+        where
+            $wide: sqlx::Type<DB>,
+        {
+            fn type_info() -> DB::TypeInfo {
+                <$wide as sqlx::Type<DB>>::type_info()
+            }
+
+            fn compatible(ty: &DB::TypeInfo) -> bool {
+                <$wide as sqlx::Type<DB>>::compatible(ty)
+            }
+        }
+
+        impl<'q, DB: sqlx::Database> sqlx::Encode<'q, DB> for $ty
+        where
+            $wide: sqlx::Encode<'q, DB>,
+        {
+            fn encode_by_ref(
+                &self,
+                buf: &mut <DB as sqlx::Database>::ArgumentBuffer<'q>,
+            ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
+                <$wide>::from(self.0).encode_by_ref(buf)
+            }
+        }
+
+        impl<'r, DB: sqlx::Database> sqlx::Decode<'r, DB> for $ty
+        where
+            $wide: sqlx::Decode<'r, DB>,
+        {
+            fn decode(value: <DB as sqlx::Database>::ValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
+                Ok(Self(<$inner>::try_from(<$wide>::decode(value)?)?))
+            }
+        }
+    };
+}
+
 /// UDP port.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type, Serialize, Deserialize)]
-#[sqlx(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Port(pub u16);
+
+unsigned_column!(Port(u16) as i32);
 
 impl Port {
     /// WireGuard's usual port.
@@ -294,10 +335,11 @@ impl Port {
 }
 
 /// A whole number of seconds, for settings like keepalive and timeouts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, sqlx::Type, Serialize, Deserialize)]
-#[sqlx(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Secs(pub u32);
+
+unsigned_column!(Secs(u32) as i64);
 
 impl Secs {
     /// As a `Duration`.

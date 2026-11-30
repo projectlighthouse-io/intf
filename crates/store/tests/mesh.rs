@@ -17,8 +17,8 @@ async fn links_upsert_by_pair() {
     let a = db.store.add_machine(new_machine(p.id, "a", 1), NOW).await.expect("a");
     let b = db.store.add_machine(new_machine(p.id, "b", 2), NOW).await.expect("b");
     let pair = MachinePair::new(b.id, a.id).expect("pair");
-    db.store.upsert_link(p.id, pair, LinkPath::Direct, None, Bytes(1), Bytes(2), NOW).await.expect("insert");
-    db.store.upsert_link(p.id, pair, LinkPath::Direct, Some(NOW), Bytes(10), Bytes(20), NOW).await.expect("update");
+    db.store.upsert_link(p.id, pair, LinkPath::Direct, None, Bytes(1), Bytes(2), NOW).await.expect("INSERT");
+    db.store.upsert_link(p.id, pair, LinkPath::Direct, Some(NOW), Bytes(10), Bytes(20), NOW).await.expect("UPDATE");
     db.store.set_latency(pair, Millis(3.5)).await.expect("latency");
     let links = db.store.links(p.id).await.expect("links");
     assert_eq!(links.len(), 1);

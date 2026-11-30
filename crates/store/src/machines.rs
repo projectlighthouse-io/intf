@@ -44,13 +44,13 @@ impl MachineStore for SqliteStore {
     async fn add_machine(&self, new: NewMachine, now: Timestamp) -> StoreResult<Machine> {
         let mut tx = self.write_tx().await?;
 
-        let net: Cidr = sqlx::query_scalar("select mesh_cidr from pools where id = ? and deleted_at is null")
+        let net: Cidr = sqlx::query_scalar("SELECT mesh_cidr FROM pools WHERE id = ? AND deleted_at IS NULL")
             .bind(new.pool_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(db)?;
         let taken: Vec<IpAddress> =
-            sqlx::query_scalar("select mesh_ip from machines where pool_id = ? and removed_at is null")
+            sqlx::query_scalar("SELECT mesh_ip FROM machines WHERE pool_id = ? AND removed_at IS NULL")
                 .bind(new.pool_id)
                 .fetch_all(&mut *tx)
                 .await
@@ -59,8 +59,9 @@ impl MachineStore for SqliteStore {
         let ip = ipam::next_free_ip(net.0, &taken).ok_or(StoreError::PoolFull)?;
 
         let machine = sqlx::query_as::<_, Machine>(&format!(
-            "insert into machines (uuid, pool_id, name, kind, mesh_ip, wg_public_key, created_by, created_at) \
-             values (?, ?, ?, ?, ?, ?, ?, ?) returning {}",
+            "INSERT INTO machines (uuid, pool_id, name, kind, mesh_ip, wg_public_key, created_by, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
+             RETURNING {}",
             MACHINE.replace("m.", "")
         ))
         .bind(MachineUuid::new())
@@ -75,14 +76,14 @@ impl MachineStore for SqliteStore {
         .await
         .map_err(|e| unique(e, &[("machines.name", "name"), ("machines.wg_public_key", "wg_public_key")]))?;
 
-        sqlx::query("insert into machine_presence (machine_id, updated_at) values (?, ?)")
+        sqlx::query("INSERT INTO machine_presence (machine_id, updated_at) VALUES (?, ?)")
             .bind(machine.id)
             .bind(now)
             .execute(&mut *tx)
             .await
             .map_err(db)?;
         for label in &new.labels {
-            sqlx::query("insert or ignore into machine_labels (machine_id, label) values (?, ?)")
+            sqlx::query("INSERT OR IGNORE INTO machine_labels (machine_id, label) VALUES (?, ?)")
                 .bind(machine.id)
                 .bind(label)
                 .execute(&mut *tx)
@@ -96,7 +97,7 @@ impl MachineStore for SqliteStore {
 
     async fn machine(&self, pool: PoolId, uuid: MachineUuid) -> StoreResult<Machine> {
         sqlx::query_as(&format!(
-            "select {MACHINE} from machines m where m.uuid = ? and m.pool_id = ? and m.removed_at is null"
+            "SELECT {MACHINE} FROM machines m WHERE m.uuid = ? AND m.pool_id = ? AND m.removed_at IS NULL"
         ))
         .bind(uuid)
         .bind(pool)
@@ -107,10 +108,11 @@ impl MachineStore for SqliteStore {
 
     async fn machines(&self, pool: PoolId) -> StoreResult<Vec<MachineWithPresence>> {
         let rows = sqlx::query(&format!(
-            "select {MACHINE}, {PRESENCE} from machines m \
-             join machine_presence p on p.machine_id = m.id \
-             where m.pool_id = ? and m.removed_at is null \
-             order by m.name"
+            "SELECT {MACHINE}, {PRESENCE} \
+             FROM machines m \
+             JOIN machine_presence p ON p.machine_id = m.id \
+             WHERE m.pool_id = ? AND m.removed_at IS NULL \
+             ORDER BY m.name"
         ))
         .bind(pool)
         .fetch_all(&self.pool)
@@ -120,7 +122,7 @@ impl MachineStore for SqliteStore {
     }
 
     async fn mesh_ips(&self, pool: PoolId) -> StoreResult<Vec<IpAddress>> {
-        sqlx::query_scalar("select mesh_ip from machines where pool_id = ? and removed_at is null")
+        sqlx::query_scalar("SELECT mesh_ip FROM machines WHERE pool_id = ? AND removed_at IS NULL")
             .bind(pool)
             .fetch_all(&self.pool)
             .await
@@ -129,9 +131,10 @@ impl MachineStore for SqliteStore {
 
     async fn set_status(&self, machine: MachineId, status: MachineStatus, now: Timestamp) -> StoreResult<()> {
         let done = sqlx::query(
-            "update machines set status = ?1, \
-                    joined_at = case when ?1 = 'online' and joined_at is null then ?2 else joined_at end \
-             where id = ?3 and removed_at is null",
+            "UPDATE machines \
+             SET status = ?1, \
+                 joined_at = CASE WHEN ?1 = 'online' AND joined_at IS NULL THEN ?2 ELSE joined_at END \
+             WHERE id = ?3 AND removed_at IS NULL",
         )
         .bind(status)
         .bind(now)
@@ -145,14 +148,14 @@ impl MachineStore for SqliteStore {
     async fn remove_machine(&self, machine: MachineId, now: Timestamp) -> StoreResult<()> {
         let mut tx = self.write_tx().await?;
         let done =
-            sqlx::query("update machines set status = 'removed', removed_at = ? where id = ? and removed_at is null")
+            sqlx::query("UPDATE machines SET status = 'removed', removed_at = ? WHERE id = ? AND removed_at IS NULL")
                 .bind(now)
                 .bind(machine)
                 .execute(&mut *tx)
                 .await
                 .map_err(db)?;
         one_row(done.rows_affected())?;
-        sqlx::query("update pools set hub_machine_id = null where hub_machine_id = ?")
+        sqlx::query("UPDATE pools SET hub_machine_id = NULL WHERE hub_machine_id = ?")
             .bind(machine)
             .execute(&mut *tx)
             .await
@@ -162,9 +165,10 @@ impl MachineStore for SqliteStore {
 
     async fn record_presence(&self, machine: MachineId, update: PresenceUpdate, now: Timestamp) -> StoreResult<()> {
         let done = sqlx::query(
-            "update machine_presence set wg_endpoint = ?, public_ip = ?, behind_nat = ?, \
-                    last_handshake_at = ?, last_seen_at = ?, updated_at = ? \
-             where machine_id = ?",
+            "UPDATE machine_presence \
+             SET wg_endpoint = ?, public_ip = ?, behind_nat = ?, last_handshake_at = ?, last_seen_at = ?, \
+                 updated_at = ? \
+             WHERE machine_id = ?",
         )
         .bind(update.wg_endpoint)
         .bind(update.public_ip)
@@ -182,10 +186,11 @@ impl MachineStore for SqliteStore {
     async fn mark_stale_offline(&self, cutoff: Timestamp) -> StoreResult<Vec<(MachineId, PoolId)>> {
         let mut tx = self.write_tx().await?;
         let gone: Vec<(MachineId, PoolId)> = sqlx::query_as(
-            "UPDATE machines SET status = 'offline' \
-             WHERE status = 'online' AND removed_at IS NULL \
-               AND id IN (SELECT machine_id FROM machine_presence \
-                          WHERE last_seen_at IS NULL OR last_seen_at < ?) \
+            "UPDATE machines \
+             SET status = 'offline' \
+             WHERE status = 'online' \
+               AND removed_at IS NULL \
+               AND id IN (SELECT machine_id FROM machine_presence WHERE last_seen_at IS NULL OR last_seen_at < ?) \
              RETURNING id, pool_id",
         )
         .bind(cutoff)
@@ -205,13 +210,14 @@ impl MachineStore for SqliteStore {
 
     async fn save_facts(&self, f: MachineFacts) -> StoreResult<()> {
         sqlx::query(&format!(
-            "insert into machine_facts ({FACTS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
-             on conflict (machine_id) do update set \
-                arch = excluded.arch, os = excluded.os, kernel = excluded.kernel, \
-                agent_version = excluded.agent_version, cpu_cores = excluded.cpu_cores, \
-                memory_bytes = excluded.memory_bytes, disk_bytes = excluded.disk_bytes, \
-                terminal_users = excluded.terminal_users, \
-                reported_at = excluded.reported_at, booted_at = excluded.booted_at"
+            "INSERT INTO machine_facts ({FACTS}) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (machine_id) \
+             DO UPDATE SET arch = excluded.arch, os = excluded.os, kernel = excluded.kernel, \
+                 agent_version = excluded.agent_version, cpu_cores = excluded.cpu_cores, \
+                 memory_bytes = excluded.memory_bytes, disk_bytes = excluded.disk_bytes, \
+                 terminal_users = excluded.terminal_users, reported_at = excluded.reported_at, \
+                 booted_at = excluded.booted_at"
         ))
         .bind(f.machine_id)
         .bind(f.arch)
@@ -231,7 +237,7 @@ impl MachineStore for SqliteStore {
     }
 
     async fn find_machine(&self, uuid: MachineUuid) -> StoreResult<Option<Machine>> {
-        sqlx::query_as(&format!("select {MACHINE} from machines m where m.uuid = ? and m.removed_at is null"))
+        sqlx::query_as(&format!("SELECT {MACHINE} FROM machines m WHERE m.uuid = ? AND m.removed_at IS NULL"))
             .bind(uuid)
             .fetch_optional(&self.pool)
             .await
@@ -241,7 +247,7 @@ impl MachineStore for SqliteStore {
     async fn edit_machine(&self, machine: MachineId, edit: MachineEdit) -> StoreResult<()> {
         let mut tx = self.write_tx().await?;
         let done =
-            sqlx::query("update machines set name = ?, note = ?, location = ? where id = ? and removed_at is null")
+            sqlx::query("UPDATE machines SET name = ?, note = ?, location = ? WHERE id = ? AND removed_at IS NULL")
                 .bind(&edit.name)
                 .bind(&edit.note)
                 .bind(&edit.location)
@@ -250,13 +256,13 @@ impl MachineStore for SqliteStore {
                 .await
                 .map_err(|e| unique(e, &[("machines.name", "name")]))?;
         one_row(done.rows_affected())?;
-        sqlx::query("delete from machine_labels where machine_id = ?")
+        sqlx::query("DELETE FROM machine_labels WHERE machine_id = ?")
             .bind(machine)
             .execute(&mut *tx)
             .await
             .map_err(db)?;
         for label in &edit.labels {
-            sqlx::query("insert or ignore into machine_labels (machine_id, label) values (?, ?)")
+            sqlx::query("INSERT OR IGNORE INTO machine_labels (machine_id, label) VALUES (?, ?)")
                 .bind(machine)
                 .bind(label)
                 .execute(&mut *tx)
@@ -268,10 +274,11 @@ impl MachineStore for SqliteStore {
 
     async fn labels(&self, pool: PoolId) -> StoreResult<Vec<(MachineId, Label)>> {
         sqlx::query_as(
-            "select l.machine_id, l.label from machine_labels l \
-             join machines m on m.id = l.machine_id \
-             where m.pool_id = ? and m.removed_at is null \
-             order by l.machine_id, l.label",
+            "SELECT l.machine_id, l.label \
+             FROM machine_labels l \
+             JOIN machines m ON m.id = l.machine_id \
+             WHERE m.pool_id = ? AND m.removed_at IS NULL \
+             ORDER BY l.machine_id, l.label",
         )
         .bind(pool)
         .fetch_all(&self.pool)
@@ -280,7 +287,7 @@ impl MachineStore for SqliteStore {
     }
 
     async fn set_agent_secret(&self, machine: MachineId, hash: &TokenHash) -> StoreResult<()> {
-        let done = sqlx::query("update machines set agent_secret_hash = ? where id = ? and removed_at is null")
+        let done = sqlx::query("UPDATE machines SET agent_secret_hash = ? WHERE id = ? AND removed_at IS NULL")
             .bind(hash)
             .bind(machine)
             .execute(&self.pool)
@@ -291,7 +298,7 @@ impl MachineStore for SqliteStore {
 
     async fn machine_by_agent_secret(&self, hash: &TokenHash) -> StoreResult<Option<Machine>> {
         sqlx::query_as(&format!(
-            "select {MACHINE} from machines m where m.agent_secret_hash = ? and m.removed_at is null"
+            "SELECT {MACHINE} FROM machines m WHERE m.agent_secret_hash = ? AND m.removed_at IS NULL"
         ))
         .bind(hash)
         .fetch_optional(&self.pool)
@@ -300,7 +307,7 @@ impl MachineStore for SqliteStore {
     }
 
     async fn facts(&self, machine: MachineId) -> StoreResult<Option<MachineFacts>> {
-        sqlx::query_as(&format!("select {FACTS} from machine_facts where machine_id = ?"))
+        sqlx::query_as(&format!("SELECT {FACTS} FROM machine_facts WHERE machine_id = ?"))
             .bind(machine)
             .fetch_optional(&self.pool)
             .await

@@ -51,7 +51,7 @@ async fn pool_full() {
 async fn deleted_pool_takes_no_machines() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
-    db.store.delete_pool(p.id, NOW).await.expect("delete");
+    db.store.delete_pool(p.id, NOW).await.expect("DELETE");
     assert!(matches!(db.store.add_machine(new_machine(p.id, "a", 1), NOW).await, Err(StoreError::NotFound)));
 }
 
@@ -74,7 +74,7 @@ async fn labels_are_saved() {
     new.labels = vec![slug("home"), slug("storage"), slug("home")];
     let m = db.store.add_machine(new, NOW).await.expect("pi");
     let labels: Vec<String> =
-        sqlx::query_scalar("select label from machine_labels where machine_id = ? order by label")
+        sqlx::query_scalar("SELECT label FROM machine_labels WHERE machine_id = ? ORDER BY label")
             .bind(m.id)
             .fetch_all(&db.pool)
             .await
@@ -138,7 +138,7 @@ async fn facts_upsert() {
     };
     db.store.save_facts(facts.clone()).await.expect("save");
     facts.os = Some("Debian 13".into());
-    db.store.save_facts(facts.clone()).await.expect("update");
+    db.store.save_facts(facts.clone()).await.expect("UPDATE");
     assert_eq!(db.store.facts(m.id).await.expect("facts"), Some(facts));
 }
 

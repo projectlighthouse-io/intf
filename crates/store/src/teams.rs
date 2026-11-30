@@ -8,7 +8,7 @@ use crate::{SqliteStore, db};
 
 impl TeamStore for SqliteStore {
     async fn mesh_range(&self, team: TeamId) -> StoreResult<Cidr> {
-        sqlx::query_scalar("select mesh_range from teams where id = ?")
+        sqlx::query_scalar("SELECT mesh_range FROM teams WHERE id = ?")
             .bind(team)
             .fetch_one(&self.pool)
             .await

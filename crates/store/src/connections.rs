@@ -17,8 +17,9 @@ impl AgentConnectionStore for SqliteStore {
         now: Timestamp,
     ) -> StoreResult<AgentConnectionId> {
         sqlx::query_scalar(
-            "insert into agent_connections (machine_id, agent_version, remote_addr, connected_at) \
-             values (?, ?, ?, ?) returning id",
+            "INSERT INTO agent_connections (machine_id, agent_version, remote_addr, connected_at) \
+             VALUES (?, ?, ?, ?) \
+             RETURNING id",
         )
         .bind(machine)
         .bind(agent_version)
@@ -37,8 +38,9 @@ impl AgentConnectionStore for SqliteStore {
         now: Timestamp,
     ) -> StoreResult<()> {
         let done = sqlx::query(
-            "update agent_connections set disconnected_at = ?, disconnect_reason = ? \
-             where id = ? and disconnected_at is null",
+            "UPDATE agent_connections \
+             SET disconnected_at = ?, disconnect_reason = ? \
+             WHERE id = ? AND disconnected_at IS NULL",
         )
         .bind(now)
         .bind(reason)
@@ -51,8 +53,9 @@ impl AgentConnectionStore for SqliteStore {
 
     async fn close_all_connections(&self, now: Timestamp) -> StoreResult<u64> {
         let done = sqlx::query(
-            "update agent_connections set disconnected_at = ?, disconnect_reason = 'server_restart' \
-             where disconnected_at is null",
+            "UPDATE agent_connections \
+             SET disconnected_at = ?, disconnect_reason = 'server_restart' \
+             WHERE disconnected_at IS NULL",
         )
         .bind(now)
         .execute(&self.pool)

@@ -17,13 +17,13 @@ impl PoolStore for SqliteStore {
     async fn create_pool(&self, new: NewPool, now: Timestamp) -> StoreResult<Pool> {
         let mut tx = self.write_tx().await?;
 
-        let range: Cidr = sqlx::query_scalar("select mesh_range from teams where id = ?")
+        let range: Cidr = sqlx::query_scalar("SELECT mesh_range FROM teams WHERE id = ?")
             .bind(new.team_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(db)?;
         let taken: Vec<Cidr> =
-            sqlx::query_scalar("select mesh_cidr from pools where team_id = ? and deleted_at is null")
+            sqlx::query_scalar("SELECT mesh_cidr FROM pools WHERE team_id = ? AND deleted_at IS NULL")
                 .bind(new.team_id)
                 .fetch_all(&mut *tx)
                 .await
@@ -40,8 +40,9 @@ impl PoolStore for SqliteStore {
         };
 
         let pool = sqlx::query_as::<_, Pool>(&format!(
-            "insert into pools (uuid, team_id, name, slug, description, mesh_cidr, created_at) \
-             values (?, ?, ?, ?, ?, ?, ?) returning {POOL}"
+            "INSERT INTO pools (uuid, team_id, name, slug, description, mesh_cidr, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?) \
+             RETURNING {POOL}"
         ))
         .bind(PoolUuid::new())
         .bind(new.team_id)
@@ -59,7 +60,7 @@ impl PoolStore for SqliteStore {
     }
 
     async fn pool(&self, team: TeamId, uuid: PoolUuid) -> StoreResult<Pool> {
-        sqlx::query_as(&format!("select {POOL} from pools where uuid = ? and team_id = ? and deleted_at is null"))
+        sqlx::query_as(&format!("SELECT {POOL} FROM pools WHERE uuid = ? AND team_id = ? AND deleted_at IS NULL"))
             .bind(uuid)
             .bind(team)
             .fetch_one(&self.pool)
@@ -69,14 +70,13 @@ impl PoolStore for SqliteStore {
 
     async fn pools(&self, team: TeamId) -> StoreResult<Vec<PoolSummary>> {
         sqlx::query_as(
-            "select p.uuid, p.name, p.mesh_cidr, \
-                    count(m.id) as machine_count, \
-                    count(case when m.status = 'offline' then 1 end) as offline_count \
-             from pools p \
-             left join machines m on m.pool_id = p.id and m.removed_at is null \
-             where p.team_id = ? and p.deleted_at is null \
-             group by p.id \
-             order by p.name, p.id",
+            "SELECT p.uuid, p.name, p.mesh_cidr, COUNT(m.id) AS machine_count, COUNT(CASE WHEN m.status = 'offline' THEN 1 END) AS offline_count \
+             FROM pools p \
+             LEFT \
+             JOIN machines m ON m.pool_id = p.id AND m.removed_at IS NULL \
+             WHERE p.team_id = ? AND p.deleted_at IS NULL \
+             GROUP BY p.id \
+             ORDER BY p.name, p.id",
         )
         .bind(team)
         .fetch_all(&self.pool)
@@ -85,7 +85,7 @@ impl PoolStore for SqliteStore {
     }
 
     async fn pool_by_id(&self, pool: PoolId) -> StoreResult<Option<Pool>> {
-        sqlx::query_as(&format!("select {POOL} from pools where id = ? and deleted_at is null"))
+        sqlx::query_as(&format!("SELECT {POOL} FROM pools WHERE id = ? AND deleted_at IS NULL"))
             .bind(pool)
             .fetch_optional(&self.pool)
             .await
@@ -93,7 +93,7 @@ impl PoolStore for SqliteStore {
     }
 
     async fn find_pool(&self, uuid: PoolUuid) -> StoreResult<Option<Pool>> {
-        sqlx::query_as(&format!("select {POOL} from pools where uuid = ? and deleted_at is null"))
+        sqlx::query_as(&format!("SELECT {POOL} FROM pools WHERE uuid = ? AND deleted_at IS NULL"))
             .bind(uuid)
             .fetch_optional(&self.pool)
             .await
@@ -102,8 +102,9 @@ impl PoolStore for SqliteStore {
 
     async fn update_pool(&self, pool: PoolId, s: PoolSettings) -> StoreResult<()> {
         let done = sqlx::query(
-            "update pools set name = ?, slug = ?, description = ?, wg_port = ?, keepalive_secs = ? \
-             where id = ? and deleted_at is null",
+            "UPDATE pools \
+             SET name = ?, slug = ?, description = ?, wg_port = ?, keepalive_secs = ? \
+             WHERE id = ? AND deleted_at IS NULL",
         )
         .bind(s.name)
         .bind(s.slug)
@@ -120,7 +121,7 @@ impl PoolStore for SqliteStore {
     async fn delete_pool(&self, pool: PoolId, now: Timestamp) -> StoreResult<()> {
         let mut tx = self.write_tx().await?;
         let machines: i64 =
-            sqlx::query_scalar("select count(*) from machines where pool_id = ? and removed_at is null")
+            sqlx::query_scalar("SELECT COUNT(*) FROM machines WHERE pool_id = ? AND removed_at IS NULL")
                 .bind(pool)
                 .fetch_one(&mut *tx)
                 .await
@@ -128,7 +129,7 @@ impl PoolStore for SqliteStore {
         if machines > 0 {
             return Err(StoreError::InUse("pool has machines"));
         }
-        let done = sqlx::query("update pools set deleted_at = ? where id = ? and deleted_at is null")
+        let done = sqlx::query("UPDATE pools SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL")
             .bind(now)
             .bind(pool)
             .execute(&mut *tx)
@@ -140,9 +141,11 @@ impl PoolStore for SqliteStore {
 
     async fn set_hub(&self, pool: PoolId, machine: Option<MachineId>) -> StoreResult<()> {
         let done = sqlx::query(
-            "update pools set hub_machine_id = ?1 \
-             where id = ?2 and deleted_at is null \
-               and (?1 is null or exists (select 1 from machines where id = ?1 and pool_id = ?2 and removed_at is null))",
+            "UPDATE pools \
+             SET hub_machine_id = ?1 \
+             WHERE id = ?2 \
+               AND deleted_at IS NULL \
+               AND (?1 IS NULL OR EXISTS (SELECT 1 FROM machines WHERE id = ?1 AND pool_id = ?2 AND removed_at IS NULL))",
         )
         .bind(machine)
         .bind(pool)

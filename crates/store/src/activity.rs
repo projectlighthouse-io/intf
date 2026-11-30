@@ -46,9 +46,9 @@ impl ActivityStore for SqliteStore {
         };
         let (action, data) = e.activity.to_columns().map_err(|err| StoreError::Corrupt(err.to_string()))?;
         let row = sqlx::query(&format!(
-            "insert into activity_events \
-                (uuid, team_id, pool_id, machine_id, actor_kind, actor_user_id, action, data, ip, created_at) \
-             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning {EVENT}"
+            "INSERT INTO activity_events (uuid, team_id, pool_id, machine_id, actor_kind, actor_user_id, action, data, ip, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             RETURNING {EVENT}"
         ))
         .bind(ActivityEventUuid::new())
         .bind(e.team_id)
@@ -74,11 +74,12 @@ impl ActivityStore for SqliteStore {
     ) -> StoreResult<Vec<ActivityEvent>> {
         let rows = sqlx::query(&format!(
             // The pool's events, and its team's own (sign-ins, two-factor, tokens), which have no pool.
-            "SELECT {EVENT} FROM activity_events \
-             WHERE (pool_id = ?1 \
-                    OR (pool_id IS NULL AND team_id = (SELECT team_id FROM pools WHERE id = ?1))) \
+            "SELECT {EVENT} \
+             FROM activity_events \
+             WHERE (pool_id = ?1 OR (pool_id IS NULL AND team_id = (SELECT team_id FROM pools WHERE id = ?1))) \
                AND (?2 IS NULL OR id < ?2) \
-             ORDER BY id DESC LIMIT ?3"
+             ORDER BY id DESC \
+             LIMIT ?3"
         ))
         .bind(pool)
         .bind(before)
@@ -90,7 +91,7 @@ impl ActivityStore for SqliteStore {
     }
 
     async fn activity_event(&self, uuid: ActivityEventUuid) -> StoreResult<Option<ActivityEvent>> {
-        let row = sqlx::query(&format!("select {EVENT} from activity_events where uuid = ?"))
+        let row = sqlx::query(&format!("SELECT {EVENT} FROM activity_events WHERE uuid = ?"))
             .bind(uuid)
             .fetch_optional(&self.pool)
             .await
@@ -105,9 +106,11 @@ impl ActivityStore for SqliteStore {
         limit: u32,
     ) -> StoreResult<Vec<ActivityEvent>> {
         let rows = sqlx::query(&format!(
-            "select {EVENT} from activity_events \
-             where team_id = ?1 and (?2 is null or id < ?2) \
-             order by id desc limit ?3"
+            "SELECT {EVENT} \
+             FROM activity_events \
+             WHERE team_id = ?1 AND (?2 IS NULL OR id < ?2) \
+             ORDER BY id DESC \
+             LIMIT ?3"
         ))
         .bind(team)
         .bind(before)

@@ -26,7 +26,7 @@ async fn pools_get_consecutive_slices_of_the_team_range() {
 async fn a_deleted_pool_frees_its_slice_and_slug() {
     let db = memory().await;
     let a = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("a");
-    db.store.delete_pool(a.id, NOW).await.expect("delete");
+    db.store.delete_pool(a.id, NOW).await.expect("DELETE");
 
     let again = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("same slug again");
     assert_eq!(again.mesh_cidr, a.mesh_cidr);
@@ -56,7 +56,7 @@ async fn another_teams_pool_is_not_found() {
 #[tokio::test]
 async fn range_full() {
     let db = memory().await;
-    sqlx::query("update teams set mesh_range = '10.80.0.0/23' where id = ?")
+    sqlx::query("UPDATE teams SET mesh_range = '10.80.0.0/23' WHERE id = ?")
         .bind(db.team)
         .execute(&db.pool)
         .await
@@ -85,7 +85,7 @@ async fn rename_and_delete_rules() {
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     db.store.create_pool(new_pool(db.team, "cloud"), NOW).await.expect("cloud");
 
-    db.store.update_pool(p.id, settings("lab")).await.expect("update");
+    db.store.update_pool(p.id, settings("lab")).await.expect("UPDATE");
     let updated = db.store.pool(db.team, p.uuid).await.expect("pool");
     assert_eq!((updated.slug.as_str(), updated.wg_port.0, updated.keepalive_secs.0), ("lab", 51821, 15));
     assert!(matches!(db.store.update_pool(p.id, settings("cloud")).await, Err(StoreError::Taken("slug"))));
@@ -134,6 +134,6 @@ async fn find_pool_ignores_deleted() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     assert!(db.store.find_pool(p.uuid).await.expect("find").is_some());
-    db.store.delete_pool(p.id, NOW).await.expect("delete");
+    db.store.delete_pool(p.id, NOW).await.expect("DELETE");
     assert!(db.store.find_pool(p.uuid).await.expect("find").is_none());
 }

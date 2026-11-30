@@ -68,7 +68,7 @@ async fn deleted_pool_token_is_invalid() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     let t = db.store.create_join_token(token(p.id, db.user, JoinTokenKind::Reusable, 5, 1), NOW).await.expect("t");
-    db.store.delete_pool(p.id, NOW).await.expect("delete");
+    db.store.delete_pool(p.id, NOW).await.expect("DELETE");
     assert_eq!(code(db.store.use_join_token(&t.token_hash, NOW).await.expect("db")), Some(JoinErrorCode::TokenInvalid));
 }
 
@@ -126,12 +126,12 @@ async fn attempts_track_steps_and_errors() {
     steps[0].status = StepStatus::Done;
     steps[1].status = StepStatus::Failed;
     let error = JoinError { step: JoinStep::Keys, at: NOW, kind: JoinErrorKind::TimedOut { after: Secs(30) } };
-    db.store.update_attempt(a.id, Some(m.id), &steps, Some(&error)).await.expect("update");
+    db.store.update_attempt(a.id, Some(m.id), &steps, Some(&error)).await.expect("UPDATE");
     // A later update without a machine keeps the one already set.
-    db.store.update_attempt(a.id, None, &steps, Some(&error)).await.expect("update again");
+    db.store.update_attempt(a.id, None, &steps, Some(&error)).await.expect("UPDATE again");
 
     let (machine_id, steps_json, error_json): (Option<i64>, String, String) =
-        sqlx::query_as("select machine_id, steps, last_error from join_attempts where id = ?")
+        sqlx::query_as("SELECT machine_id, steps, last_error FROM join_attempts WHERE id = ?")
             .bind(a.id)
             .fetch_one(&db.pool)
             .await
@@ -161,7 +161,7 @@ async fn find_without_spending_and_stalled_attempts() {
         s.status = StepStatus::Done;
     }
     steps[4].status = StepStatus::Running;
-    db.store.update_attempt(a.id, Some(m.id), &steps, None).await.expect("update");
+    db.store.update_attempt(a.id, Some(m.id), &steps, None).await.expect("UPDATE");
 
     assert_eq!(db.store.latest_attempt(m.id).await.expect("db").map(|x| x.id), Some(a.id));
     assert!(db.store.stalled_attempts(NOW).await.expect("db").is_empty(), "not before the cutoff");

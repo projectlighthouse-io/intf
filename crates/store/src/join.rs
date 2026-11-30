@@ -23,9 +23,9 @@ impl JoinTokenStore for SqliteStore {
             JoinTokenKind::Reusable => new.max_uses,
         };
         sqlx::query_as(&format!(
-            "insert into join_tokens \
-                (uuid, pool_id, name, prefix, token_hash, kind, max_uses, default_labels, expires_at, created_by, created_at) \
-             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning {TOKEN}"
+            "INSERT INTO join_tokens (uuid, pool_id, name, prefix, token_hash, kind, max_uses, default_labels, expires_at, created_by, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             RETURNING {TOKEN}"
         ))
         .bind(JoinTokenUuid::new())
         .bind(new.pool_id)
@@ -45,8 +45,9 @@ impl JoinTokenStore for SqliteStore {
 
     async fn find_join_token(&self, hash: &TokenHash) -> StoreResult<Option<JoinToken>> {
         sqlx::query_as(&format!(
-            "select {TOKEN} from join_tokens \
-             where token_hash = ? and pool_id in (select id from pools where deleted_at is null)"
+            "SELECT {TOKEN} \
+             FROM join_tokens \
+             WHERE token_hash = ? AND pool_id IN (SELECT id FROM pools WHERE deleted_at IS NULL)"
         ))
         .bind(hash)
         .fetch_optional(&self.pool)
@@ -55,7 +56,7 @@ impl JoinTokenStore for SqliteStore {
     }
 
     async fn find_join_token_by_uuid(&self, uuid: JoinTokenUuid) -> StoreResult<Option<JoinToken>> {
-        sqlx::query_as(&format!("select {TOKEN} from join_tokens where uuid = ?"))
+        sqlx::query_as(&format!("SELECT {TOKEN} FROM join_tokens WHERE uuid = ?"))
             .bind(uuid)
             .fetch_optional(&self.pool)
             .await
@@ -63,7 +64,7 @@ impl JoinTokenStore for SqliteStore {
     }
 
     async fn set_token_labels(&self, token: JoinTokenId, labels: &[Label]) -> StoreResult<()> {
-        let done = sqlx::query("update join_tokens set default_labels = ? where id = ?")
+        let done = sqlx::query("UPDATE join_tokens SET default_labels = ? WHERE id = ?")
             .bind(Json(labels))
             .bind(token)
             .execute(&self.pool)
@@ -73,7 +74,7 @@ impl JoinTokenStore for SqliteStore {
     }
 
     async fn join_tokens(&self, pool: PoolId) -> StoreResult<Vec<JoinToken>> {
-        sqlx::query_as(&format!("select {TOKEN} from join_tokens where pool_id = ? order by id desc"))
+        sqlx::query_as(&format!("SELECT {TOKEN} FROM join_tokens WHERE pool_id = ? ORDER BY id DESC"))
             .bind(pool)
             .fetch_all(&self.pool)
             .await
@@ -84,10 +85,14 @@ impl JoinTokenStore for SqliteStore {
         // One statement checks and spends, so two agents racing for the last use can't
         // both win. A deleted pool's tokens never work.
         let spent: Option<JoinToken> = sqlx::query_as(&format!(
-            "update join_tokens set use_count = use_count + 1 \
-             where token_hash = ? and revoked_at is null and expires_at > ? and use_count < max_uses \
-               and pool_id in (select id from pools where deleted_at is null) \
-             returning {TOKEN}"
+            "UPDATE join_tokens \
+             SET use_count = use_count + 1 \
+             WHERE token_hash = ? \
+               AND revoked_at IS NULL \
+               AND expires_at > ? \
+               AND use_count < max_uses \
+               AND pool_id IN (SELECT id FROM pools WHERE deleted_at IS NULL) \
+             RETURNING {TOKEN}"
         ))
         .bind(hash)
         .bind(now)
@@ -100,8 +105,9 @@ impl JoinTokenStore for SqliteStore {
 
         // Refused: find out why, for the join attempt's error.
         let token: Option<JoinToken> = sqlx::query_as(&format!(
-            "select {TOKEN} from join_tokens \
-             where token_hash = ? and pool_id in (select id from pools where deleted_at is null)"
+            "SELECT {TOKEN} \
+             FROM join_tokens \
+             WHERE token_hash = ? AND pool_id IN (SELECT id FROM pools WHERE deleted_at IS NULL)"
         ))
         .bind(hash)
         .fetch_optional(&self.pool)
@@ -120,12 +126,12 @@ impl JoinTokenStore for SqliteStore {
     ) -> StoreResult<Vec<(JoinTokenId, MachineUuid, MachineName, Timestamp)>> {
         // The earliest attempt per token that got as far as a machine.
         sqlx::query_as(
-            "select a.join_token_id, m.uuid, m.name, min(a.created_at) \
-             from join_attempts a \
-             join join_tokens t on t.id = a.join_token_id \
-             join machines m on m.id = a.machine_id \
-             where t.pool_id = ? \
-             group by a.join_token_id",
+            "SELECT a.join_token_id, m.uuid, m.name, MIN(a.created_at) \
+             FROM join_attempts a \
+             JOIN join_tokens t ON t.id = a.join_token_id \
+             JOIN machines m ON m.id = a.machine_id \
+             WHERE t.pool_id = ? \
+             GROUP BY a.join_token_id",
         )
         .bind(pool)
         .fetch_all(&self.pool)
@@ -135,7 +141,7 @@ impl JoinTokenStore for SqliteStore {
 
     async fn revoke_join_token(&self, pool: PoolId, uuid: JoinTokenUuid, now: Timestamp) -> StoreResult<()> {
         let done =
-            sqlx::query("update join_tokens set revoked_at = coalesce(revoked_at, ?) where pool_id = ? and uuid = ?")
+            sqlx::query("UPDATE join_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE pool_id = ? AND uuid = ?")
                 .bind(now)
                 .bind(pool)
                 .bind(uuid)
@@ -154,8 +160,9 @@ impl JoinAttemptStore for SqliteStore {
         now: Timestamp,
     ) -> StoreResult<JoinAttempt> {
         sqlx::query_as(&format!(
-            "insert into join_attempts (uuid, join_token_id, source_ip, steps, created_at) \
-             values (?, ?, ?, ?, ?) returning {ATTEMPT}"
+            "INSERT INTO join_attempts (uuid, join_token_id, source_ip, steps, created_at) \
+             VALUES (?, ?, ?, ?, ?) \
+             RETURNING {ATTEMPT}"
         ))
         .bind(JoinAttemptUuid::new())
         .bind(token)
@@ -168,7 +175,7 @@ impl JoinAttemptStore for SqliteStore {
     }
 
     async fn token_attempt(&self, token: JoinTokenId) -> StoreResult<Option<JoinAttempt>> {
-        sqlx::query_as(&format!("select {ATTEMPT} from join_attempts where join_token_id = ? order by id desc limit 1"))
+        sqlx::query_as(&format!("SELECT {ATTEMPT} FROM join_attempts WHERE join_token_id = ? ORDER BY id DESC LIMIT 1"))
             .bind(token)
             .fetch_optional(&self.pool)
             .await
@@ -176,7 +183,7 @@ impl JoinAttemptStore for SqliteStore {
     }
 
     async fn attempt(&self, uuid: JoinAttemptUuid) -> StoreResult<Option<JoinAttempt>> {
-        sqlx::query_as(&format!("select {ATTEMPT} from join_attempts where uuid = ?"))
+        sqlx::query_as(&format!("SELECT {ATTEMPT} FROM join_attempts WHERE uuid = ?"))
             .bind(uuid)
             .fetch_optional(&self.pool)
             .await
@@ -184,7 +191,7 @@ impl JoinAttemptStore for SqliteStore {
     }
 
     async fn latest_attempt(&self, machine: MachineId) -> StoreResult<Option<JoinAttempt>> {
-        sqlx::query_as(&format!("select {ATTEMPT} from join_attempts where machine_id = ? order by id desc limit 1"))
+        sqlx::query_as(&format!("SELECT {ATTEMPT} FROM join_attempts WHERE machine_id = ? ORDER BY id DESC LIMIT 1"))
             .bind(machine)
             .fetch_optional(&self.pool)
             .await
@@ -194,9 +201,9 @@ impl JoinAttemptStore for SqliteStore {
     async fn stalled_attempts(&self, cutoff: Timestamp) -> StoreResult<Vec<JoinAttempt>> {
         // The handshake is the last step; `running` there means the rest went fine.
         sqlx::query_as(&format!(
-            "select {ATTEMPT} from join_attempts \
-             where last_error is null and created_at < ? \
-               and json_extract(steps, '$[#-1].status') = 'running'"
+            "SELECT {ATTEMPT} \
+             FROM join_attempts \
+             WHERE last_error IS NULL AND created_at < ? AND JSON_EXTRACT(steps, '$[#-1].status') = 'running'"
         ))
         .bind(cutoff)
         .fetch_all(&self.pool)
@@ -212,7 +219,7 @@ impl JoinAttemptStore for SqliteStore {
         error: Option<&JoinError>,
     ) -> StoreResult<()> {
         let done = sqlx::query(
-            "update join_attempts set machine_id = coalesce(?, machine_id), steps = ?, last_error = ? where id = ?",
+            "UPDATE join_attempts SET machine_id = COALESCE(?, machine_id), steps = ?, last_error = ? WHERE id = ?",
         )
         .bind(machine)
         .bind(Json(steps))

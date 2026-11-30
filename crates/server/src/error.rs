@@ -1,44 +1,29 @@
-use std::fmt;
+//! The one app error. Library crates have their own `thiserror` types; everything ends
+//! up here and becomes a response.
 
 use route::{
     Body, IntoResponse,
     http::{Response, StatusCode},
 };
 
-#[derive(Debug)]
+/// Anything that can fail in a handler, command or at startup.
+#[derive(Debug, thiserror::Error)]
 pub enum AppError {
+    /// Bad or missing config. Startup only.
+    #[error("config: {0}")]
     Config(String),
-    Db(sqlx::Error),
-    Routes(route::BuildError),
-}
-
-impl fmt::Display for AppError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Config(msg) => write!(f, "config: {msg}"),
-            Self::Db(e) => write!(f, "database: {e}"),
-            Self::Routes(e) => write!(f, "routes: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for AppError {}
-
-impl From<sqlx::Error> for AppError {
-    fn from(e: sqlx::Error) -> Self {
-        Self::Db(e)
-    }
-}
-
-impl From<route::BuildError> for AppError {
-    fn from(e: route::BuildError) -> Self {
-        Self::Routes(e)
-    }
+    /// A database call failed.
+    #[error("database: {0}")]
+    Db(#[from] sqlx::Error),
+    /// The route table is invalid. Startup only.
+    #[error("routes: {0}")]
+    Routes(#[from] route::BuildError),
 }
 
 impl IntoResponse for AppError {
+    /// The details go to the log, never to the client.
     fn into_response(self) -> Response<Body> {
-        tracing::error!("{self}");
+        tracing::error!(error = %self, "request failed");
         (StatusCode::INTERNAL_SERVER_ERROR, "server error").into_response()
     }
 }

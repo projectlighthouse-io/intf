@@ -17,6 +17,7 @@ route = { workspace = true, features = ["server", "command"] }
 
 clap = { workspace = true }
 serde = { workspace = true }
+thiserror = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

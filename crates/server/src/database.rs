@@ -36,10 +36,28 @@ pub async fn connect(cfg: &DatabaseConfig) -> Result<Db<Primary>, AppError> {
     Ok(Db::from_pool(pool))
 }
 
-/// Run pending migrations from `migrations/` (embedded at build time).
+/// Migrations from `migrations/`, embedded at build time.
+static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
+
+/// Run pending migrations.
 pub async fn migrate(db: &Db<Primary>) -> Result<(), AppError> {
-    sqlx::migrate!("../../migrations").run(db.pool()).await?;
+    MIGRATOR.run(db.pool()).await?;
     Ok(())
+}
+
+/// How many embedded migrations the database hasn't applied yet.
+pub async fn pending(db: &Db<Primary>) -> Result<usize, AppError> {
+    let has_table: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
+    )
+    .fetch_one(db.pool())
+    .await?;
+    let applied: Vec<i64> = if has_table {
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success").fetch_all(db.pool()).await?
+    } else {
+        Vec::new()
+    };
+    Ok(MIGRATOR.iter().filter(|m| !m.migration_type.is_down_migration() && !applied.contains(&m.version)).count())
 }
 
 #[cfg(test)]
@@ -68,6 +86,10 @@ mod tests {
         .await
         .expect("pragmas");
         assert_eq!(row, ("wal".to_owned(), 1, 1234));
+
+        assert!(pending(&db).await.expect("pending") > 0, "a new database has every migration to run");
+        migrate(&db).await.expect("migrate");
+        assert_eq!(pending(&db).await.expect("pending"), 0);
 
         db.pool().close().await;
         std::fs::remove_dir_all(dir).expect("cleanup");

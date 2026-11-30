@@ -22,6 +22,13 @@ pub struct ServeArgs {}
 /// `serve`: listen on `server.addr` and serve the routes until the process stops.
 fn serve(routes: Routes) -> impl AsyncFnOnce(&App, ServeArgs) -> Result<(), AppError> {
     async move |app: &App, _: ServeArgs| {
+        // New code on an old schema fails in odd places (a missing column mid-heartbeat): refuse.
+        let pending = crate::database::pending(&app.db).await?;
+        if pending > 0 {
+            return Err(AppError::Config(format!(
+                "the database is {pending} migration(s) behind this build: run `intf migrate` first"
+            )));
+        }
         let addr = app.cfg.server.addr;
         let listener = tokio::net::TcpListener::bind(addr)
             .await

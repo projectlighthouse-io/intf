@@ -180,6 +180,12 @@ async fn outsiders_get_404_and_members_cannot_manage() {
         )
         .await;
     assert_eq!(res.status, StatusCode::FORBIDDEN);
+
+    // No shell for members, even after confirming the password.
+    let m = add_machine(&t, &pool, "pi", 1, None).await;
+    t.post("/account/confirm-password", json!({ "password": PASSWORD })).await;
+    let open = format!("/pools/{uuid}/machines/{}/terminal", m.uuid.0);
+    assert_eq!(t.visit(&open).await.status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

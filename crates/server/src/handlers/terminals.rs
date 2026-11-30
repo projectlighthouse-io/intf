@@ -53,6 +53,10 @@ pub async fn open(
     user: RecentlyConfirmed<User>,
     Query(q): Query<OpenQuery>,
 ) -> Result<Redirect> {
+    // A shell on the machine: owners and admins only.
+    if !access.pool.role.manages_pools() {
+        return Err(StatusCode::FORBIDDEN.into_response());
+    }
     let who = Subject { ip: Some(ip.0), user: Some(user.id), ..Subject::default() };
     cx.limits.hit(Feature::TerminalOpen, &who).await.map_err(|e| limited("terminal", e))?;
     let allowed =

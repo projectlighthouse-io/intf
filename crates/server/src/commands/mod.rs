@@ -12,6 +12,8 @@ pub fn register(routes: &Routes, sessions: crate::backend::Sessions) -> Commands
         .add("route:list", route::command::list(routes))
         .add("config:show", crate::config::show)
         .add("migrate", migrate)
+        .add("backup", backup)
+        .add("restore", restore)
         .add("session:prune", session::command::prune(sessions))
 }
 
@@ -37,6 +39,7 @@ fn serve(routes: Routes) -> impl AsyncFnOnce(&App, ServeArgs) -> Result<(), AppE
             .map_err(|e| AppError::Config(format!("server.addr {addr}: {e}")))?;
         tracing::info!(%addr, "listening");
         tokio::spawn(crate::agents::watch::run(app.clone()));
+        tokio::spawn(crate::backup::daily(app.clone()));
         let stop = {
             let app = app.clone();
             async move {
@@ -70,6 +73,33 @@ async fn stop_signal() {
     }
     #[cfg(not(unix))]
     let _ = tokio::signal::ctrl_c().await;
+}
+
+/// Arguments for `backup`.
+#[derive(clap::Args)]
+pub struct BackupArgs {}
+
+/// `backup`: copy the SQLite database now, to `backup.dir` and the bucket if set.
+pub async fn backup(app: &App, _: BackupArgs) -> Result<(), AppError> {
+    let file = crate::backup::run(&app.pool, &app.cfg.backup).await?;
+    println!("{}", file.display());
+    Ok(())
+}
+
+/// Arguments for `restore`.
+#[derive(clap::Args)]
+pub struct RestoreArgs {
+    /// The backup file to put back, e.g. storage/backups/intf-20261201T030000Z.db.
+    file: std::path::PathBuf,
+}
+
+/// `restore`: put a backup back as the database. Stop `intf serve` first; it refuses
+/// while the panel holds the database.
+pub async fn restore(app: &App, args: RestoreArgs) -> Result<(), AppError> {
+    app.pool.close().await;
+    let target = crate::backup::restore(&app.cfg.database, &args.file).await?;
+    println!("restored {} to {}", args.file.display(), target.display());
+    Ok(())
 }
 
 /// Arguments for `migrate`.

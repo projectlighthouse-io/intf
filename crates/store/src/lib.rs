@@ -45,6 +45,11 @@ impl Pool {
     pub fn is_postgres(&self) -> bool {
         matches!(self, Self::Postgres(_))
     }
+
+    /// Close every connection, e.g. before replacing a SQLite file.
+    pub async fn close(&self) {
+        run!(self, |p| p.close().await);
+    }
 }
 
 /// All stores, on one pool. Cheap to clone.

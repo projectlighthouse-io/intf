@@ -47,6 +47,23 @@ metrics_retention = "7d"
 # A web terminal nobody typed in for this long is closed.
 terminal_idle = "15m"
 
+[backup]
+# SQLite only: `intf backup` and a daily run inside `intf serve`. Postgres keeps its own.
+dir = "env(INTF_BACKUP_DIR, storage/backups)"
+keep = 7
+# Every day at this time, UTC. Empty turns the daily run off.
+at = "env(INTF_BACKUP_AT, 03:00)"
+
+# Also upload each backup to an S3-compatible bucket (DO Spaces, R2, MinIO, …). Off until
+# BACKUP_S3_BUCKET is set; then the rest are required.
+[backup.s3]
+endpoint = "env(BACKUP_S3_ENDPOINT)"
+region = "env(BACKUP_S3_REGION)"
+bucket = "env(BACKUP_S3_BUCKET)"
+prefix = "env(BACKUP_S3_PREFIX)"
+access_key = "env(BACKUP_S3_ACCESS_KEY)"
+secret_key = "secret_env(BACKUP_S3_SECRET_KEY)"
+
 [session]
 cookie_name = "intf_session"
 lifetime = "14d"

@@ -34,6 +34,9 @@ pub struct Config {
     /// Agent timing: when a machine counts as offline, how long a join waits for its handshake.
     #[serde(default)]
     pub agents: AgentsConfig,
+    /// SQLite backups: where, how many, when, and an optional bucket.
+    #[serde(default)]
+    pub backup: crate::backup::BackupConfig,
     /// Browser sessions: cookie name, lifetime, SameSite. `secure` is ignored: it comes
     /// from `server.secure_cookies`.
     #[serde(default)]
@@ -274,6 +277,7 @@ impl Config {
         if self.mail.queue {
             return Err(AppError::Config("mail.queue: there is no queue worker yet; set it to false".into()));
         }
+        self.backup.check()?;
         crate::rate_limit::check(&self.rate_limits).map_err(AppError::Config)
     }
 }

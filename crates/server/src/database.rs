@@ -63,6 +63,16 @@ async fn sqlite(cfg: &DatabaseConfig) -> Result<sqlx::SqlitePool, AppError> {
 /// Released when dropped or when the process exits (the OS drops the lock).
 pub struct Lock(#[allow(dead_code)] Option<std::fs::File>);
 
+/// The SQLite file `cfg.url` names. An error for in-memory databases.
+pub fn sqlite_file(cfg: &DatabaseConfig) -> Result<std::path::PathBuf, AppError> {
+    let opts = SqliteConnectOptions::from_str(&cfg.url)?;
+    let file = opts.get_filename();
+    if file.as_os_str().is_empty() || file.to_string_lossy().contains(":memory:") {
+        return Err(AppError::Config("database.url: an in-memory database has no file".into()));
+    }
+    Ok(file.to_path_buf())
+}
+
 /// Take the SQLite file's lock (`<file>.lock`), or say who has it. In-memory databases
 /// have nothing to lock.
 pub fn lock(cfg: &DatabaseConfig) -> Result<Lock, AppError> {
@@ -76,6 +86,9 @@ pub fn lock(cfg: &DatabaseConfig) -> Result<Lock, AppError> {
         return Ok(Lock(None));
     }
     let path = std::path::PathBuf::from(format!("{}.lock", file.display()));
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| AppError::Config(format!("database.url: {}: {e}", dir.display())))?;
+    }
     let handle = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

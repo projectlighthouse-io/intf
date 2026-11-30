@@ -5,7 +5,7 @@ use domain::{
     activity::{Activity, Actor},
     join::{JoinError, JoinErrorKind, JoinStep, StepStatus},
     machines::MachineStatus,
-    store::{AgentConnectionStore, JoinAttemptStore, MachineStore, PoolStore, StoreError},
+    store::{AgentConnectionStore, JoinAttemptStore, MachineStore, MetricsStore, PoolStore, StoreError, TerminalStore},
     time::Timestamp,
     types::{Endpoint, Secs},
 };
@@ -14,6 +14,9 @@ use crate::state::App;
 
 /// Run forever. Spawned by `serve`.
 pub async fn run(app: App) {
+    if let Err(e) = app.store.close_all_terminals(Timestamp::now()).await {
+        tracing::error!(error = %e, "closing old terminals");
+    }
     match app.store.close_all_connections(Timestamp::now()).await {
         Ok(0) => {}
         Ok(n) => tracing::info!(connections = n, "closed connections left by the previous run"),
@@ -31,6 +34,10 @@ pub async fn run(app: App) {
 /// One pass. Public for tests.
 pub async fn tick(app: &App, now: Timestamp) -> Result<(), StoreError> {
     let cfg = &app.cfg.agents;
+    let pruned = app.store.prune_metrics(now.minus(cfg.metrics_retention)).await?;
+    if pruned > 0 {
+        tracing::debug!(samples = pruned, "pruned old metrics");
+    }
     for (machine, pool) in app.store.mark_stale_offline(now.minus(cfg.offline_after)).await? {
         let Some(pool) = app.store.pool_by_id(pool).await? else { continue };
         let last = app

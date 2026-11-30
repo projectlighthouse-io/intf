@@ -12,7 +12,7 @@ use domain::{
     ids::PoolUuid,
     join::{JoinAttemptStatus, JoinErrorCode},
     machines::MachineStatus,
-    store::{ActivityStore, JoinAttemptStore, JoinTokenStore, MachineStore, PoolStore},
+    store::{ActivityStore, JoinAttemptStore, JoinTokenStore, MachineStore, MeshLinkStore, PoolStore},
     time::Timestamp,
 };
 use serde_json::json;
@@ -205,4 +205,160 @@ async fn refusals_and_credentials() {
         Err(tokio_tungstenite::tungstenite::Error::Http(res)) => assert_eq!(res.status(), 401),
         other => panic!("expected 401, got {:?}", other.map(|_| ())),
     }
+}
+
+/// A hub and a spoke, both connected and online.
+struct Mesh {
+    s: Setup,
+    hub: domain::machines::Machine,
+    pi: domain::machines::Machine,
+    hub_fake: Fake,
+    _stops: Vec<oneshot::Sender<()>>,
+}
+
+async fn mesh() -> Mesh {
+    let s = Setup::new().await;
+    let token = s.token(5).await;
+    let (hub_host, hub_fake) = fake();
+    let hub_state = agent::join(&s.opts(&token, "droplet", public()), &hub_host).await.expect("hub");
+    hub_fake.handshake(Timestamp::now().secs());
+    let (pi_host, pi_fake) = fake();
+    let pi_state = agent::join(&s.opts(&token, "pi", vec![]), &pi_host).await.expect("pi");
+    pi_fake.handshake(Timestamp::now().secs());
+    let stops = vec![s.run(hub_state, hub_host, public()), s.run(pi_state, pi_host, vec![])];
+    eventually("both online", async || {
+        s.machine("droplet").await.machine.status == MachineStatus::Online
+            && s.machine("pi").await.machine.status == MachineStatus::Online
+    })
+    .await;
+    let hub = s.machine("droplet").await.machine;
+    let pi = s.machine("pi").await.machine;
+    Mesh { s, hub, pi, hub_fake, _stops: stops }
+}
+
+impl Mesh {
+    fn path(&self, m: &domain::machines::Machine) -> String {
+        format!("/pools/{}/machines/{}", self.s.pool.uuid, m.uuid)
+    }
+}
+
+#[tokio::test]
+async fn machine_page_shows_metrics_links_and_peers() {
+    let m = mesh().await;
+    eventually("metrics and a link", async || {
+        let page = m.s.t.visit(&m.path(&m.pi)).await.json();
+        page["props"]["resources"]["cpu"]["pct"] == 12.5
+            && !m.s.t.app.store.links(m.s.pool.id).await.expect("links").is_empty()
+    })
+    .await;
+    let page = m.s.t.visit(&m.path(&m.pi)).await.json();
+    assert_eq!(page["component"], "machines/show");
+    let props = &page["props"];
+    assert_eq!(props["machine"]["hostname"], "pi.home.intf");
+    assert_eq!(props["machine"]["is_hub"], false);
+    assert_eq!(props["machine"]["can_be_hub"], false);
+    assert_eq!(props["peers"][0]["name"], "droplet");
+    assert_eq!(props["peers"][0]["relation"], "connects_out");
+    assert_eq!(props["ping_sources"][0]["label"], "droplet (hub)");
+    assert_eq!(m.s.t.visit(&format!("{}/edit", m.path(&m.pi))).await.json()["props"]["open"], "edit");
+
+    // Another pool's machine path is 404.
+    let other = m.s.t.create_pool(json!({ "name": "other" })).await;
+    let res = m.s.t.visit(&format!("/pools/{other}/machines/{}", m.pi.uuid)).await;
+    assert_eq!(res.status, route::http::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn ping_from_the_hub() {
+    let m = mesh().await;
+    let res = m.s.t.post(&format!("{}/pings", m.path(&m.pi)), json!({ "from": m.hub.uuid.to_string() })).await;
+    assert!(res.status.is_redirection(), "{}", res.text());
+    eventually("ping done", async || {
+        let page = m.s.t.visit(&m.path(&m.pi)).await.json();
+        page["props"]["ping"]["running"] == false
+    })
+    .await;
+    let ping = m.s.t.visit(&m.path(&m.pi)).await.json()["props"]["ping"].clone();
+    assert_eq!(ping["from"], "droplet");
+    assert_eq!(ping["replies"].as_array().map(Vec::len), Some(4));
+    let links = m.s.t.app.store.links(m.s.pool.id).await.expect("links");
+    assert!(links[0].latency_ms.is_some(), "the ping measured the link");
+
+    let res = m.s.t.post_json(&format!("{}/pings", m.path(&m.pi)), json!({ "from": m.pi.uuid.to_string() })).await;
+    assert_eq!(res.status, route::http::StatusCode::UNPROCESSABLE_ENTITY, "not from itself");
+}
+
+#[tokio::test]
+async fn edit_and_remove_a_machine() {
+    let m = mesh().await;
+    let path = m.path(&m.pi);
+    let res = m.s.t.request_json("PATCH", &path, json!({ "name": "pi", "labels": [], "is_hub": true })).await;
+    assert_eq!(res.status, route::http::StatusCode::UNPROCESSABLE_ENTITY, "behind NAT can't be hub");
+    let res = m.s.t.request("PATCH", &path, Some(json!({ "name": "pi-4", "labels": ["home"], "note": "attic" }))).await;
+    assert!(res.status.is_redirection(), "{}", res.text());
+    let page = m.s.t.visit(&path).await.json();
+    assert_eq!(
+        (page["props"]["machine"]["name"].as_str(), page["props"]["machine"]["labels"][0].as_str()),
+        (Some("pi-4"), Some("home"))
+    );
+
+    let res = m.s.t.request("DELETE", &path, None).await;
+    assert!(res.status.is_redirection());
+    assert_eq!(m.s.t.visit(&path).await.status, route::http::StatusCode::NOT_FOUND);
+    eventually("hub forgets the pi", async || m.hub_fake.applied().last().is_some_and(|c| c.peers.is_empty())).await;
+    let log = m.s.t.app.store.activity(m.s.pool.team_id, None, 50).await.expect("log");
+    assert!(log.iter().any(|e| e.activity == Activity::MachineRemoved));
+}
+
+#[tokio::test]
+async fn terminal_end_to_end() {
+    let m = mesh().await;
+    let t = &m.s.t;
+    let open = format!("{}/terminal", m.path(&m.hub));
+
+    // Sudo mode first.
+    assert_ne!(t.visit(&open).await.location().map(str::to_owned), None);
+    assert!(!t.visit(&open).await.location().unwrap_or_default().contains("/terminal/"), "not without confirming");
+    t.post("/account/confirm-password", json!({ "password": common::PASSWORD })).await;
+    let res = t.request_json("GET", &format!("{open}?user=root"), json!({})).await;
+    assert_eq!(res.status, route::http::StatusCode::UNPROCESSABLE_ENTITY, "root isn't on the allowlist");
+    let to = t.visit(&open).await.location().expect("session").to_owned();
+    assert!(to.starts_with(&format!("{open}/")), "{to}");
+
+    let page = t.visit(&to).await.json();
+    assert_eq!(page["props"]["current"]["unix_user"], "sam");
+    let ws_url = page["props"]["current"]["ws_url"].as_str().expect("ws url").to_owned();
+    assert!(ws_url.starts_with("ws://localhost:3000/pools/"), "{ws_url}");
+
+    // The browser's socket: same server, real address; Origin must be the panel.
+    let local = ws_url.replace("ws://localhost:3000", &m.s.server.replace("http://", "ws://"));
+    let request = |origin: &str| {
+        let mut req = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(local.as_str())
+            .expect("req");
+        req.headers_mut().insert("cookie", t.cookie_header().parse().expect("cookie"));
+        req.headers_mut().insert("origin", origin.parse().expect("origin"));
+        req
+    };
+    match tokio_tungstenite::connect_async(request("http://evil.example")).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(res)) => assert_eq!(res.status(), 403),
+        other => panic!("expected 403, got {:?}", other.map(|_| ())),
+    }
+    let (mut ws, _) = tokio_tungstenite::connect_async(request("http://localhost:3000")).await.expect("socket");
+    use futures_util::{SinkExt, StreamExt};
+    let mut seen = Vec::new();
+    ws.send(tokio_tungstenite::tungstenite::Message::text(r#"{"type":"input","data":"hello"}"#)).await.expect("send");
+    while !String::from_utf8_lossy(&seen).contains("hello") {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("output in time") {
+            Some(Ok(msg)) => seen.extend_from_slice(&msg.into_data()),
+            other => panic!("socket ended: {other:?}"),
+        }
+    }
+    assert!(String::from_utf8_lossy(&seen).starts_with("fake shell"));
+
+    // Closing ends the session.
+    let res = t.request("DELETE", &to, None).await;
+    assert!(res.status.is_redirection());
+    let uuid: domain::ids::TerminalSessionUuid = to.rsplit('/').next().expect("uuid").parse().expect("uuid");
+    let s = domain::store::TerminalStore::terminal(&t.app.store, uuid).await.expect("db").expect("session");
+    assert!(s.ended_at.is_some());
 }

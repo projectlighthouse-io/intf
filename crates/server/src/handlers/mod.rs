@@ -8,10 +8,12 @@ pub mod account;
 pub mod accounts;
 pub mod api_tokens;
 pub mod join_tokens;
+pub mod machines;
 pub mod passkeys;
 pub mod pools;
 pub mod social;
 pub mod teams;
+pub mod terminals;
 pub mod two_factor;
 
 use auth::Auth;

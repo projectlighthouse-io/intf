@@ -27,13 +27,31 @@ struct Conn {
     tx: mpsc::Sender<proto::ServerMessage>,
 }
 
-/// Every connected agent, by machine. Cheap to clone.
-// ponytail: in-process map, so one server process. A shared bus (Redis, Postgres NOTIFY)
+/// A ping waiting for its result.
+pub struct PendingPing {
+    /// The run to finish.
+    pub run: domain::ids::PingRunId,
+    /// The link it measures, for its latency.
+    pub pair: Option<domain::mesh::MachinePair>,
+}
+
+/// What a terminal's browser socket gets from the agent.
+pub enum TerminalEvent {
+    /// Output bytes.
+    Output(Vec<u8>),
+    /// The shell ended.
+    Closed(String),
+}
+
+/// Every connected agent, by machine, and what is waiting on them. Cheap to clone.
+// ponytail: in-process maps, so one server process. A shared bus (Redis, Postgres NOTIFY)
 // if intf ever runs several.
 #[derive(Clone, Default)]
 pub struct Agents {
     conns: Arc<Mutex<HashMap<MachineId, Conn>>>,
     next: Arc<std::sync::atomic::AtomicU64>,
+    pings: Arc<Mutex<HashMap<u64, PendingPing>>>,
+    terminals: Arc<Mutex<HashMap<uuid::Uuid, mpsc::Sender<TerminalEvent>>>>,
 }
 
 impl Agents {
@@ -72,6 +90,38 @@ impl Agents {
         {
             tracing::warn!(machine = machine.0, "agent too slow; dropping its connection");
             conns.remove(&machine);
+        }
+    }
+
+    /// Remember a ping sent to an agent; returns the id to send with it.
+    pub fn expect_ping(&self, pending: PendingPing) -> u64 {
+        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.pings.lock().unwrap_or_else(PoisonError::into_inner).insert(id, pending);
+        id
+    }
+
+    /// The ping `id` answers, if one is waiting.
+    pub fn take_ping(&self, id: u64) -> Option<PendingPing> {
+        self.pings.lock().unwrap_or_else(PoisonError::into_inner).remove(&id)
+    }
+
+    /// Route a terminal's output to `tx` (its browser socket).
+    pub fn attach_terminal(&self, session: uuid::Uuid, tx: mpsc::Sender<TerminalEvent>) {
+        self.terminals.lock().unwrap_or_else(PoisonError::into_inner).insert(session, tx);
+    }
+
+    /// Stop routing a terminal.
+    pub fn detach_terminal(&self, session: uuid::Uuid) {
+        self.terminals.lock().unwrap_or_else(PoisonError::into_inner).remove(&session);
+    }
+
+    /// Hand an agent's terminal event to the browser socket, if one is attached.
+    pub fn terminal_event(&self, session: uuid::Uuid, event: TerminalEvent) {
+        let tx = self.terminals.lock().unwrap_or_else(PoisonError::into_inner).get(&session).cloned();
+        if let Some(tx) = tx
+            && tx.try_send(event).is_err()
+        {
+            tracing::warn!(%session, "terminal browser too slow; output dropped");
         }
     }
 

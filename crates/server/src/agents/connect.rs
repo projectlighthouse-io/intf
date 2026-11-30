@@ -3,11 +3,12 @@
 
 use std::sync::Arc;
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use domain::{
     activity::{Activity, Actor},
     machines::{Machine, MachineStatus, PresenceUpdate},
     mesh::DisconnectReason,
-    store::{AgentConnectionStore, JoinAttemptStore, MachineStore, PoolStore},
+    store::{AgentConnectionStore, JoinAttemptStore, MachineStore, MeshLinkStore, MetricsStore, PingStore, PoolStore},
     time::Timestamp,
     types::IpAddress,
 };
@@ -121,19 +122,91 @@ async fn send(socket: &mut WebSocket, msg: &proto::ServerMessage) -> Result<(), 
 async fn handle(app: &App, ip: ClientIp, machine: &Machine, msg: proto::AgentMessage) {
     let now = Timestamp::now();
     match msg {
-        proto::AgentMessage::PingResult { .. }
-        | proto::AgentMessage::TerminalOutput { .. }
-        | proto::AgentMessage::TerminalClosed { .. } => {}
-        proto::AgentMessage::Hello { facts, agent_version, .. } => {
-            let facts = super::join::from_proto(machine, &facts, &agent_version, now);
+        proto::AgentMessage::PingResult { id, replies } => ping_result(app, id, &replies).await,
+        proto::AgentMessage::TerminalOutput { session, data } => match STANDARD.decode(data) {
+            Ok(bytes) => app.agents.terminal_event(session, super::TerminalEvent::Output(bytes)),
+            Err(_) => tracing::warn!(%session, "terminal output isn't base64"),
+        },
+        proto::AgentMessage::TerminalClosed { session, reason } => {
+            app.agents.terminal_event(session, super::TerminalEvent::Closed(reason));
+        }
+        proto::AgentMessage::Hello { facts, agent_version, terminal_users, .. } => {
+            let mut facts = super::join::from_proto(machine, &facts, &agent_version, now);
+            facts.terminal_users = sqlx::types::Json(terminal_users);
             if let Err(e) = app.store.save_facts(facts).await {
                 tracing::error!(error = %e, "saving facts");
             }
         }
-        proto::AgentMessage::Heartbeat { peers, addresses, .. } => {
+        proto::AgentMessage::Heartbeat { peers, addresses, metrics } => {
             heartbeat(app, ip, machine, &peers, &addresses, now).await;
+            if let Some(m) = metrics {
+                record_metrics(app, machine, &m, now).await;
+            }
         }
     }
+}
+
+/// A ping came back: finish its run; a link's latency is the mean round trip.
+async fn ping_result(app: &App, id: u64, replies: &[Option<f64>]) {
+    let Some(pending) = app.agents.take_ping(id) else { return };
+    if let Err(e) = app.store.finish_ping(pending.run, replies).await {
+        tracing::error!(error = %e, "finishing a ping");
+    }
+    let got: Vec<f64> = replies.iter().flatten().copied().collect();
+    if let (Some(pair), false) = (pending.pair, got.is_empty()) {
+        #[allow(clippy::cast_precision_loss)] // at most 10 packets
+        let mean = got.iter().sum::<f64>() / got.len() as f64;
+        if let Err(e) = app.store.set_latency(pair, domain::types::Millis(mean)).await {
+            tracing::error!(error = %e, "link latency");
+        }
+    }
+}
+
+/// One health sample per heartbeat (at most one per second).
+async fn record_metrics(app: &App, machine: &Machine, m: &proto::Metrics, now: Timestamp) {
+    let bytes = |b: Option<u64>| b.and_then(|b| i64::try_from(b).ok()).map(domain::types::Bytes);
+    let sample = domain::mesh::MachineMetric {
+        machine_id: machine.id,
+        recorded_at: now,
+        cpu_pct: m.cpu_pct.map(|c| c.clamp(0.0, 100.0)),
+        load_1m: m.load_1m.filter(|l| *l >= 0.0),
+        mem_used_bytes: bytes(m.mem_used_bytes),
+        disk_used_bytes: bytes(m.disk_used_bytes),
+        temp_c: m.temp_c,
+    };
+    if let Err(e) = app.store.record_metric(sample).await {
+        tracing::error!(error = %e, "recording metrics");
+    }
+}
+
+/// The hub's view of each spoke becomes that link's state.
+async fn record_links(
+    app: &App,
+    pool: &domain::pools::Pool,
+    hub: &Machine,
+    peers: &[proto::PeerStatus],
+    now: Timestamp,
+) -> Result<(), domain::store::StoreError> {
+    let machines = app.store.machines(pool.id).await?;
+    for p in peers {
+        let Some(spoke) = machines.iter().find(|m| m.machine.wg_public_key.to_string() == p.public_key) else {
+            continue;
+        };
+        let Some(pair) = domain::mesh::MachinePair::new(hub.id, spoke.machine.id) else { continue };
+        let bytes = |b: u64| domain::types::Bytes(i64::try_from(b).unwrap_or(i64::MAX));
+        app.store
+            .upsert_link(
+                pool.id,
+                pair,
+                domain::mesh::LinkPath::Direct,
+                p.last_handshake.map(Timestamp),
+                bytes(p.rx_bytes),
+                bytes(p.tx_bytes),
+                now,
+            )
+            .await?;
+    }
+    Ok(())
 }
 
 /// Presence (one narrow write), and the status changes a heartbeat implies.
@@ -158,6 +231,9 @@ async fn heartbeat(
         app.store.record_presence(machine.id, update, now).await?;
 
         let is_hub = pool.hub_machine_id == Some(machine.id);
+        if is_hub {
+            record_links(app, &pool, machine, peers, now).await?;
+        }
         // The others reach the hub at its public address: tell them when it moves.
         if is_hub && before.is_some_and(|p| p.public_ip != public_ip) {
             super::push_pool(app, pool.id).await;

@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod api_tokens;
+pub mod machines;
 pub mod passkeys;
 pub mod pools;
 pub mod teams;

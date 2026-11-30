@@ -153,6 +153,11 @@ impl TestApp {
         self.cookies.lock().expect("lock").clear();
     }
 
+    /// Every cookie, as a `Cookie` header value.
+    pub fn cookie_header(&self) -> String {
+        self.cookies.lock().expect("lock").iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ")
+    }
+
     pub fn cookie(&self, name: &str) -> Option<String> {
         self.cookies.lock().expect("lock").get(name).cloned()
     }

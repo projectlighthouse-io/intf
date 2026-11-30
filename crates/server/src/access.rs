@@ -170,3 +170,47 @@ impl route::FromRequest<App> for ManagePool {
         route::from_parts(req, app)
     }
 }
+
+/// `{machine}` in a path, by public id. Like [`PoolParam`], only a step towards
+/// [`MachineAccess`].
+struct MachineParam(domain::machines::Machine);
+
+impl route::Bind<App> for MachineParam {
+    const PARAM: &'static str = "machine";
+    type Key = domain::ids::MachineUuid;
+
+    async fn resolve(key: Self::Key, app: &App) -> Result<Option<Self>, route::BoxError> {
+        use domain::store::MachineStore;
+        Ok(app.store.find_machine(key).await?.map(Self))
+    }
+}
+
+/// The machine `{machine}` names, in the pool `{pool}` names, opened by a member of the
+/// pool's team. A machine of another pool is 404, like one that doesn't exist.
+pub struct MachineAccess {
+    /// The pool, and who is asking.
+    pub pool: PoolAccess,
+    /// The machine.
+    pub machine: domain::machines::Machine,
+}
+
+impl FromRequestParts<App> for MachineAccess {
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Response<Body>> {
+        let pool = PoolAccess::from_request_parts(parts, app).await?;
+        let route::Bound(MachineParam(machine)) = route::Bound::<MachineParam>::from_request_parts(parts, app).await?;
+        if machine.pool_id != pool.pool.id {
+            return Err(StatusCode::NOT_FOUND.into_response());
+        }
+        Ok(Self { pool, machine })
+    }
+}
+
+/// Also usable as a handler's last input.
+impl route::FromRequest<App> for MachineAccess {
+    fn from_request(
+        req: route::http::Request<Body>,
+        app: &Arc<App>,
+    ) -> impl std::future::Future<Output = Result<Self, Response<Body>>> + Send {
+        route::from_parts(req, app)
+    }
+}

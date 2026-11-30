@@ -24,7 +24,7 @@ use crate::{
 
 /// Every route in one place.
 pub fn register(r: &mut Router<App>) {
-    use handlers::{account, accounts, join_tokens, passkeys, pools, teams, two_factor};
+    use handlers::{account, accounts, join_tokens, machines, passkeys, pools, teams, terminals, two_factor};
 
     r.get("/up", handlers::up).name("up");
     r.get("/", handlers::home).name("home");
@@ -84,6 +84,18 @@ pub fn register(r: &mut Router<App>) {
         r.get("/pools/{pool}/settings/tokens", join_tokens::index).name("tokens.index");
         r.post("/pools/{pool}/tokens", join_tokens::store).name("join-tokens.store");
         r.delete("/pools/{pool}/tokens/{token}", join_tokens::destroy).name("join-tokens.destroy");
+        let m = "/pools/{pool}/machines/{machine}";
+        r.get(m, machines::show).name("machines.show");
+        r.get(&format!("{m}/edit"), machines::show_edit).name("machines.edit");
+        r.get(&format!("{m}/remove"), machines::show_remove).name("machines.remove");
+        r.get(&format!("{m}/ping"), machines::show_ping).name("machines.ping");
+        r.patch(m, machines::update).name("machines.update");
+        r.delete(m, machines::destroy).name("machines.destroy");
+        r.post(&format!("{m}/pings"), machines::ping).name("machines.pings.store");
+        r.get(&format!("{m}/terminal"), terminals::open).name("terminals.open");
+        r.get(&format!("{m}/terminal/{{session}}"), terminals::show).name("terminals.show");
+        r.delete(&format!("{m}/terminal/{{session}}"), terminals::close).name("terminals.close");
+        r.get(&format!("{m}/terminal/{{session}}/socket"), terminals::socket).name("terminals.socket");
         r.get("/teams/select", teams::select_page).name("teams.select");
         r.get("/teams/create", teams::create_page).name("teams.create");
         r.post("/teams", teams::store).name("teams.store");

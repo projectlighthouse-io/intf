@@ -27,10 +27,17 @@ const MAX_MESSAGE: usize = 64 * 1024;
 /// A valid WebSocket upgrade request. Anything else is a 400 (426 without the upgrade).
 pub struct WebSocketUpgrade {
     key: HeaderValue,
+    origin: Option<String>,
     on_upgrade: OnUpgrade,
 }
 
 impl WebSocketUpgrade {
+    /// The `Origin` header: which site's page opened the socket. Browsers always send it;
+    /// agents don't.
+    pub fn origin(&self) -> Option<&str> {
+        self.origin.as_deref()
+    }
+
     /// Answer `101 Switching Protocols` and run `task` with the socket.
     pub fn on_upgrade<F, Fut>(self, task: F) -> Response<Body>
     where
@@ -86,7 +93,8 @@ impl<S: Send + Sync> FromRequestParts<S> for WebSocketUpgrade {
             tracing::error!("no OnUpgrade on the request; is the server built with upgrades?");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         })?;
-        Ok(Self { key, on_upgrade })
+        let origin = h.get(header::ORIGIN).and_then(|o| o.to_str().ok()).map(str::to_owned);
+        Ok(Self { key, origin, on_upgrade })
     }
 }
 

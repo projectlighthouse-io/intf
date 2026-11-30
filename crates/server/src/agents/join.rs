@@ -193,10 +193,6 @@ pub async fn join_machine(app: &App, ip: ClientIp, join: proto::Join) -> proto::
             if let Err(e) = app.store.update_attempt(attempt.id, Some(machine.id), &steps, None).await {
                 return server_error(e);
             }
-            if is_hub {
-                let joined = Activity::MachineJoined { token: token.uuid };
-                crate::activity::machine(app, &c.pool, machine.id, Actor::Agent(machine.id), joined).await;
-            }
             let config = config(app, machine.pool_id, &machine).await;
             super::push_pool(app, machine.pool_id).await;
             proto::JoinReply::Joined { machine: machine.uuid.0, credential, config }

@@ -183,7 +183,8 @@ async fn heartbeat(
     }
 }
 
-/// The join's last step is done. Returns the token it used, for the activity log.
+/// The join's last step is done (a hub's already was). Returns the token it used, for the
+/// "joined" event: a machine has joined when it first comes online.
 async fn finish_join(
     app: &App,
     machine: &Machine,

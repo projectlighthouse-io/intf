@@ -57,6 +57,9 @@ uuid = { workspace = true }
 workspace = true
 
 [dev-dependencies]
+agent = { path = "../agent" }
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect"] }
+wg = { path = "../wg" }
 http-body-util = "0.1"
 serde_json = { workspace = true }
 totp-rs = { version = "5.7", default-features = false }

@@ -140,6 +140,14 @@ impl TestApp {
         Self { app, mail, routes, cookies: Mutex::new(HashMap::new()) }
     }
 
+    /// Serve the app on a local port, as `intf serve` would. Returns `http://127.0.0.1:port`.
+    pub async fn listen(&self) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(server::serve::serve(listener, self.routes.clone()));
+        format!("http://{addr}")
+    }
+
     /// Forget every cookie: a new browser.
     pub fn new_browser(&self) {
         self.cookies.lock().expect("lock").clear();

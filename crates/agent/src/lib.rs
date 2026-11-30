@@ -1,0 +1,239 @@
+//! The intf agent: joins this machine to a pool, then keeps one WebSocket to the control
+//! plane, applies the WireGuard config it is sent and reports a heartbeat.
+
+pub mod facts;
+pub mod state;
+
+use std::{future::Future, time::Duration};
+
+use futures_util::{SinkExt, StreamExt};
+use tokio_tungstenite::{
+    connect_async,
+    tungstenite::{Message, client::IntoClientRequest, http::HeaderValue},
+};
+use wg::{PrivateKey, WireGuard};
+
+pub use state::State;
+
+/// How often the agent reports in.
+pub const HEARTBEAT: Duration = Duration::from_secs(15);
+
+/// Wait between reconnects: doubles from 1 s, at most a minute.
+const MAX_BACKOFF: Duration = Duration::from_secs(60);
+
+/// What can go wrong.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// The control plane said no.
+    #[error("{message}{}", hint.as_deref().map(|h| format!("\n{h}")).unwrap_or_default())]
+    Refused {
+        /// e.g. `token_expired`.
+        code: String,
+        /// Why.
+        message: String,
+        /// How to fix it.
+        hint: Option<String>,
+    },
+    /// The server URL isn't usable.
+    #[error("server URL: {0}")]
+    Url(String),
+    /// Couldn't talk to the server.
+    #[error("connecting: {0}")]
+    Connect(Box<tokio_tungstenite::tungstenite::Error>),
+    /// The server said something unexpected.
+    #[error("protocol: {0}")]
+    Protocol(String),
+    /// WireGuard failed.
+    #[error("wireguard: {0}")]
+    WireGuard(#[from] wg::Error),
+    /// Reading or writing the state file.
+    #[error("state file: {0}")]
+    State(#[from] std::io::Error),
+    /// The server removed this machine.
+    #[error("the server removed this machine: {0}")]
+    Removed(String),
+}
+
+impl From<tokio_tungstenite::tungstenite::Error> for Error {
+    fn from(e: tokio_tungstenite::tungstenite::Error) -> Self {
+        Self::Connect(Box::new(e))
+    }
+}
+
+/// `https://panel.example` → `wss://panel.example/agent/join`. Plain `http` only for
+/// loopback (tests, local dev): the token and credential must never cross a network in
+/// the clear.
+pub fn ws_url(server: &str, path: &str) -> Result<String, Error> {
+    let server = server.trim_end_matches('/');
+    let (scheme, rest) = server.split_once("://").ok_or_else(|| Error::Url(format!("{server}: no scheme")))?;
+    let host = rest.split(['/', ':']).next().unwrap_or_default();
+    let ws = match scheme {
+        "https" => "wss",
+        "http" if matches!(host, "localhost" | "127.0.0.1" | "[") || rest.starts_with("[::1]") => "ws",
+        "http" => return Err(Error::Url(format!("{server}: use https:// (plain http is only for localhost)"))),
+        other => return Err(Error::Url(format!("{server}: unknown scheme {other}"))),
+    };
+    Ok(format!("{ws}://{rest}{path}"))
+}
+
+/// What the person running `join` chose.
+#[derive(Debug, Clone)]
+pub struct JoinOptions {
+    /// Control plane, e.g. `https://panel.sam.dev`.
+    pub server: String,
+    /// The join token.
+    pub token: String,
+    /// Machine name.
+    pub name: String,
+    /// What it is.
+    pub kind: proto::Kind,
+    /// This machine's own addresses ([`facts::addresses`]): how the server tells a public
+    /// IP from NAT.
+    pub addresses: Vec<std::net::IpAddr>,
+}
+
+/// Lists this machine's addresses for each heartbeat; [`facts::addresses`] in production.
+pub type Addresses = dyn Fn() -> Vec<std::net::IpAddr> + Send + Sync;
+
+/// Join a pool: make a key, ask the server, apply the config, return the state to save.
+pub async fn join<W: WireGuard>(opts: &JoinOptions, wg: &W) -> Result<State, Error> {
+    let key = PrivateKey::generate().map_err(|e| Error::Protocol(format!("random: {e}")))?;
+    let request = proto::Join {
+        protocol: proto::VERSION,
+        agent_version: env!("CARGO_PKG_VERSION").to_owned(),
+        token: opts.token.clone(),
+        name: opts.name.clone(),
+        kind: opts.kind,
+        public_key: key.public().to_base64(),
+        addresses: opts.addresses.clone(),
+        facts: facts::collect(),
+    };
+    let (mut socket, _) = connect_async(ws_url(&opts.server, proto::JOIN_PATH)?).await?;
+    socket.send(Message::text(json(&request)?)).await?;
+    let reply = loop {
+        match socket.next().await {
+            Some(Ok(Message::Text(text))) => break parse::<proto::JoinReply>(&text)?,
+            Some(Ok(_)) => {}
+            Some(Err(e)) => return Err(e.into()),
+            None => return Err(Error::Protocol("the server closed without answering".into())),
+        }
+    };
+    let _ = socket.close(None).await;
+    match reply {
+        proto::JoinReply::Refused { code, message, hint } => Err(Error::Refused { code, message, hint }),
+        proto::JoinReply::Joined { machine, credential, config } => {
+            wg.apply(&key, &config).await?;
+            Ok(State { server: opts.server.clone(), machine, credential, private_key: key.to_base64() })
+        }
+    }
+}
+
+/// Stay connected until `stop` resolves or the server removes the machine. Reconnects with
+/// backoff; every connection starts with a fresh config from the server.
+pub async fn run<W: WireGuard>(
+    state: &State,
+    wg: &W,
+    heartbeat: Duration,
+    addresses: &Addresses,
+    stop: impl Future<Output = ()>,
+) -> Result<(), Error> {
+    let key = PrivateKey::from_base64(&state.private_key).map_err(|e| Error::Protocol(e.to_string()))?;
+    tokio::pin!(stop);
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        tokio::select! {
+            () = &mut stop => return Ok(()),
+            result = session(state, &key, wg, heartbeat, addresses) => match result {
+                Err(Error::Removed(reason)) => return Err(Error::Removed(reason)),
+                Err(Error::Url(e)) => return Err(Error::Url(e)),
+                Ok(()) => {
+                    tracing::warn!("connection closed; reconnecting");
+                    backoff = Duration::from_secs(1);
+                }
+                Err(e) => tracing::warn!(error = %e, wait = ?backoff, "connection lost; retrying"),
+            },
+        }
+        tokio::select! {
+            () = &mut stop => return Ok(()),
+            () = tokio::time::sleep(backoff) => {}
+        }
+        backoff = (backoff * 2).min(MAX_BACKOFF);
+    }
+}
+
+/// One connection, until it drops.
+async fn session<W: WireGuard>(
+    state: &State,
+    key: &PrivateKey,
+    wg: &W,
+    heartbeat: Duration,
+    addresses: &Addresses,
+) -> Result<(), Error> {
+    let mut request = ws_url(&state.server, proto::CONNECT_PATH)?.into_client_request()?;
+    let bearer =
+        HeaderValue::from_str(&format!("Bearer {}", state.credential)).map_err(|e| Error::Protocol(e.to_string()))?;
+    request.headers_mut().insert("authorization", bearer);
+    let (mut socket, _) = connect_async(request).await?;
+    tracing::info!("connected");
+
+    let hello = proto::AgentMessage::Hello {
+        protocol: proto::VERSION,
+        agent_version: env!("CARGO_PKG_VERSION").to_owned(),
+        facts: facts::collect(),
+    };
+    socket.send(Message::text(json(&hello)?)).await?;
+    let mut beat = tokio::time::interval(heartbeat);
+    loop {
+        tokio::select! {
+            _ = beat.tick() => {
+                let peers = wg.status().await.unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "reading WireGuard status");
+                    Vec::new()
+                });
+                let msg = proto::AgentMessage::Heartbeat { peers, addresses: addresses() };
+                socket.send(Message::text(json(&msg)?)).await?;
+            }
+            incoming = socket.next() => match incoming {
+                Some(Ok(Message::Text(text))) => match parse::<proto::ServerMessage>(&text)? {
+                    proto::ServerMessage::Config(config) => {
+                        wg.apply(key, &config).await?;
+                        tracing::info!(peers = config.peers.len(), "config applied");
+                    }
+                    proto::ServerMessage::Goodbye { reason } => {
+                        let _ = wg.down().await;
+                        return Err(Error::Removed(reason));
+                    }
+                },
+                Some(Ok(Message::Close(_))) | None => return Ok(()),
+                Some(Ok(_)) => {}
+                Some(Err(e)) => return Err(e.into()),
+            },
+        }
+    }
+}
+
+fn json<T: serde::Serialize>(value: &T) -> Result<String, Error> {
+    serde_json::to_string(value).map_err(|e| Error::Protocol(e.to_string()))
+}
+
+fn parse<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, Error> {
+    serde_json::from_str(text).map_err(|e| Error::Protocol(format!("{e}: {text}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn urls() {
+        assert_eq!(
+            ws_url("https://panel.sam.dev/", "/agent/join").ok().as_deref(),
+            Some("wss://panel.sam.dev/agent/join")
+        );
+        assert_eq!(ws_url("http://127.0.0.1:3000", "/x").ok().as_deref(), Some("ws://127.0.0.1:3000/x"));
+        assert_eq!(ws_url("http://localhost", "/x").ok().as_deref(), Some("ws://localhost/x"));
+        assert!(ws_url("http://panel.sam.dev", "/x").is_err(), "no plain http over a network");
+        assert!(ws_url("http://127.0.0.1.evil.com", "/x").is_err());
+        assert!(ws_url("panel.sam.dev", "/x").is_err());
+    }
+}

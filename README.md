@@ -32,8 +32,7 @@ You need:
 - [Deno](https://deno.com) 2.9.8 (`.dvmrc`) for the UI.
 
 ```sh
-cp .env.example .env
-echo "APP_KEY=$(openssl rand -base64 32)" >> .env   # cookie and encryption key; keep it secret
+make key                                            # .env with a fresh APP_KEY; keep it secret
 make migrate                                        # creates storage/intf.db
 make fe-dev                                         # Vite, in one terminal
 make dev                                            # the panel on http://localhost:3000, in another
@@ -126,6 +125,7 @@ values you are most likely to change:
 
 | Target                   | Runs                                                              |
 | ------------------------ | ----------------------------------------------------------------- |
+| `make key`               | puts an `APP_KEY` in `.env`, keeping any existing one (`FORCE=1` replaces it) |
 | `make fmt` / `fmt-check` | rustfmt                                                           |
 | `make lint`              | clippy, with warnings treated as errors                           |
 | `make test`              | every Rust test                                                   |

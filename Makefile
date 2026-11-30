@@ -2,7 +2,7 @@
 CARGO ?= cargo
 DB    ?= storage/intf.db
 
-.PHONY: dev fmt fmt-check lint test check migrate db-reset types fe-install fe-dev fe-preview fe-check fe-test fe-build
+.PHONY: dev fmt fmt-check lint test check migrate db-reset key types fe-install fe-dev fe-preview fe-check fe-test fe-build
 
 dev: ## Run the control plane
 	APP_ENV=$${APP_ENV:-development} $(CARGO) run --bin intf -- serve
@@ -27,6 +27,16 @@ migrate:
 db-reset:
 	rm -f $(DB) $(DB)-wal $(DB)-shm
 	$(MAKE) migrate
+
+# One APP_KEY line in .env; every other line is kept as is. An existing key is kept unless
+# FORCE=1: a new key signs everyone out and loses data encrypted with the old one.
+key:
+	@test -f .env || cp .env.example .env
+	@KEY=$$(sed -n 's/^APP_KEY=\(..*\)$$/\1/p' .env | tail -1); \
+	if [ -n "$$KEY" ] && [ -z "$(FORCE)" ]; then echo "Kept the APP_KEY in .env (FORCE=1 makes a new one)."; \
+	else KEY=$$(openssl rand -base64 32); echo "Wrote a new APP_KEY to .env."; fi; \
+	awk -v k="$$KEY" '/^APP_KEY=/ { if (!done) print "APP_KEY=" k; done = 1; next } { print } END { if (!done) print "APP_KEY=" k }' .env > .env.tmp \
+	&& mv .env.tmp .env && chmod 600 .env
 
 # Page prop types for the UI, from the Rust structs (ts-rs). Run after changing a view struct.
 types:

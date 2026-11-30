@@ -41,7 +41,7 @@ pub async fn callback(
             return failed("That sign-in didn't complete. Try again.");
         }
     };
-    let users = UserStore { db: cx.db.clone() };
+    let users = UserStore { pool: cx.pool.clone() };
     let user = match users.find_or_create_social(&social, auth.user(), cx.cfg.accounts.registration_open).await {
         Ok(user) => user,
         Err(SocialError::NoEmail) => {
@@ -94,7 +94,7 @@ pub async fn unlink(
     Path(provider): Path<String>,
 ) -> Redirect {
     let passkeys = cx.passkeys.passkeys(user.id).await.map(|p| p.len()).unwrap_or(0);
-    let users = UserStore { db: cx.db.clone() };
+    let users = UserStore { pool: cx.pool.clone() };
     let error = match users.unlink_social(&user, &provider, passkeys).await {
         Ok(()) => None,
         Err(UnlinkError::NotLinked) => Some("That provider isn't connected."),

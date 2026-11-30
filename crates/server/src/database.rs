@@ -1,18 +1,42 @@
-//! Opening the SQLite database with the settings every connection needs.
+//! Opening the database `DATABASE_URL` names: `sqlite://…` or `postgres://…`. Everything
+//! above this module gets a [`Pool`] and doesn't ask which one it is.
 
 use std::str::FromStr;
 
-use db::Db;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::{
+    postgres::PgPoolOptions,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
+};
+use store::Pool;
 
-use crate::{config::DatabaseConfig, error::AppError, state::Primary};
+use crate::{config::DatabaseConfig, error::AppError};
 
-/// Open the pool. Every connection gets `foreign_keys = ON` (SQLite defaults to off),
-/// WAL (readers don't block the writer) and a busy timeout (writers wait instead of
-/// failing at once). Creates the database file and its directory if missing.
-pub async fn connect(cfg: &DatabaseConfig) -> Result<Db<Primary>, AppError> {
+/// Whether `url` names a Postgres database.
+pub fn is_postgres(url: &str) -> bool {
+    url.starts_with("postgres://") || url.starts_with("postgresql://")
+}
+
+/// Open the pool `cfg.url` names.
+pub async fn connect(cfg: &DatabaseConfig) -> Result<Pool, AppError> {
     cfg.pool.check().map_err(|e| AppError::Config(e.to_string()))?;
+    if is_postgres(&cfg.url) {
+        let pool = PgPoolOptions::new()
+            .max_connections(cfg.pool.max_connections)
+            .min_connections(cfg.pool.min_connections)
+            .acquire_timeout(cfg.pool.acquire_timeout)
+            .idle_timeout(cfg.pool.idle_timeout)
+            .max_lifetime(cfg.pool.max_lifetime)
+            .connect(&cfg.url)
+            .await?;
+        return Ok(Pool::Postgres(pool));
+    }
+    Ok(Pool::Sqlite(sqlite(cfg).await?))
+}
 
+/// SQLite: every connection gets `foreign_keys = ON` (SQLite defaults to off), WAL (readers
+/// don't block the writer) and a busy timeout (writers wait instead of failing at once).
+/// Creates the database file and its directory if missing.
+async fn sqlite(cfg: &DatabaseConfig) -> Result<sqlx::SqlitePool, AppError> {
     let opts = SqliteConnectOptions::from_str(&cfg.url)?
         .create_if_missing(true)
         .foreign_keys(true)
@@ -25,15 +49,14 @@ pub async fn connect(cfg: &DatabaseConfig) -> Result<Db<Primary>, AppError> {
         std::fs::create_dir_all(dir).map_err(|e| AppError::Config(format!("database.url: {}: {e}", dir.display())))?;
     }
 
-    let pool = SqlitePoolOptions::new()
+    Ok(SqlitePoolOptions::new()
         .max_connections(cfg.pool.max_connections)
         .min_connections(cfg.pool.min_connections)
         .acquire_timeout(cfg.pool.acquire_timeout)
         .idle_timeout(cfg.pool.idle_timeout)
         .max_lifetime(cfg.pool.max_lifetime)
         .connect_with(opts)
-        .await?;
-    Ok(Db::from_pool(pool))
+        .await?)
 }
 
 /// While alive, this process owns the SQLite file: SQLite allows one panel per database.
@@ -43,6 +66,10 @@ pub struct Lock(#[allow(dead_code)] Option<std::fs::File>);
 /// Take the SQLite file's lock (`<file>.lock`), or say who has it. In-memory databases
 /// have nothing to lock.
 pub fn lock(cfg: &DatabaseConfig) -> Result<Lock, AppError> {
+    // Postgres serves several clients by design; the lock is for SQLite's one file.
+    if is_postgres(&cfg.url) {
+        return Ok(Lock(None));
+    }
     let opts = SqliteConnectOptions::from_str(&cfg.url)?;
     let file = opts.get_filename();
     if file.as_os_str().is_empty() || file.to_string_lossy().contains(":memory:") {
@@ -69,28 +96,38 @@ pub fn lock(cfg: &DatabaseConfig) -> Result<Lock, AppError> {
     }
 }
 
-/// Migrations from `migrations/`, embedded at build time.
-static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
+/// Migrations, embedded at build time: one folder per database, the same versions in each.
+static SQLITE: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
+static POSTGRES: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations-pg");
 
 /// Run pending migrations.
-pub async fn migrate(db: &Db<Primary>) -> Result<(), AppError> {
-    MIGRATOR.run(db.pool()).await?;
+pub async fn migrate(pool: &Pool) -> Result<(), AppError> {
+    match pool {
+        Pool::Sqlite(p) => SQLITE.run(p).await?,
+        Pool::Postgres(p) => POSTGRES.run(p).await?,
+    }
     Ok(())
 }
 
 /// How many embedded migrations the database hasn't applied yet.
-pub async fn pending(db: &Db<Primary>) -> Result<usize, AppError> {
-    let has_table: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
-    )
-    .fetch_one(db.pool())
-    .await?;
+pub async fn pending(pool: &Pool) -> Result<usize, AppError> {
+    let (migrator, exists) = match pool {
+        Pool::Sqlite(_) => {
+            (&SQLITE, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')")
+        }
+        Pool::Postgres(_) => {
+            (&POSTGRES, "SELECT EXISTS (SELECT 1 FROM pg_tables WHERE tablename = '_sqlx_migrations')")
+        }
+    };
+    let has_table: bool = store::run!(pool, |p| sqlx::query_scalar(exists).fetch_one(p).await)?;
     let applied: Vec<i64> = if has_table {
-        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success").fetch_all(db.pool()).await?
+        store::run!(pool, |p| sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
+            .fetch_all(p)
+            .await)?
     } else {
         Vec::new()
     };
-    Ok(MIGRATOR.iter().filter(|m| !m.migration_type.is_down_migration() && !applied.contains(&m.version)).count())
+    Ok(migrator.iter().filter(|m| !m.migration_type.is_down_migration() && !applied.contains(&m.version)).count())
 }
 
 #[cfg(test)]
@@ -108,6 +145,7 @@ mod tests {
             pool: db::PoolConfig::default(),
         };
         let db = connect(&cfg).await.expect("connect");
+        let Pool::Sqlite(sqlite) = &db else { panic!("a sqlite:// url opens SQLite") };
 
         // `pragma_<name>` table-valued functions; busy_timeout's column is `timeout`.
         let row: (String, i64, i64) = sqlx::query_as(
@@ -115,7 +153,7 @@ mod tests {
                     (SELECT foreign_keys FROM pragma_foreign_keys), \
                     (SELECT timeout FROM pragma_busy_timeout)",
         )
-        .fetch_one(db.pool())
+        .fetch_one(sqlite)
         .await
         .expect("pragmas");
         assert_eq!(row, ("wal".to_owned(), 1, 1234));
@@ -131,7 +169,7 @@ mod tests {
         drop(first);
         lock(&cfg).expect("free again");
 
-        db.pool().close().await;
+        sqlite.close().await;
         std::fs::remove_dir_all(dir).expect("cleanup");
     }
 }

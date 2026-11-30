@@ -4,6 +4,7 @@ pub mod access;
 pub mod activity;
 pub mod agents;
 pub mod api_tokens;
+pub mod backend;
 pub mod client_ip;
 pub mod commands;
 pub mod config;

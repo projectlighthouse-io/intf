@@ -466,7 +466,7 @@ async fn add_machine_page_runs_a_join_live() {
     let labels: Vec<String> = sqlx::query_scalar(
         "SELECT l.label FROM machine_labels l JOIN machines m ON m.id = l.machine_id WHERE m.name = 'droplet'",
     )
-    .fetch_all(s.t.app.db.pool())
+    .fetch_all(s.t.sqlite())
     .await
     .expect("labels");
     assert_eq!(labels, ["cloud"]);
@@ -494,7 +494,7 @@ async fn draining_turns_ready_off_and_sends_agents_away() {
         sqlx::query_scalar::<_, String>(
             "SELECT disconnect_reason FROM agent_connections WHERE disconnect_reason IS NOT NULL",
         )
-        .fetch_all(s.t.app.db.pool())
+        .fetch_all(s.t.sqlite())
         .await
         .expect("rows")
         .iter()

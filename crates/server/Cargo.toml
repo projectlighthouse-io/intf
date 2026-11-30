@@ -24,19 +24,19 @@ command = { workspace = true }
 configured = { workspace = true }
 crypt = { workspace = true }
 csrf = { workspace = true, features = ["route"] }
-db = { workspace = true, features = ["sqlite", "configured", "uuid"] }
+db = { workspace = true, features = ["sqlite", "postgres", "configured", "uuid"] }
 domain = { path = "../domain" }
 store = { path = "../store" }
-factor2 = { workspace = true, features = ["sqlite", "throttle"] }
-passkeys = { workspace = true, features = ["sqlite", "throttle"] }
+factor2 = { workspace = true, features = ["sqlite", "postgres", "throttle"] }
+passkeys = { workspace = true, features = ["sqlite", "postgres", "throttle"] }
 inertia = { workspace = true, features = ["validate"] }
 proto = { path = "../proto" }
 mail = { workspace = true, features = ["configured"] }
 route = { workspace = true, features = ["server", "command"] }
 securecookie = { workspace = true }
-session = { workspace = true, features = ["sqlite", "route", "csrf", "command", "configured"] }
+session = { workspace = true, features = ["sqlite", "postgres", "route", "csrf", "command", "configured"] }
 socialite = { workspace = true, features = ["route", "github", "google", "configured"] }
-teams = { workspace = true, features = ["sqlite", "auth", "session"] }
+teams = { workspace = true, features = ["sqlite", "postgres", "auth", "session"] }
 throttle = { workspace = true }
 validate = { workspace = true, features = ["route"] }
 vite = { workspace = true }

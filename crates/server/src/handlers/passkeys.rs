@@ -45,7 +45,7 @@ fn failed(e: passkeys::Error) -> Response<Body> {
 }
 
 async fn log_in(cx: &App, auth: &Auth<User>, user_id: i64, remember: bool) -> Result<Redirect> {
-    let users = UserStore { db: cx.db.clone() };
+    let users = UserStore { pool: cx.pool.clone() };
     let Some(user) = users.find(user_id).await.map_err(server_error)? else {
         return Err(invalid("passkey", "This passkey isn't registered here."));
     };

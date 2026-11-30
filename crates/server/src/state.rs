@@ -2,28 +2,24 @@
 
 use std::sync::Arc;
 
-use db::Db;
+use store::Pool;
 
-use crate::{config::Config, error::AppError, rate_limit::RateLimiter};
-
-mod handle {
-    // `db::handle!` takes no attributes, so its struct cannot carry a doc comment.
-    #![allow(missing_docs)]
-    db::handle!(pub Primary: Sqlite);
-}
-
-/// Handle type for the main SQLite database: `Db<Primary>`.
-pub use handle::Primary;
+use crate::{
+    backend::{PasskeyStore, TwoFactorStore},
+    config::Config,
+    error::AppError,
+    rate_limit::RateLimiter,
+};
 
 /// Everything a handler or command needs. Cheap to clone.
 #[derive(Clone)]
 pub struct App {
     /// Loaded config.
     pub cfg: Arc<Config>,
-    /// The SQLite database.
-    pub db: Db<Primary>,
+    /// The database: SQLite or Postgres, as `DATABASE_URL` says.
+    pub pool: Pool,
     /// intf's own tables (pools, machines, activity, ...).
-    pub store: store::SqliteStore,
+    pub store: store::SqlStore,
     /// Per-feature rate limits.
     pub limits: RateLimiter,
     /// Connected agents.
@@ -39,23 +35,23 @@ pub struct App {
     pub draining: Arc<tokio::sync::watch::Sender<bool>>,
 }
 
-/// The app's passkey service, on SQLite.
-pub type Passkeys = passkeys::Passkeys<passkeys::SqliteStore>;
+/// The app's passkey service.
+pub type Passkeys = passkeys::Passkeys<PasskeyStore>;
 
-/// The app's two-factor service, on SQLite.
-pub type TwoFactor = factor2::TwoFactor<factor2::SqliteStore>;
+/// The app's two-factor service.
+pub type TwoFactor = factor2::TwoFactor<TwoFactorStore>;
 
 impl App {
     /// Wrap the config and database, and build the rate limiters and mailer from the config.
-    pub fn new(cfg: Config, db: Db<Primary>) -> Result<Self, AppError> {
+    pub fn new(cfg: Config, pool: Pool) -> Result<Self, AppError> {
         let limits = RateLimiter::new(&cfg.rate_limits)?;
         let mailer = crate::mailer::from_config(&cfg)?;
-        let two_factor = Arc::new(two_factor(&cfg, &db, &limits)?);
-        let passkeys = Arc::new(passkeys(&cfg, &db, &limits)?);
-        let store = store::SqliteStore::new(db.pool().clone());
+        let two_factor = Arc::new(two_factor(&cfg, &pool, &limits)?);
+        let passkeys = Arc::new(passkeys(&cfg, &pool, &limits)?);
+        let store = store::SqlStore::new(pool.clone());
         Ok(Self {
             cfg: Arc::new(cfg),
-            db,
+            pool,
             store,
             limits,
             agents: crate::agents::Agents::default(),
@@ -79,13 +75,13 @@ impl App {
 
 /// TOTP secrets sealed with `crypt` (keyed from `APP_KEY`), the trusted-browser cookie
 /// signed with it, wrong codes limited by `[rate_limits] two_factor` (per user and IP).
-fn two_factor(cfg: &Config, db: &Db<Primary>, limits: &RateLimiter) -> Result<TwoFactor, AppError> {
+fn two_factor(cfg: &Config, pool: &Pool, limits: &RateLimiter) -> Result<TwoFactor, AppError> {
     use configured::ExposeSecret;
     let keys = crypt::Keys::parse(cfg.crypt.app_key.expose_secret())
         .map_err(|e| AppError::Config(format!("crypt.app_key: {e}")))?;
     let settings = factor2::Config { secure: cfg.server.secure_cookies, ..factor2::Config::default() };
     let mut tf = factor2::TwoFactor::new(
-        factor2::SqliteStore::new(db.pool().clone()),
+        TwoFactorStore::new(pool),
         crypt::Encrypter::new(keys),
         cfg.cookie_codec()?,
         &cfg.app.name,
@@ -100,8 +96,8 @@ fn two_factor(cfg: &Config, db: &Db<Primary>, limits: &RateLimiter) -> Result<Tw
 
 /// Passkeys are bound to the host of `app.url`: changing it later orphans every passkey.
 /// Failed passkey sign-ins and second factors are limited by `[rate_limits] login`.
-fn passkeys(cfg: &Config, db: &Db<Primary>, limits: &RateLimiter) -> Result<Passkeys, AppError> {
-    let mut pk = passkeys::Passkeys::new(passkeys::SqliteStore::new(db.pool().clone()), &cfg.app.url, &cfg.app.name)
+fn passkeys(cfg: &Config, pool: &Pool, limits: &RateLimiter) -> Result<Passkeys, AppError> {
+    let mut pk = passkeys::Passkeys::new(PasskeyStore::new(pool), &cfg.app.url, &cfg.app.name)
         .map_err(|e| AppError::Config(format!("app.url (passkeys): {e}")))?;
     if let Some(limiter) = limits.standalone(crate::rate_limit::Feature::Login) {
         pk = pk.throttle(Arc::new(limiter));

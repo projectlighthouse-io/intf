@@ -6,7 +6,7 @@ use route::Routes;
 use crate::{error::AppError, state::App};
 
 /// Every command the binary runs. `serve` runs when none is given.
-pub fn register(routes: &Routes, sessions: session::SqliteStore) -> Commands<App> {
+pub fn register(routes: &Routes, sessions: crate::backend::Sessions) -> Commands<App> {
     Commands::new()
         .default("serve", serve(routes.clone()))
         .add("route:list", route::command::list(routes))
@@ -23,7 +23,7 @@ pub struct ServeArgs {}
 fn serve(routes: Routes) -> impl AsyncFnOnce(&App, ServeArgs) -> Result<(), AppError> {
     async move |app: &App, _: ServeArgs| {
         // New code on an old schema fails in odd places (a missing column mid-heartbeat): refuse.
-        let pending = crate::database::pending(&app.db).await?;
+        let pending = crate::database::pending(&app.pool).await?;
         if pending > 0 {
             return Err(AppError::Config(format!(
                 "the database is {pending} migration(s) behind this build: run `intf migrate` first"
@@ -78,7 +78,7 @@ pub struct MigrateArgs {}
 
 /// `migrate`: run pending migrations.
 pub async fn migrate(app: &App, _: MigrateArgs) -> Result<(), AppError> {
-    crate::database::migrate(&app.db).await?;
+    crate::database::migrate(&app.pool).await?;
     tracing::info!("migrations up to date");
     Ok(())
 }

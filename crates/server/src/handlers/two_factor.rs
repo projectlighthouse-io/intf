@@ -58,7 +58,7 @@ pub async fn login(
     device: Device,
     input: Valid<Json<Login>>,
 ) -> Result<Redirect> {
-    let users = UserStore { db: cx.db.clone() };
+    let users = UserStore { pool: cx.pool.clone() };
     let user = match auth.validate(&users, input.email.trim(), &input.password).await {
         Ok(user) => user,
         Err(AttemptError::Failed) => return Err(invalid("email", "These credentials don't match an account.")),
@@ -128,7 +128,7 @@ pub async fn challenge(
         Err(ChallengeError::InvalidCode { .. }) => return Err(invalid(field, "That code didn't work.")),
         Err(ChallengeError::Other(e)) => return Err(failed(e)),
     };
-    let users = UserStore { db: cx.db.clone() };
+    let users = UserStore { pool: cx.pool.clone() };
     let Some(user) = users.find(passed.user_id).await.map_err(server_error)? else {
         return Ok(Redirect::to_route("login").into_response());
     };

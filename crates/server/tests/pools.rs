@@ -166,10 +166,10 @@ async fn outsiders_get_404_and_members_cannot_manage() {
 
     // Make Eve a plain member: she can look, not change.
     let eve: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = 'eve@example.com'")
-        .fetch_one(t.app.db.pool())
+        .fetch_one(t.sqlite())
         .await
         .expect("eve");
-    let team = server::access::teams(&t.app.db);
+    let team = server::access::teams(&t.app.pool);
     let row = teams::Store::team(team.store(), pool.team_id.0).await.expect("db").expect("team");
     team.add_member(&row, eve, server::access::TeamRole::Member).await.expect("member");
     assert_eq!(t.visit(&format!("/pools/{uuid}")).await.status, StatusCode::OK);

@@ -54,7 +54,7 @@ pub async fn store(
     let mut scopes = input.scopes.clone();
     scopes.sort();
     scopes.dedup();
-    let users = UserStore { db: cx.db.clone() };
+    let users = UserStore { pool: cx.pool.clone() };
     let secret = users.create_api_token(&user, input.name.trim(), &scopes, ttl).await.map_err(server_error)?;
     let name = input.name.trim().to_owned();
     crate::activity::account(&cx, user.id, Some(ip), Activity::ApiTokenCreated { name }).await;
@@ -71,7 +71,7 @@ pub async fn destroy(
     user: Authed<User>,
     Path(token): Path<Uuid<ApiToken>>,
 ) -> Result<Redirect, Response<Body>> {
-    let users = UserStore { db: cx.db.clone() };
+    let users = UserStore { pool: cx.pool.clone() };
     match users.revoke_api_token(user.id, token).await.map_err(server_error)? {
         true => {
             crate::activity::account(&cx, user.id, Some(ip), Activity::ApiTokenRevoked).await;

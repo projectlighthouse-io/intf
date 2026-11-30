@@ -166,7 +166,7 @@ pub fn build(app: App) -> Result<Routes, AppError> {
 /// pages, sign-in and teams.
 fn page_layers(r: &mut Router<App>, app: &App) -> Result<(), AppError> {
     let secure = app.cfg.server.secure_cookies;
-    let sessions = session::layer(session::SqliteStore::new(app.db.pool().clone()), app.cfg.cookie_codec()?)
+    let sessions = session::layer(crate::backend::Sessions::new(&app.pool), app.cfg.cookie_codec()?)
         .config(session::Config { secure, ..app.cfg.session.clone() })
         .map_err(|e| AppError::Config(format!("session: {e}")))?;
     r.layer(sessions);
@@ -176,7 +176,7 @@ fn page_layers(r: &mut Router<App>, app: &App) -> Result<(), AppError> {
     r.layer(pages(app)?);
     r.layer(crate::error_pages::ErrorPagesLayer);
     r.layer(auth_layer(app)?);
-    r.layer(teams::layer(access::teams(&app.db), teams::auth_user(|u: &User| u.id)));
+    r.layer(teams::layer(access::teams(&app.pool), teams::auth_user(|u: &User| u.id)));
     r.layer(crate::shared::FillLayer(app.clone()));
     Ok(())
 }
@@ -231,7 +231,7 @@ fn copy(c: &socialite::ProviderConfig) -> socialite::ProviderConfig {
 /// Who is signed in: session, "remember me" cookie, email verification, and login
 /// throttling from `[rate_limits] login`.
 fn auth_layer(app: &App) -> Result<auth::AuthLayer<UserStore>, AppError> {
-    let mut layer = auth::layer(UserStore { db: app.db.clone() })
+    let mut layer = auth::layer(UserStore { pool: app.pool.clone() })
         .secure(app.cfg.server.secure_cookies)
         .remember(app.cfg.cookie_codec()?)
         .verification();

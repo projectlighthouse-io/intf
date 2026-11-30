@@ -24,7 +24,7 @@ use crate::{
 type Result<T> = std::result::Result<T, Response<Body>>;
 
 fn users(cx: &App) -> UserStore {
-    UserStore { db: cx.db.clone() }
+    UserStore { pool: cx.pool.clone() }
 }
 
 /// Name and address.

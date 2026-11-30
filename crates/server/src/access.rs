@@ -4,28 +4,23 @@
 
 use std::sync::Arc;
 
-use db::Db;
 use route::{
     Body, FromRequestParts, IntoResponse,
     http::{Response, StatusCode, request::Parts},
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    handlers::invalid,
-    state::{App, Primary},
-    users::User,
-};
+use crate::{handlers::invalid, state::App, users::User};
 
 /// The teams store on SQLite.
-pub type Store = teams::SqliteStore<TeamRole, OrgRole>;
+pub type Store = crate::backend::TeamStore;
 
 /// The teams service.
 pub type Teams = teams::Teams<Store>;
 
 /// Teams on the app's database.
-pub fn teams(db: &Db<Primary>) -> Teams {
-    teams::Teams::new(teams::SqliteStore::new(db.pool().clone()))
+pub fn teams(pool: &store::Pool) -> Teams {
+    teams::Teams::new(crate::backend::TeamStore::new(pool))
 }
 
 /// A member's role in a team.
@@ -119,7 +114,7 @@ impl FromRequestParts<App> for PoolAccess {
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Response<Body>> {
         let auth::Authed(user) = auth::Authed::<User>::from_request_parts(parts, app).await?;
         let route::Bound(PoolParam(pool)) = route::Bound::<PoolParam>::from_request_parts(parts, app).await?;
-        match teams(&app.db).team_access(pool.team_id.0, user.id).await.map_err(failed)? {
+        match teams(&app.pool).team_access(pool.team_id.0, user.id).await.map_err(failed)? {
             Some(m) => Ok(Self { pool, role: m.role, user }),
             None => Err(StatusCode::NOT_FOUND.into_response()),
         }

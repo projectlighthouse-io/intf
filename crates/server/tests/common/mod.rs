@@ -103,6 +103,15 @@ pub fn path_of(link: &str) -> String {
 pub const PASSWORD: &str = "correct horse battery";
 
 impl TestApp {
+    /// The test database, for raw queries. Server tests run on SQLite; the store's own
+    /// suite covers Postgres.
+    pub fn sqlite(&self) -> &sqlx::SqlitePool {
+        match &self.app.pool {
+            store::Pool::Sqlite(p) => p,
+            store::Pool::Postgres(_) => panic!("server tests run on SQLite"),
+        }
+    }
+
     /// Sam, signed in, with a team "Sam's lab" as the current team.
     pub async fn sam_with_team(&self) {
         self.register_sam().await;

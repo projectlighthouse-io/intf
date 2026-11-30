@@ -54,7 +54,7 @@ async fn github_redirect_asks_for_the_verified_email() {
 async fn who_a_provider_user_becomes() {
     let t = TestApp::new().await;
     t.register_sam().await;
-    let users = UserStore { db: t.app.db.clone() };
+    let users = UserStore { pool: t.app.pool.clone() };
 
     // An unverified email proves nothing.
     let r = users.find_or_create_social(&github("1", "sam@example.com", None), None, false).await;

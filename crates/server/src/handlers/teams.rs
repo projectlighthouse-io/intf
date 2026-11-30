@@ -40,7 +40,7 @@ pub async fn select_page(
     current: CurrentTeam<TeamRole>,
 ) -> Result<std::result::Result<inertia::Page<SelectPage>, Redirect>> {
     let current = current.as_ref().map(|m| m.team.id);
-    let teams: Vec<TeamItem> = access::teams(&cx.db)
+    let teams: Vec<TeamItem> = access::teams(&cx.pool)
         .teams_of(user.id)
         .await
         .map_err(failed)?
@@ -72,7 +72,7 @@ pub async fn store(
     session: Session,
     input: Valid<Json<NewTeam>>,
 ) -> Result<Redirect> {
-    let t = access::teams(&cx.db);
+    let t = access::teams(&cx.pool);
     let team = t.create_team(user.id, None, input.name.trim()).await.map_err(failed)?;
     crate::activity::record(&cx, team.id, user.id, Some(ip), domain::activity::Activity::TeamCreated).await;
     if let Some(m) = t.team_access(team.id, user.id).await.map_err(failed)? {

@@ -56,20 +56,23 @@ fn now() -> i64 {
 impl UserStore {
     /// The user linked to this provider account.
     pub async fn by_social(&self, provider: &str, provider_id: &str) -> Result<Option<User>, sqlx::Error> {
-        sqlx::query_as(&format!(
-            "SELECT {USER} \
+        store::run!(&self.pool, |p| {
+            sqlx::query_as(&format!(
+                "SELECT {USER} \
              FROM users u \
              JOIN social_accounts s ON s.user_id = u.id \
              WHERE s.provider = $1 AND s.provider_id = $2"
-        ))
-        .bind(provider)
-        .bind(provider_id)
-        .fetch_optional(self.db.pool())
-        .await
+            ))
+            .bind(provider)
+            .bind(provider_id)
+            .fetch_optional(p)
+            .await
+        })
     }
 
     async fn link_social(&self, user_id: i64, social: &SocialUser) -> Result<(), sqlx::Error> {
-        sqlx::query(
+        store::run!(&self.pool, |p| {
+            sqlx::query(
             "INSERT INTO social_accounts (user_id, provider, provider_id, email, username, avatar_url, last_used_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
@@ -80,53 +83,60 @@ impl UserStore {
         .bind(social.username.as_deref())
         .bind(social.avatar.as_deref())
         .bind(now())
-        .execute(self.db.pool())
+        .execute(p)
         .await?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Each sign-in refreshes what the provider reports.
     async fn touch_social(&self, social: &SocialUser) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "UPDATE social_accounts \
+        store::run!(&self.pool, |p| {
+            sqlx::query(
+                "UPDATE social_accounts \
              SET email = $1, username = $2, avatar_url = $3, last_used_at = $4 \
              WHERE provider = $5 AND provider_id = $6",
-        )
-        .bind(social.email.as_deref())
-        .bind(social.username.as_deref())
-        .bind(social.avatar.as_deref())
-        .bind(now())
-        .bind(social.provider)
-        .bind(&social.id)
-        .execute(self.db.pool())
-        .await?;
-        Ok(())
+            )
+            .bind(social.email.as_deref())
+            .bind(social.username.as_deref())
+            .bind(social.avatar.as_deref())
+            .bind(now())
+            .bind(social.provider)
+            .bind(&social.id)
+            .execute(p)
+            .await?;
+            Ok(())
+        })
     }
 
     /// The providers linked to a user.
     pub async fn social_providers(&self, user_id: i64) -> Result<Vec<String>, sqlx::Error> {
-        sqlx::query_scalar("SELECT provider FROM social_accounts WHERE user_id = $1 ORDER BY provider")
-            .bind(user_id)
-            .fetch_all(self.db.pool())
-            .await
+        store::run!(&self.pool, |p| {
+            sqlx::query_scalar("SELECT provider FROM social_accounts WHERE user_id = $1 ORDER BY provider")
+                .bind(user_id)
+                .fetch_all(p)
+                .await
+        })
     }
 
     /// Unlink `provider`, unless it's the user's last way in. `passkeys` is how many
     /// passkeys they have.
     pub async fn unlink_social(&self, user: &User, provider: &str, passkeys: usize) -> Result<(), UnlinkError> {
-        let linked = self.social_providers(user.id).await?;
-        if !linked.iter().any(|p| p == provider) {
-            return Err(UnlinkError::NotLinked);
-        }
-        if user.password_hash.is_none() && passkeys == 0 && linked.len() == 1 {
-            return Err(UnlinkError::LastSignIn);
-        }
-        sqlx::query("DELETE FROM social_accounts WHERE user_id = $1 AND provider = $2")
-            .bind(user.id)
-            .bind(provider)
-            .execute(self.db.pool())
-            .await?;
-        Ok(())
+        store::run!(&self.pool, |p| {
+            let linked = self.social_providers(user.id).await?;
+            if !linked.iter().any(|p| p == provider) {
+                return Err(UnlinkError::NotLinked);
+            }
+            if user.password_hash.is_none() && passkeys == 0 && linked.len() == 1 {
+                return Err(UnlinkError::LastSignIn);
+            }
+            sqlx::query("DELETE FROM social_accounts WHERE user_id = $1 AND provider = $2")
+                .bind(user.id)
+                .bind(provider)
+                .execute(p)
+                .await?;
+            Ok(())
+        })
     }
 
     /// The account for `social`, linking or creating it as the module docs say.
@@ -165,17 +175,19 @@ impl UserStore {
     /// A passwordless account with an already verified address, under the same rule as
     /// sign-up: only while open or before the first account.
     async fn create_social_if(&self, name: &str, email: &str, open: bool) -> Result<Option<User>, sqlx::Error> {
-        sqlx::query_as(
-            "INSERT INTO users (uuid, name, email, email_verified_at) SELECT $1, $2, $3, $4 \
+        store::run!(&self.pool, |p| {
+            sqlx::query_as(
+                "INSERT INTO users (uuid, name, email, email_verified_at) SELECT $1, $2, $3, $4 \
              WHERE $5 OR NOT EXISTS (SELECT 1 FROM users) \
              RETURNING id, uuid, name, email, password_hash, remember_token, email_verified_at, password_changed_at",
-        )
-        .bind(Uuid::<User>::new())
-        .bind(name)
-        .bind(email)
-        .bind(now())
-        .bind(open)
-        .fetch_optional(self.db.pool())
-        .await
+            )
+            .bind(Uuid::<User>::new())
+            .bind(name)
+            .bind(email)
+            .bind(now())
+            .bind(open)
+            .fetch_optional(p)
+            .await
+        })
     }
 }

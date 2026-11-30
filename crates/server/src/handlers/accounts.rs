@@ -27,7 +27,7 @@ pub(crate) const STATUS: &str = "status";
 const POLL_SECONDS: u64 = 5;
 
 fn users(cx: &App) -> UserStore {
-    UserStore { db: cx.db.clone() }
+    UserStore { pool: cx.pool.clone() }
 }
 
 /// Sign-up is open until the first account exists, then only if config says so.

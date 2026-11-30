@@ -41,9 +41,13 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The pool's activity shows the team's sign-ins, sign-outs, two-factor, passkey and API token events
   (under Security). Signing out is logged.
 - `intf serve` refuses to start while migrations are pending.
+- A test checks that SQL keywords and functions are uppercase in migrations and Rust (`sql_style`).
 
 ### Changed
 
+- SQL style: keywords and functions uppercase, identifiers lowercase, one clause per line in multi-line
+  queries. Existing migrations were rewritten (case only); databases from before need their recorded
+  checksums refreshed (`.tinker/rechecksum.py`) or `make db-reset`.
 - A join that gets no WireGuard handshake with the hub fails within 30 s with "UDP to the
   hub is blocked", on the machine and on the page. `install.sh` still installs the service
   (exit code 3), so the machine comes online by itself on a network that lets UDP through.

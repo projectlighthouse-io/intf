@@ -42,6 +42,10 @@ pub struct ServerConfig {
     /// will refuse plain HTTP to this host for a year.
     #[serde(default)]
     pub hsts: bool,
+    /// Reverse proxies (IPs or CIDRs) whose `X-Forwarded-For` is believed. Empty: the
+    /// TCP peer is the client.
+    #[serde(default)]
+    pub trusted_proxies: Vec<ipnet::IpNet>,
 }
 
 /// `[database]`.

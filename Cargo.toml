@@ -20,6 +20,7 @@ route = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce
 throttle = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 
 clap = { version = "4", features = ["derive"] }
+ipnet = { version = "2", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
 thiserror = "2"

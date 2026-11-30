@@ -25,6 +25,7 @@ serde = { workspace = true }
 thiserror = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true }
+ipnet = { workspace = true }
 tower = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["json"] }

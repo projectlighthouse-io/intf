@@ -15,6 +15,8 @@ use route::{
 use tower::{Layer, Service};
 use tracing::Instrument;
 
+use crate::client_ip::ClientIp;
+
 /// Header carrying the request id in and out.
 pub const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
@@ -67,11 +69,13 @@ where
         req.headers_mut().insert(REQUEST_ID, id.clone());
         req.extensions_mut().insert(RequestId(id.clone()));
 
+        let client_ip = req.extensions().get::<ClientIp>().map(|c| c.0);
         let span = tracing::info_span!(
             "request",
             method = %req.method(),
             path = %req.uri().path(),
             request_id = id.to_str().unwrap_or_default(),
+            client_ip = client_ip.map(tracing::field::display),
         );
         let start = Instant::now();
         let fut = span.in_scope(|| self.inner.call(req));

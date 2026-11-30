@@ -21,6 +21,7 @@ async fn app(hsts: bool) -> Routes {
         server: ServerConfig {
             addr: "127.0.0.1:0".parse().expect("addr"),
             hsts,
+            trusted_proxies: vec![],
         },
         database: DatabaseConfig {
             url: "sqlite::memory:".into(),

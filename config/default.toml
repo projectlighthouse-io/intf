@@ -5,6 +5,9 @@
 addr = "env(INTF_ADDR, 127.0.0.1:3000)"
 # Send Strict-Transport-Security. Turn on only when intf is served over HTTPS.
 hsts = false
+# Reverse proxies whose X-Forwarded-For is believed, e.g. ["127.0.0.1/32", "10.0.0.0/8"].
+# Leave empty when clients connect directly: otherwise anyone could pick their own IP.
+trusted_proxies = []
 
 [database]
 url = "env(DATABASE_URL, sqlite://storage/intf.db)"

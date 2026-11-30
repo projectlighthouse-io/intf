@@ -28,8 +28,23 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Page changes fade and slide the content area (View Transitions); off when the system
   asks for reduced motion.
 
+- `make agents` cross-compiles static Linux agents (amd64, arm64) with cargo-zigbuild and
+  `make agent-mac` builds the Mac one, into `public/agent/<os>-<arch>/` with a sha256 that
+  `install.sh` checks before installing.
+- Macs report CPU, load, memory, disk and OS facts (through `sysctl`, `vm_stat`, `iostat`
+  and `df`).
+- "Back online" says how long the machine was offline, counted from its last heartbeat.
+- `config/tunnel.toml` (`APP_ENV=tunnel`): the panel behind a cloudflared quick tunnel.
+
 ### Changed
 
+- A join that gets no WireGuard handshake with the hub fails within 30 s with "UDP to the
+  hub is blocked", on the machine and on the page. `install.sh` still installs the service
+  (exit code 3), so the machine comes online by itself on a network that lets UDP through.
+- Unknown URLs render the error page.
+- Metrics a machine doesn't report show "—" instead of 0.
+- The Terminal button and palette entry are hidden from team members.
+- Back from a join result no longer bounces forward to it.
 - Web terminals are for team owners and admins only.
 - Logs are coloured only when written to a terminal.
 - Every element sizes with `border-box`, which fixes the account menu overflowing.

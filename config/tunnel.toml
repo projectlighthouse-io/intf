@@ -1,0 +1,11 @@
+# The panel on this machine behind a quick tunnel (`cloudflared tunnel --url
+# http://localhost:3000`), for running real agents against a dev build. Loaded on top of
+# default.toml when APP_ENV=tunnel. Set APP_URL to the tunnel's https:// address.
+
+[server]
+# cloudflared connects from here and passes the real client in X-Forwarded-For: agents
+# need it to tell a public IP from NAT.
+trusted_proxies = ["127.0.0.1/32", "::1/128"]
+
+[logging]
+filter = "env(RUST_LOG, info,server=debug,store=debug)"

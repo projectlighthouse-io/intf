@@ -1,6 +1,7 @@
 //! Request bodies, checked by `validate` before a handler runs.
 
 pub mod accounts;
+pub mod api_tokens;
 pub mod passkeys;
 pub mod teams;
 pub mod two_factor;

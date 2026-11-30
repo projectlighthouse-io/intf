@@ -60,9 +60,9 @@ pub struct PasskeyItem {
 /// An API token as the account page lists it.
 #[derive(Serialize)]
 pub struct ApiTokenItem {
-    uuid: uuid::Uuid,
+    uuid: db::Uuid<crate::api_tokens::ApiToken>,
     name: String,
-    scopes: Vec<String>,
+    scopes: Vec<crate::api_tokens::Scope>,
     last_used_at: Option<Rfc3339>,
     expires_at: Option<Rfc3339>,
 }
@@ -85,6 +85,8 @@ pub struct AccountPage {
     passkeys: Vec<PasskeyItem>,
     sessions: Vec<AccountSession>,
     api_tokens: Vec<ApiTokenItem>,
+    /// The token just made, with its secret: this page load only.
+    created_token: Option<super::api_tokens::CreatedToken>,
     status: Option<String>,
 }
 
@@ -101,6 +103,19 @@ pub async fn show(cx: Cx<App>, user: Authed<User>, session: Session) -> Result<i
             place: d.ip.unwrap_or_else(|| "unknown".into()),
             last_active_at: Rfc3339(Timestamp(d.last_seen_at)),
             current: Some(d.public_id) == current,
+        })
+        .collect();
+    let api_tokens = users(&cx)
+        .api_tokens(user.id)
+        .await
+        .map_err(server_error)?
+        .into_iter()
+        .map(|t| ApiTokenItem {
+            uuid: t.uuid,
+            name: t.name,
+            scopes: t.scopes.0,
+            last_used_at: t.last_used_at.map(|s| Rfc3339(Timestamp(s))),
+            expires_at: t.expires_at.map(|s| Rfc3339(Timestamp(s))),
         })
         .collect();
     let status = cx.two_factor.status(user.id).await.map_err(server_error)?;
@@ -125,7 +140,8 @@ pub async fn show(cx: Cx<App>, user: Authed<User>, session: Session) -> Result<i
             two_factor,
             passkeys,
             sessions,
-            api_tokens: vec![],
+            api_tokens,
+            created_token: session.get(super::api_tokens::CREATED).ok().flatten(),
             status: session.get(super::accounts::STATUS).ok().flatten(),
         },
     ))

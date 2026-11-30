@@ -6,6 +6,7 @@
 
 pub mod account;
 pub mod accounts;
+pub mod api_tokens;
 pub mod passkeys;
 pub mod social;
 pub mod teams;

@@ -64,6 +64,9 @@ pub fn register(r: &mut Router<App>) {
         r.post("/account/confirm-password", account::confirm).name("password.confirm.store");
         r.delete("/account/sessions", account::end_other_sessions).name("sessions.destroy-others");
         r.delete("/account/sessions/{session}", account::end_session).name("sessions.destroy");
+        r.get("/account/tokens/create", handlers::api_tokens::create_page).name("tokens.create");
+        r.post("/account/tokens", handlers::api_tokens::store).name("tokens.store");
+        r.delete("/account/tokens/{token}", handlers::api_tokens::destroy).name("tokens.destroy");
         r.delete("/account/social/{provider}", handlers::social::unlink).name("social.unlink");
         r.get("/teams/select", teams::select_page).name("teams.select");
         r.get("/teams/create", teams::create_page).name("teams.create");

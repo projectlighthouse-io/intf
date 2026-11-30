@@ -126,6 +126,10 @@ async fn attempts_track_steps_and_errors() {
     steps[0].status = StepStatus::Done;
     steps[1].status = StepStatus::Failed;
     let error = JoinError { step: JoinStep::Keys, at: NOW, kind: JoinErrorKind::TimedOut { after: Secs(30) } };
+    // Failing is a claim: the first caller wins, a second (another instance) gets false.
+    let b = db.store.start_attempt(t.id, None, NOW).await.expect("another attempt");
+    assert!(db.store.fail_attempt(b.id, &steps, &error).await.expect("fail"));
+    assert!(!db.store.fail_attempt(b.id, &steps, &error).await.expect("again"), "already failed");
     db.store.update_attempt(a.id, Some(m.id), &steps, Some(&error)).await.expect("UPDATE");
     // A later update without a machine keeps the one already set.
     db.store.update_attempt(a.id, None, &steps, Some(&error)).await.expect("UPDATE again");

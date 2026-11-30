@@ -256,6 +256,21 @@ impl JoinAttemptStore for SqliteStore {
         })
     }
 
+    async fn fail_attempt(&self, attempt: JoinAttemptId, steps: &[StepState], error: &JoinError) -> StoreResult<bool> {
+        run!(&self.pool, |p| {
+            let done = sqlx::query(
+                "UPDATE join_attempts SET steps = $1, last_error = $2 WHERE id = $3 AND last_error IS NULL",
+            )
+            .bind(Json(steps))
+            .bind(Json(error))
+            .bind(attempt)
+            .execute(p)
+            .await
+            .map_err(db)?;
+            Ok(done.rows_affected() == 1)
+        })
+    }
+
     async fn update_attempt(
         &self,
         attempt: JoinAttemptId,

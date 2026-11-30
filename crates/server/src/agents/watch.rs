@@ -85,7 +85,10 @@ pub async fn tick(app: &App, now: Timestamp, started: Timestamp) -> Result<(), S
             last.finished_at = Some(now);
         }
         let error = JoinError { step: JoinStep::Handshake, at: now, kind: kind.clone() };
-        app.store.update_attempt(attempt.id, None, &steps, Some(&error)).await?;
+        // Claimed: another instance (rolling deploy) may be failing the same attempt.
+        if !app.store.fail_attempt(attempt.id, &steps, &error).await? {
+            continue;
+        }
         app.store.set_status(machine_id, MachineStatus::JoinFailed, now).await?;
         let failed = Activity::MachineJoinFailed { attempt: attempt.uuid, code: kind.code() };
         crate::activity::machine(app, &pool, machine_id, Actor::System, failed).await;

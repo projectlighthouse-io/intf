@@ -14,10 +14,16 @@ use route::{
 pub struct ClientIp(pub IpAddr);
 
 /// Resolve the client IP and store it as [`ClientIp`]. For `tower::util::MapRequestLayer`.
+///
+/// `ClientAddr` is rewritten to the client's address too: toolkit layers (login
+/// throttling, the session's device list) read it, and behind a proxy it would
+/// otherwise be the proxy for everyone.
 pub fn tag<B>(mut req: Request<B>, trusted: &[IpNet]) -> Request<B> {
     if let Some(&ClientAddr(peer)) = req.extensions().get::<ClientAddr>() {
         let ip = resolve(peer.ip(), req.headers(), trusted);
         req.extensions_mut().insert(ClientIp(ip));
+        req.extensions_mut()
+            .insert(ClientAddr(std::net::SocketAddr::new(ip, peer.port())));
     }
     req
 }
@@ -73,6 +79,21 @@ mod tests {
 
     fn proxies() -> Vec<IpNet> {
         vec!["10.0.0.0/8".parse().expect("net"), "127.0.0.1/32".parse().expect("net")]
+    }
+
+    #[test]
+    fn tag_rewrites_client_addr_for_toolkit_layers() {
+        let mut req = Request::new(());
+        req.headers_mut()
+            .append("x-forwarded-for", HeaderValue::from_static("1.2.3.4"));
+        req.extensions_mut()
+            .insert(ClientAddr("127.0.0.1:5000".parse().expect("addr")));
+        let req = tag(req, &proxies());
+        assert_eq!(req.extensions().get::<ClientIp>(), Some(&ClientIp(ip("1.2.3.4"))));
+        assert_eq!(
+            req.extensions().get::<ClientAddr>().map(|a| a.0.ip()),
+            Some(ip("1.2.3.4"))
+        );
     }
 
     #[test]

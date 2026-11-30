@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { pinClock } from '../clock'
-import { ago, bytes, gb, monthYear, percent, since, wordsAgo } from '../format'
+import { ago, bytes, gb, monthYear, pct, percent, since, wordsAgo } from '../format'
 
 const NOW = '2026-11-28T16:52:00Z'
 const before = (s: number) => new Date(Date.parse(NOW) - s * 1000).toISOString()
@@ -43,5 +43,14 @@ describe('format', () => {
 
   it('monthYear', () => {
     expect(monthYear('2027-02-14T00:00:00Z')).toBe('Feb 2027')
+  })
+})
+
+describe('pct', () => {
+  it('keeps an idle machine readable and a busy one short', () => {
+    expect(pct(0.0712)).toBe('0.07%')
+    expect(pct(8.34)).toBe('8.3%')
+    expect(pct(31.4)).toBe('31%')
+    expect(pct(null)).toBe('—')
   })
 })

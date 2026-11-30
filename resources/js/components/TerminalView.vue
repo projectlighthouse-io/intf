@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * A real terminal (xterm.js) attached to a machine over the panel's WebSocket.
- * Messages are JSON: {type:"input",data} and {type:"resize",cols,rows} out, raw output text in.
+ * Messages are JSON: {type:"input",data} and {type:"resize",cols,rows} out; output in as binary frames (or text).
  * `scrollback` is written first, so reattaching to a session shows what was already there.
  */
 import { FitAddon } from '@xterm/addon-fit'
@@ -55,6 +55,9 @@ onMounted(() => {
   if (!props.wsUrl) return
   emit('status', 'connecting')
   socket = new WebSocket(props.wsUrl)
+  // Output arrives as binary frames. The default (Blob) can't be read synchronously, and
+  // `new Uint8Array(blob)` is empty: the terminal would show nothing.
+  socket.binaryType = 'arraybuffer'
   socket.onopen = () => {
     emit('status', 'open')
     socket?.send(JSON.stringify({ type: 'resize', cols: term!.cols, rows: term!.rows }))

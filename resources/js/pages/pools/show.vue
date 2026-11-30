@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Pool overview: totals, machines and mesh links for one pool. */
-import { Link, router } from '@inertiajs/vue3'
+import { Link, router, usePoll } from '@inertiajs/vue3'
 import { computed } from 'vue'
 import AppLayout from '../../layouts/AppLayout.vue'
 import Button from '../../components/Button.vue'
@@ -13,6 +13,10 @@ import OfflineDiagnosis from '../../components/OfflineDiagnosis.vue'
 import StatusDot from '../../components/StatusDot.vue'
 import { ago, clockTime, gb, minutesSince, percent, since } from '../../lib/format'
 import type { Capacity, MachineRow, MeshLinkRow, OfflineMachine, PoolSummary } from '../../types/models'
+
+// ponytail: live status by polling only this page's live props every 10 s (paused in background
+// tabs). Floor 3/5 replaces it with pushes over the Bus (server-sent events).
+usePoll(10_000, { only: ['pool', 'cpu', 'memory', 'disk', 'mesh', 'machines', 'links', 'offline'] })
 
 const props = defineProps<{
   pool: PoolSummary

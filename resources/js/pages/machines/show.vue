@@ -3,7 +3,7 @@
  * One machine: health, resources, mesh peers, recent agent log and details.
  * `open` lets the server deep-link a dialog: /machines/{uuid}/edit renders this page with the edit dialog open.
  */
-import { router } from '@inertiajs/vue3'
+import { router, usePoll } from '@inertiajs/vue3'
 import { computed, ref } from 'vue'
 import AppLayout from '../../layouts/AppLayout.vue'
 import Breadcrumbs from '../../components/Breadcrumbs.vue'
@@ -40,6 +40,10 @@ const props = defineProps<{
 }>()
 
 const features = useFeatures()
+
+// ponytail: live status by polling only this page's live props every 10 s (paused in background
+// tabs). Floor 3/5 replaces it with pushes over the Bus (server-sent events).
+usePoll(10_000, { only: ['machine', 'resources', 'peers', 'ping_sources'] })
 
 const shared = useShared()
 const dialog = ref<Dialog | null>(props.open)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Pool network: a map of the WireGuard mesh and one row per link. */
-import { router } from '@inertiajs/vue3'
+import { router, usePoll } from '@inertiajs/vue3'
 import { computed } from 'vue'
 import AppLayout from '../../layouts/AppLayout.vue'
 import Button from '../../components/Button.vue'
@@ -10,6 +10,10 @@ import { ago, bytes } from '../../lib/format'
 import { kindNoun } from '../../lib/join'
 import type { PoolSummary } from '../../types/models'
 import type { MeshNode, MeshSite, NetworkLink } from '../../types/network'
+
+// ponytail: live status by polling only this page's live props every 10 s (paused in background
+// tabs). Floor 3/5 replaces it with pushes over the Bus (server-sent events).
+usePoll(10_000, { only: ['pool', 'nodes', 'sites', 'links'] })
 
 const props = defineProps<{
   pool: PoolSummary

@@ -112,7 +112,7 @@ function peerNote(p: PeerRow): string {
             <div class="res">
               <div class="lbl">CPU</div>
               <div class="big">{{ pct(r.cpu.pct) }}</div>
-              <div class="chart"><Sparkline :values="r.cpu.series" :fit="0.1" /></div>
+              <div class="chart"><Sparkline :values="r.cpu.series" :span="0.5" /></div>
               <div class="note">{{ r.cpu.cores }} {{ r.cpu.cores === 1 ? 'core' : 'cores' }} · load {{ r.cpu.load_1m === null ? '—' : r.cpu.load_1m.toFixed(2) }}</div>
             </div>
             <div class="res">

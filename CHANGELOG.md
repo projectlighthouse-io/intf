@@ -90,3 +90,11 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   machine keeps the pool's mesh links (traffic, last handshake) current.
 - The agent's `--driver` (`INTF_DRIVER`) now covers everything it does to the machine:
   WireGuard, ping, terminals and metrics. `fake` touches nothing.
+- The web UI (Vue 3 + Inertia, built with Deno and Vite): `make fe-dev` for the dev server,
+  `make fe-build` for production assets, `make fe-preview` for every page with sample data,
+  `make fe-check` and `make fe-test`. The server serves the build and its asset version, so
+  open tabs reload after a deploy.
+- New pages in the same style: change password, two-factor setup and settings, confirm it's
+  you, add a passkey, create an API token, create and pick a team, create a pool.
+- Sign in with a passkey from the login page; a passkey or a backup code on the two-factor
+  check.

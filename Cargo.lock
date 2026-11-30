@@ -1669,6 +1669,7 @@ dependencies = [
  "configured",
  "crypt",
  "db",
+ "http-body-util",
  "mail",
  "route",
  "serde",

@@ -307,6 +307,8 @@ h1 {
 
 .side {
   flex: 1 1 300px;
+  /* Long keys, hostnames and OS names wrap inside the card instead of widening it. */
+  min-width: 0;
 }
 
 .section-head {

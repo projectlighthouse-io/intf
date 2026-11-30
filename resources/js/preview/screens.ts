@@ -161,7 +161,7 @@ export const screens: Screen[] = [
     key: 'MachineNoMetrics', group: 'Machines', component: 'machines/show', url: `${poolUrl}/machines/${piDetail.machine.uuid}`,
     props: {
       ...piDetail,
-      machine: { ...piDetail.machine, memory_total_bytes: null },
+      machine: { ...piDetail.machine, memory_total_bytes: null, hostname: 'local-macm1-orb.test.intf', os: 'Debian GNU/Linux 12 (bookworm)', kernel: '6.1.0-28-cloud-arm64' },
       resources: {
         cpu: { pct: null, cores: 4, load_1m: null, series: [] },
         memory: { used_bytes: null, total_bytes: null, swap_used_bytes: null, series: [] },

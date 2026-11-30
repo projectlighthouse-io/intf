@@ -16,8 +16,19 @@ export function percent(part: number, total: number): number {
   return total > 0 ? Math.round((part / total) * 100) : 0
 }
 
+/** `percent`, or null when either side isn't known. */
+export function percentOf(part: number | null, total: number | null): number | null {
+  return part === null || total === null ? null : percent(part, total)
+}
+
+/** A number with its unit, or "—" when the machine doesn't report it. */
+export function orDash(v: number | string | null, unit = ''): string {
+  return v === null ? '—' : `${v}${unit}`
+}
+
 /** Bytes as GB with at most one decimal and no trailing ".0": 4, 2.1, 656. */
-export function gb(bytes: number): string {
+export function gb(bytes: number | null): string {
+  if (bytes === null) return '—'
   const v = bytes / 1e9
   return v >= 100 ? String(Math.round(v)) : String(Math.round(v * 10) / 10)
 }

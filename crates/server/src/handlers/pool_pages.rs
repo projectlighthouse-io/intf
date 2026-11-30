@@ -84,13 +84,13 @@ pub struct RowFacts {
     vm: Option<String>,
 }
 
-/// Load on a machine row.
+/// Load on a machine row. `None`: the machine doesn't report it (yet).
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export, export_to = "models.ts")]
 pub struct Usage {
-    cpu_pct: f64,
-    mem_used_bytes: i64,
-    mem_total_bytes: i64,
+    cpu_pct: Option<f64>,
+    mem_used_bytes: Option<i64>,
+    mem_total_bytes: Option<i64>,
 }
 
 /// One machine on the overview.
@@ -213,13 +213,13 @@ pub async fn show(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<ShowP
             let f = s.facts.get(&id);
             let l = s.latest.get(&id);
             let cores = f.and_then(|f| f.cpu_cores).unwrap_or(0);
-            let pct = l.and_then(|l| l.cpu_pct).unwrap_or(0.0);
+            let pct = l.and_then(|l| l.cpu_pct);
             cpu.cores += i64::from(cores);
-            cpu.in_use += f64::from(cores) * pct / 100.0;
-            let mem_total = f.and_then(|f| f.memory_bytes).map_or(0, |b| b.0);
-            let mem_used = l.and_then(|l| l.mem_used_bytes).map_or(0, |b| b.0);
-            memory.used += mem_used;
-            memory.total += mem_total;
+            cpu.in_use += f64::from(cores) * pct.unwrap_or(0.0) / 100.0;
+            let mem_total = f.and_then(|f| f.memory_bytes).map(|b| b.0);
+            let mem_used = l.and_then(|l| l.mem_used_bytes).map(|b| b.0);
+            memory.used += mem_used.unwrap_or(0);
+            memory.total += mem_total.unwrap_or(0);
             disk.used += l.and_then(|l| l.disk_used_bytes).map_or(0, |b| b.0);
             disk.total += f.and_then(|f| f.disk_bytes).map_or(0, |b| b.0);
             MachineRow {

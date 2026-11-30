@@ -6,7 +6,7 @@ import IconTile from './IconTile.vue'
 import Meter from './Meter.vue'
 import Pill from './Pill.vue'
 import StatusDot from './StatusDot.vue'
-import { gb, percent } from '../lib/format'
+import { gb, orDash, percentOf } from '../lib/format'
 import { factsLine, kindIcon, statusLabel, statusTone } from '../lib/machines'
 import type { MachineRow } from '../types/models'
 
@@ -19,7 +19,7 @@ const props = defineProps<{
 
 const offline = computed(() => props.machine.status === 'offline')
 
-const memPct = computed(() => percent(props.machine.usage.mem_used_bytes, props.machine.usage.mem_total_bytes))
+const memPct = computed(() => percentOf(props.machine.usage.mem_used_bytes, props.machine.usage.mem_total_bytes) ?? 0)
 </script>
 
 <template>
@@ -58,8 +58,8 @@ const memPct = computed(() => percent(props.machine.usage.mem_used_bytes, props.
       </template>
       <template v-else>
         <div class="usage">
-          <div class="value">{{ machine.usage.cpu_pct }}% <span class="muted">CPU</span></div>
-          <Meter :value="machine.usage.cpu_pct" :height="3" class="bar" />
+          <div class="value">{{ orDash(machine.usage.cpu_pct, '%') }} <span class="muted">CPU</span></div>
+          <Meter :value="machine.usage.cpu_pct ?? 0" :height="3" class="bar" />
         </div>
         <div class="usage">
           <div class="value">

@@ -157,6 +157,20 @@ export const screens: Screen[] = [
   },
   { key: 'MachineDetail', group: 'Machines', component: 'machines/show', url: `${poolUrl}/machines/${piDetail.machine.uuid}`, props: piDetail },
   {
+    // A machine that hasn't reported load yet: every number is "—", never 0.
+    key: 'MachineNoMetrics', group: 'Machines', component: 'machines/show', url: `${poolUrl}/machines/${piDetail.machine.uuid}`,
+    props: {
+      ...piDetail,
+      machine: { ...piDetail.machine, memory_total_bytes: null },
+      resources: {
+        cpu: { pct: null, cores: 4, load_1m: null, series: [] },
+        memory: { used_bytes: null, total_bytes: null, swap_used_bytes: null, series: [] },
+        disk: { used_bytes: null, total_bytes: null, smart_ok: null },
+        temperature: null,
+      },
+    },
+  },
+  {
     key: 'PingMachine', group: 'Machines',
     component: 'machines/show',
     url: `${poolUrl}/machines/${piDetail.machine.uuid}/ping`,

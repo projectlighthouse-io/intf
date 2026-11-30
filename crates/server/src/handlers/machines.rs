@@ -59,7 +59,7 @@ pub struct MachineDetail {
     kind: domain::machines::MachineKind,
     status: MachineStatus,
     hardware: String,
-    memory_total_bytes: i64,
+    memory_total_bytes: Option<i64>,
     location: Option<String>,
     mesh_ip: String,
     uptime_seconds: Option<u64>,
@@ -80,9 +80,9 @@ pub struct MachineDetail {
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export, export_to = "models.ts", rename = "CpuUse")]
 pub struct Cpu {
-    pct: f64,
+    pct: Option<f64>,
     cores: i32,
-    load_1m: f64,
+    load_1m: Option<f64>,
     series: Vec<f64>,
 }
 
@@ -90,9 +90,9 @@ pub struct Cpu {
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export, export_to = "models.ts", rename = "MemoryUse")]
 pub struct Memory {
-    used_bytes: i64,
-    total_bytes: i64,
-    swap_used_bytes: i64,
+    used_bytes: Option<i64>,
+    total_bytes: Option<i64>,
+    swap_used_bytes: Option<i64>,
     series: Vec<f64>,
 }
 
@@ -100,8 +100,8 @@ pub struct Memory {
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export, export_to = "models.ts", rename = "DiskUse")]
 pub struct Disk {
-    used_bytes: i64,
-    total_bytes: i64,
+    used_bytes: Option<i64>,
+    total_bytes: Option<i64>,
     smart_ok: Option<bool>,
 }
 
@@ -228,24 +228,24 @@ async fn show_page(cx: &App, access: &MachineAccess, open: Option<&'static str>)
     let is_hub = pool.hub_machine_id == Some(m.id);
 
     let last = samples.last();
-    let memory_total = facts.as_ref().and_then(|f| f.memory_bytes).map_or(0, |b| b.0);
+    let memory_total = facts.as_ref().and_then(|f| f.memory_bytes).map(|b| b.0);
     #[allow(clippy::cast_precision_loss)] // byte counts as chart points
     let resources = Resources {
         cpu: Cpu {
-            pct: last.and_then(|s| s.cpu_pct).unwrap_or(0.0),
+            pct: last.and_then(|s| s.cpu_pct),
             cores: facts.as_ref().and_then(|f| f.cpu_cores).unwrap_or(0),
-            load_1m: last.and_then(|s| s.load_1m).unwrap_or(0.0),
+            load_1m: last.and_then(|s| s.load_1m),
             series: samples.iter().filter_map(|s| s.cpu_pct).collect(),
         },
         memory: Memory {
-            used_bytes: last.and_then(|s| s.mem_used_bytes).map_or(0, |b| b.0),
+            used_bytes: last.and_then(|s| s.mem_used_bytes).map(|b| b.0),
             total_bytes: memory_total,
-            swap_used_bytes: 0,
+            swap_used_bytes: None,
             series: samples.iter().filter_map(|s| s.mem_used_bytes).map(|b| b.0 as f64).collect(),
         },
         disk: Disk {
-            used_bytes: last.and_then(|s| s.disk_used_bytes).map_or(0, |b| b.0),
-            total_bytes: facts.as_ref().and_then(|f| f.disk_bytes).map_or(0, |b| b.0),
+            used_bytes: last.and_then(|s| s.disk_used_bytes).map(|b| b.0),
+            total_bytes: facts.as_ref().and_then(|f| f.disk_bytes).map(|b| b.0),
             smart_ok: None,
         },
         temperature: last.and_then(|s| s.temp_c).map(|c| Temperature {

@@ -9,12 +9,12 @@ export type Capacity = { used: number, total: number, };
 /**
  * CPU now and over the last hour.
  */
-export type CpuUse = { pct: number, cores: number, load_1m: number, series: Array<number>, };
+export type CpuUse = { pct: number | null, cores: number, load_1m: number | null, series: Array<number>, };
 
 /**
  * Disk now.
  */
-export type DiskUse = { used_bytes: number, total_bytes: number, smart_ok: boolean | null, };
+export type DiskUse = { used_bytes: number | null, total_bytes: number | null, smart_ok: boolean | null, };
 
 /**
  * How two machines reach each other.
@@ -24,7 +24,7 @@ export type LinkPath = "via_hub" | "direct" | "relayed";
 /**
  * The machine, as the page shows it.
  */
-export type MachineDetail = { uuid: MachineUuid, name: string, hostname: string, kind: MachineKind, status: MachineStatus, hardware: string, memory_total_bytes: number, location: string | null, mesh_ip: string, uptime_seconds: number | null, seen_from: string | null, behind_nat: boolean, public_key: string, arch: string, os: string, kernel: string, agent_version: string, labels: Array<Slug>, note: string | null, is_hub: boolean, can_be_hub: boolean, };
+export type MachineDetail = { uuid: MachineUuid, name: string, hostname: string, kind: MachineKind, status: MachineStatus, hardware: string, memory_total_bytes: number | null, location: string | null, mesh_ip: string, uptime_seconds: number | null, seen_from: string | null, behind_nat: boolean, public_key: string, arch: string, os: string, kernel: string, agent_version: string, labels: Array<Slug>, note: string | null, is_hub: boolean, can_be_hub: boolean, };
 
 /**
  * Hardware line on a machine row.
@@ -49,7 +49,7 @@ export type MachineStatus = "joining" | "online" | "offline" | "join_failed" | "
 /**
  * Memory now and over the last hour.
  */
-export type MemoryUse = { used_bytes: number, total_bytes: number, swap_used_bytes: number, series: Array<number>, };
+export type MemoryUse = { used_bytes: number | null, total_bytes: number | null, swap_used_bytes: number | null, series: Array<number>, };
 
 /**
  * One link on the overview.
@@ -105,6 +105,6 @@ export type Resources = { cpu: CpuUse, memory: MemoryUse, disk: DiskUse, tempera
 export type Temperature = { celsius: number, throttled: boolean, series: Array<number>, };
 
 /**
- * Load on a machine row.
+ * Load on a machine row. `None`: the machine doesn't report it (yet).
  */
-export type Usage = { cpu_pct: number, mem_used_bytes: number, mem_total_bytes: number, };
+export type Usage = { cpu_pct: number | null, mem_used_bytes: number | null, mem_total_bytes: number | null, };

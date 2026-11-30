@@ -1,2 +1,2 @@
-drop table notifications;
-drop table activity_events;
+DROP TABLE notifications;
+DROP TABLE activity_events;

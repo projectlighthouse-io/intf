@@ -1,1 +1,1 @@
-alter table teams drop column mesh_range;
+ALTER TABLE teams DROP COLUMN mesh_range;

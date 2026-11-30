@@ -1,1 +1,1 @@
-drop table sessions;
+DROP TABLE sessions;

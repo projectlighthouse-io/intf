@@ -1,31 +1,31 @@
-create table users (
-    id integer primary key autoincrement,
+CREATE TABLE users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     -- Names the user in URLs and JSON (`db::Uuid<User>`); `id` stays internal.
-    uuid blob not null unique,
-    name text,
+    uuid BLOB NOT NULL UNIQUE,
+    name TEXT,
     -- NOCASE (intf): Ada@x.com and ada@x.com are one account, for uniqueness and lookups.
-    email text not null unique collate nocase,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
     -- Null for accounts without a password (social login, passkeys only).
-    password_hash text,
-    remember_token text,
-    created_at text not null default current_timestamp
+    password_hash TEXT,
+    remember_token TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- API tokens (`.tokens()` on the auth layer). Only SHA-256 hashes are stored.
-create table api_tokens (
-    id integer primary key autoincrement,
+CREATE TABLE api_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     -- The UUIDv7 that names the token in URLs and JSON (`db::Uuid<ApiToken>`).
-    uuid blob not null unique,
-    user_id integer not null references users (id),
-    name text not null,
-    token_hash text not null unique,
-    expires_at integer,
-    created_at text not null default current_timestamp
+    uuid BLOB NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL REFERENCES users (id),
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at INTEGER,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Password reset tokens: one per user, SHA-256 hash, unix-seconds creation time.
-create table password_resets (
-    user_id integer primary key references users (id),
-    token_hash text not null,
-    created_at integer not null
+CREATE TABLE password_resets (
+    user_id INTEGER PRIMARY KEY REFERENCES users (id),
+    token_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL
 );

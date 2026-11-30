@@ -1,5 +1,5 @@
-drop table machine_labels;
-drop table machine_facts;
-drop table machine_presence;
-drop table machines;
-drop table pools;
+DROP TABLE machine_labels;
+DROP TABLE machine_facts;
+DROP TABLE machine_presence;
+DROP TABLE machines;
+DROP TABLE pools;

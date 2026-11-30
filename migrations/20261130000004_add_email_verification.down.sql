@@ -1,2 +1,2 @@
-drop table email_verifications;
-alter table users drop column email_verified_at;
+DROP TABLE email_verifications;
+ALTER TABLE users DROP COLUMN email_verified_at;

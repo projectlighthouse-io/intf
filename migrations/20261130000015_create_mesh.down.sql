@@ -1,5 +1,5 @@
-drop table terminal_sessions;
-drop table ping_runs;
-drop table agent_connections;
-drop table machine_metrics;
-drop table mesh_links;
+DROP TABLE terminal_sessions;
+DROP TABLE ping_runs;
+DROP TABLE agent_connections;
+DROP TABLE machine_metrics;
+DROP TABLE mesh_links;

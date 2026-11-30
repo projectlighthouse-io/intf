@@ -1,1 +1,1 @@
-alter table users drop column current_team_id;
+ALTER TABLE users DROP COLUMN current_team_id;

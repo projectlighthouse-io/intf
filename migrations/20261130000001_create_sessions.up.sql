@@ -1,7 +1,7 @@
-create table sessions (
-    id text primary key,
-    data blob not null,
-    expires_at integer not null
+CREATE TABLE sessions (
+    id TEXT PRIMARY KEY,
+    data BLOB NOT NULL,
+    expires_at INTEGER NOT NULL
 );
 
-create index sessions_expires_at on sessions (expires_at);
+CREATE INDEX sessions_expires_at ON sessions (expires_at);

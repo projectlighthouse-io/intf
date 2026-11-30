@@ -4,4 +4,4 @@
 -- here would lose the columns other modules add.) Apps whose users table
 -- predates that: rebuild it by hand with `password_hash text` nullable,
 -- keeping every column it has now.
-select 1;
+SELECT 1;

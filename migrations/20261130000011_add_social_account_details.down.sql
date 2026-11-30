@@ -1,4 +1,4 @@
-alter table social_accounts drop column email;
-alter table social_accounts drop column username;
-alter table social_accounts drop column avatar_url;
-alter table social_accounts drop column last_used_at;
+ALTER TABLE social_accounts DROP COLUMN email;
+ALTER TABLE social_accounts DROP COLUMN username;
+ALTER TABLE social_accounts DROP COLUMN avatar_url;
+ALTER TABLE social_accounts DROP COLUMN last_used_at;

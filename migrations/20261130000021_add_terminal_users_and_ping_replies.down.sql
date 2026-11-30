@@ -1,2 +1,2 @@
-alter table ping_runs drop column replies;
-alter table machine_facts drop column terminal_users;
+ALTER TABLE ping_runs DROP COLUMN replies;
+ALTER TABLE machine_facts DROP COLUMN terminal_users;

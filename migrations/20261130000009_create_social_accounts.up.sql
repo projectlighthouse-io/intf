@@ -1,10 +1,10 @@
 -- One row per provider account linked to a user.
-create table social_accounts (
-    id integer primary key autoincrement,
-    user_id integer not null references users (id),
-    provider text not null,
-    provider_id text not null,
-    created_at text not null default current_timestamp,
-    unique (provider, provider_id)
+CREATE TABLE social_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users (id),
+    provider TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (provider, provider_id)
 );
-create index social_accounts_user_id on social_accounts (user_id);
+CREATE INDEX social_accounts_user_id ON social_accounts (user_id);

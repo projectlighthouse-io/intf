@@ -1,3 +1,3 @@
-drop table password_resets;
-drop table api_tokens;
-drop table users;
+DROP TABLE password_resets;
+DROP TABLE api_tokens;
+DROP TABLE users;

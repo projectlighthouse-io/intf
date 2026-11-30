@@ -1,2 +1,2 @@
-drop table join_attempts;
-drop table join_tokens;
+DROP TABLE join_attempts;
+DROP TABLE join_tokens;

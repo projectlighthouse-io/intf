@@ -1,1 +1,1 @@
-drop table instance_settings;
+DROP TABLE instance_settings;

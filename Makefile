@@ -2,7 +2,7 @@
 CARGO ?= cargo
 DB    ?= storage/intf.db
 
-.PHONY: agents agent-mac release deploy test-pg dev up fmt fmt-check lint test check migrate db-reset key types fe-install fe-dev fe-preview fe-check fe-test fe-build
+.PHONY: agents agent-mac release deploy image test-pg dev up fmt fmt-check lint test check migrate db-reset key types fe-install fe-dev fe-preview fe-check fe-test fe-build
 
 dev: ## Run the control plane
 	APP_ENV=$${APP_ENV:-development} $(CARGO) run --bin intf -- serve
@@ -84,6 +84,12 @@ release: fe-build agents
 deploy: release
 	@test -n "$(HOST)" -a -n "$(DOMAIN)" || { echo "usage: make deploy HOST=<ip or name> DOMAIN=<domain>"; exit 2; }
 	scripts/deploy.sh $(HOST) $(DOMAIN)
+
+# The release binary in an image, for App Platform: make image IMAGE=registry.digitalocean.com/<registry>/intf
+# then docker push it (doctl registry login first). Only packages the binary.
+IMAGE ?= intf:$(shell git rev-parse --short HEAD)
+image: release
+	docker build --platform linux/amd64 -f scripts/image.Dockerfile -t $(IMAGE) target/x86_64-unknown-linux-musl/release
 
 # Built natively: run on an Apple silicon Mac.
 agent-mac:

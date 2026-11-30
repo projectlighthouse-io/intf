@@ -143,6 +143,65 @@ App Platform has no persistent disk, so it needs Postgres. One instance.
   overlap is safe: jobs claim their work in the database, and agents on the draining
   instance reconnect to the new one within a few seconds.
 
-How the binary gets onto App Platform is still open (see `.tinker/progress.md`): App
-Platform runs containers, so either a minimal image that only holds the release binary, or
-a buildpack build.
+### Shipping the image
+
+App Platform runs images, so the release binary is packaged in one: a distroless static
+base (CA certificates, a non-root user, no shell) plus `/intf`. Nothing is built inside the
+image.
+
+```sh
+doctl registry login
+make image IMAGE=registry.digitalocean.com/<registry>/intf:$(git rev-parse --short HEAD)
+docker push registry.digitalocean.com/<registry>/intf:<tag>
+```
+
+### App spec
+
+```yaml
+name: intf
+services:
+  - name: panel
+    image:
+      registry_type: DOCR
+      repository: intf
+      tag: "<tag>"
+    instance_count: 1            # one instance for now
+    http_port: 8080
+    health_check:
+      http_path: /health/ready
+    envs:
+      - key: APP_URL
+        value: https://intf.example.com
+      - key: APP_KEY
+        type: SECRET
+        value: "<openssl rand -base64 32>"
+      - key: DATABASE_URL
+        scope: RUN_TIME
+        value: ${db.DATABASE_URL}
+      - key: TRUSTED_PROXY
+        value: 10.0.0.0/8
+jobs:
+  - name: migrate
+    kind: PRE_DEPLOY
+    image:
+      registry_type: DOCR
+      repository: intf
+      tag: "<tag>"
+    run_command: /intf migrate
+    envs:
+      - key: APP_KEY
+        type: SECRET
+        value: "<the same key>"
+      - key: DATABASE_URL
+        value: ${db.DATABASE_URL}
+databases:
+  - name: db
+    engine: PG
+    version: "18"
+    production: true
+    cluster_name: intf-db
+```
+
+To deploy a new version, push an image with a new tag and change `tag` in both places
+(or use `doctl apps update`). The pre-deploy job migrates before the new instance starts;
+the old one drains on SIGTERM while agents move over.

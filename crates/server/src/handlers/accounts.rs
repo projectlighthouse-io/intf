@@ -48,7 +48,10 @@ pub async fn login_page(cx: Cx<App>) -> Result<inertia::Page<LoginPage>> {
 }
 
 /// `POST /logout`.
-pub async fn logout(auth: Auth<User>) -> Redirect {
+pub async fn logout(cx: Cx<App>, ip: ClientIp, auth: Auth<User>) -> Redirect {
+    if let Some(user) = auth.user() {
+        crate::activity::account(&cx, user.id, Some(ip), domain::activity::Activity::SignedOut).await;
+    }
     auth.logout();
     Redirect::to_route("login")
 }

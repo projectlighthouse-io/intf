@@ -204,3 +204,17 @@ async fn a_missing_pool_renders_the_error_page_as_a_404() {
     assert_eq!(page["props"]["status"], 404);
     assert!(page["props"]["request_id"].is_null());
 }
+
+#[tokio::test]
+async fn the_feed_shows_the_teams_sign_ins_and_sign_outs() {
+    let t = TestApp::new().await;
+    t.sam_with_team().await;
+    let uuid = t.create_pool(json!({ "name": "home" })).await;
+    t.post("/logout", json!({})).await;
+    t.post("/login", json!({ "email": "sam@example.com", "password": PASSWORD })).await;
+
+    let feed = t.visit(&format!("/pools/{uuid}/activity?filter=security")).await.json();
+    let texts: Vec<&str> =
+        feed["props"]["events"].as_array().expect("events").iter().filter_map(|e| e["data"]["text"].as_str()).collect();
+    assert!(texts.contains(&"signed out of the panel") && texts.contains(&"signed in to the panel"), "{texts:?}");
+}

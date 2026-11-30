@@ -38,6 +38,9 @@ pub enum Activity {
         /// How.
         method: SignInMethod,
     },
+    /// Someone signed out.
+    #[serde(rename = "auth.signed_out")]
+    SignedOut,
     /// Someone changed their password.
     #[serde(rename = "auth.password_changed")]
     PasswordChanged,

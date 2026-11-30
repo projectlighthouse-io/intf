@@ -604,8 +604,17 @@ fn category(a: &Activity) -> Option<ActivityFilter> {
         Activity::TerminalOpened { .. }
         | Activity::TerminalClosed { .. }
         | Activity::JoinTokenCreated { .. }
-        | Activity::JoinTokenRevoked { .. } => ActivityFilter::Security,
-        _ => return None,
+        | Activity::JoinTokenRevoked { .. }
+        | Activity::SignedIn { .. }
+        | Activity::SignedOut
+        | Activity::PasswordChanged
+        | Activity::TwoFactorEnabled
+        | Activity::TwoFactorDisabled
+        | Activity::PasskeyAdded
+        | Activity::PasskeyRemoved
+        | Activity::ApiTokenCreated { .. }
+        | Activity::ApiTokenRevoked => ActivityFilter::Security,
+        Activity::TeamCreated => return None,
     })
 }
 
@@ -685,15 +694,33 @@ async fn view(app: &App, machines: &[MachineWithPresence], e: ActivityEvent) -> 
         Activity::MachineRemoved => other("removed a machine".into(), Tone::Warn),
         Activity::PingSent { .. } => other("pinged a machine".into(), Tone::Idle),
         Activity::TerminalClosed { reason, .. } => {
-            let why = match reason {
-                TerminalEndReason::Closed => "closed",
-                TerminalEndReason::IdleTimeout => "idle",
-                TerminalEndReason::Disconnected => "disconnected",
-                TerminalEndReason::MachineOffline => "machine offline",
+            // A web terminal session ending; never confused with signing out of the panel.
+            let text = match reason {
+                TerminalEndReason::Closed => "closed a terminal",
+                TerminalEndReason::IdleTimeout => "had a terminal closed for being idle",
+                TerminalEndReason::Disconnected => "disconnected from a terminal",
+                TerminalEndReason::MachineOffline => "lost a terminal: the machine went offline",
             };
-            other(format!("terminal ended ({why})"), Tone::Idle)
+            other(text.into(), Tone::Idle)
         }
-        other_activity => other(format!("{other_activity:?}"), Tone::Idle),
+        Activity::SignedIn { method } => other(
+            match method {
+                domain::activity::SignInMethod::Password => "signed in to the panel".into(),
+                domain::activity::SignInMethod::Passkey => "signed in to the panel with a passkey".into(),
+                domain::activity::SignInMethod::Github => "signed in to the panel with GitHub".into(),
+                domain::activity::SignInMethod::Google => "signed in to the panel with Google".into(),
+            },
+            Tone::Idle,
+        ),
+        Activity::SignedOut => other("signed out of the panel".into(), Tone::Idle),
+        Activity::PasswordChanged => other("changed their password".into(), Tone::Idle),
+        Activity::TwoFactorEnabled => other("turned on two-factor".into(), Tone::Ok),
+        Activity::TwoFactorDisabled => other("turned off two-factor".into(), Tone::Warn),
+        Activity::PasskeyAdded => other("added a passkey".into(), Tone::Idle),
+        Activity::PasskeyRemoved => other("removed a passkey".into(), Tone::Idle),
+        Activity::ApiTokenCreated { name } => other(format!("created API token “{name}”"), Tone::Idle),
+        Activity::ApiTokenRevoked => other("revoked an API token".into(), Tone::Idle),
+        Activity::TeamCreated => other("created the team".into(), Tone::Ink),
     };
     EventView { uuid: e.uuid, at: Rfc3339(e.created_at), actor, machine, body }
 }

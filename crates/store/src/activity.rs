@@ -73,9 +73,12 @@ impl ActivityStore for SqliteStore {
         limit: u32,
     ) -> StoreResult<Vec<ActivityEvent>> {
         let rows = sqlx::query(&format!(
-            "select {EVENT} from activity_events \
-             where pool_id = ?1 and (?2 is null or id < ?2) \
-             order by id desc limit ?3"
+            // The pool's events, and its team's own (sign-ins, two-factor, tokens), which have no pool.
+            "SELECT {EVENT} FROM activity_events \
+             WHERE (pool_id = ?1 \
+                    OR (pool_id IS NULL AND team_id = (SELECT team_id FROM pools WHERE id = ?1))) \
+               AND (?2 IS NULL OR id < ?2) \
+             ORDER BY id DESC LIMIT ?3"
         ))
         .bind(pool)
         .bind(before)

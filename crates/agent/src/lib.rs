@@ -59,6 +59,40 @@ pub enum Error {
     /// The server removed this machine.
     #[error("the server removed this machine: {0}")]
     Removed(String),
+    /// Joined, but WireGuard never shook hands with the hub: this network drops the UDP.
+    #[error(
+        "UDP to the hub is blocked: no WireGuard handshake with {hub} in {}s. This network (or a firewall) \
+         drops outgoing UDP to it. Try another network, e.g. a phone hotspot; the agent connects by itself \
+         once UDP gets through.",
+        after.as_secs()
+    )]
+    UdpBlocked {
+        /// The hub's endpoint.
+        hub: std::net::SocketAddr,
+        /// How long it waited.
+        after: Duration,
+    },
+}
+
+/// How long a new machine waits for its first handshake with the hub.
+pub const HUB_HANDSHAKE_WAIT: Duration = Duration::from_secs(25);
+
+/// After joining: wait for a WireGuard handshake with the hub, so a network that drops UDP
+/// fails the join with [`Error::UdpBlocked`] instead of silently. A machine with no peer to
+/// dial (the hub itself) has nothing to wait for.
+pub async fn wait_for_hub(host: &Host, within: Duration) -> Result<(), Error> {
+    let deadline = tokio::time::Instant::now() + within;
+    loop {
+        let peers = host.wg.status().await?;
+        let Some(hub) = peers.iter().find_map(|p| p.endpoint) else { return Ok(()) };
+        if peers.iter().any(|p| p.endpoint.is_some() && p.last_handshake.is_some()) {
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(Error::UdpBlocked { hub, after: within });
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
 }
 
 impl From<tokio_tungstenite::tungstenite::Error> for Error {
@@ -303,5 +337,44 @@ mod tests {
         assert!(ws_url("http://panel.sam.dev", "/x").is_err(), "no plain http over a network");
         assert!(ws_url("http://127.0.0.1.evil.com", "/x").is_err());
         assert!(ws_url("panel.sam.dev", "/x").is_err());
+    }
+}
+
+#[cfg(test)]
+mod hub_wait_tests {
+    use super::*;
+    use wg::{Driver, DriverName, PrivateKey, WireGuard};
+
+    async fn spoke() -> (Host, wg::fake::Fake) {
+        let host = Host::new(DriverName::Fake, vec![]);
+        let Driver::Fake(fake) = &host.wg else { unreachable!("asked for fake") };
+        let hub = proto::Peer {
+            public_key: "hub".into(),
+            endpoint: Some("203.0.113.1:51820".parse().expect("addr")),
+            allowed_ips: vec![],
+            keepalive: Some(25),
+        };
+        let config = proto::Config {
+            address: "10.80.0.2/24".parse().expect("net"),
+            listen_port: 51820,
+            forward: false,
+            peers: vec![hub],
+        };
+        fake.apply(&PrivateKey::generate().expect("key"), &config).await.expect("apply");
+        let fake = fake.clone();
+        (host, fake)
+    }
+
+    #[tokio::test]
+    async fn no_handshake_with_the_hub_is_udp_blocked() {
+        let (host, fake) = spoke().await;
+        let err = wait_for_hub(&host, Duration::ZERO).await.expect_err("no handshake");
+        assert!(matches!(err, Error::UdpBlocked { .. }));
+        assert!(err.to_string().starts_with("UDP to the hub is blocked"));
+
+        fake.handshake(1);
+        wait_for_hub(&host, Duration::ZERO).await.expect("handshake");
+        // The hub itself has nobody to dial.
+        wait_for_hub(&Host::new(DriverName::Fake, vec![]), Duration::ZERO).await.expect("hub");
     }
 }

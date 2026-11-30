@@ -76,7 +76,9 @@ async fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
-            ExitCode::FAILURE
+            // install.sh still installs the service on 3: the machine joins once UDP gets through.
+            let udp_blocked = matches!(e.downcast_ref::<agent::Error>(), Some(agent::Error::UdpBlocked { .. }));
+            if udp_blocked { ExitCode::from(3) } else { ExitCode::FAILURE }
         }
     }
 }
@@ -103,6 +105,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let state = agent::join(&opts, &host).await?;
             agent::state::save(&cli.state_dir, &state)?;
             tracing::info!(machine = %state.machine, "joined");
+            agent::wait_for_hub(&host, agent::HUB_HANDSHAKE_WAIT).await?;
             if exit {
                 return Ok(());
             }

@@ -38,9 +38,10 @@ min_password_length = 12
 [agents]
 # No heartbeat for this long: the machine is offline (agents beat every 15 s).
 offline_after = "60s"
-# A join that hasn't shaken hands with the hub by then has failed.
-handshake_timeout = "120s"
-check_every = "15s"
+# A join that hasn't shaken hands with the hub by then has failed: UDP to the hub is
+# blocked. The agent gives up after 25 s too, so the page shows it within 30 s.
+handshake_timeout = "25s"
+check_every = "5s"
 # Health samples older than this are deleted.
 metrics_retention = "7d"
 # A web terminal nobody typed in for this long is closed.

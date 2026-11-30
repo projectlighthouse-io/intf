@@ -292,7 +292,9 @@ impl JoinErrorKind {
             Self::TokenUsedUp { max_uses } => format!("The join token was already used {max_uses} times."),
             Self::TokenRevoked { .. } => "The join token was revoked.".into(),
             Self::PoolFull { mesh_cidr } => format!("No free addresses left in {mesh_cidr}."),
-            Self::HandshakeTimeout { after, .. } => format!("No WireGuard handshake after {}s.", after.0),
+            Self::HandshakeTimeout { after, hub_endpoint } => {
+                format!("UDP to the hub is blocked: no WireGuard handshake with {hub_endpoint} after {}s.", after.0)
+            }
             Self::AgentUnsupported { version, minimum } => {
                 format!("Agent {version} is too old; {minimum} or newer is needed.")
             }
@@ -401,7 +403,10 @@ mod tests {
         assert_eq!(v["step"], "handshake");
         assert_eq!(v["after"], 60);
         assert_eq!(serde_json::from_value::<JoinError>(v).expect("back"), e);
-        assert_eq!(e.kind.message(), "No WireGuard handshake after 60s.");
+        assert_eq!(
+            e.kind.message(),
+            "UDP to the hub is blocked: no WireGuard handshake with 203.0.113.10:51820 after 60s."
+        );
     }
 
     #[test]

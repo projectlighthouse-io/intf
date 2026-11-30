@@ -127,8 +127,8 @@ impl Default for AgentsConfig {
     fn default() -> Self {
         Self {
             offline_after: Duration::from_secs(60),
-            handshake_timeout: Duration::from_secs(120),
-            check_every: Duration::from_secs(15),
+            handshake_timeout: Duration::from_secs(25),
+            check_every: Duration::from_secs(5),
             metrics_retention: Duration::from_secs(7 * 86_400),
             terminal_idle: Duration::from_secs(15 * 60),
         }

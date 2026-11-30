@@ -36,7 +36,7 @@ const hub = computed(() => props.attempt.facts.hub_name)
 const summary = computed(() => {
   const e = props.attempt.error
   if (e.code === 'handshake_timeout') {
-    return `The ${noun.value} reached the control plane and got its mesh IP, but no WireGuard handshake arrived from it in ${e.after_secs} seconds. Usually outbound UDP is blocked.`
+    return `UDP to the hub is blocked. The ${noun.value} reached the control plane and got its mesh IP, but no WireGuard handshake arrived from it in ${e.after_secs} seconds. It comes online by itself once it’s on a network that lets UDP through.`
   }
   if (e.code.startsWith('token_')) return 'The join token wasn’t accepted. Create a new install command and run it again.'
   if (e.code === 'pool_full') return 'There are no free addresses left in this pool’s range.'

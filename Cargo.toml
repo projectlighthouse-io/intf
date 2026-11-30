@@ -63,3 +63,8 @@ unnested_or_patterns = "warn"
 dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"
+
+# macOS 27's `strip` corrupts proc-macro dylibs in release builds (dlopen: "mis-aligned
+# LINKEDIT string pool"). Build tools stay unstripped; the binaries we ship are unaffected.
+[profile.release.build-override]
+strip = false

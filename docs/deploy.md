@@ -1,0 +1,148 @@
+# Deploying intf
+
+intf is one binary. The UI, the agent binaries and the default config are built into it,
+so a deploy is that file plus a few environment variables. Where it runs (your laptop, a
+droplet, bare metal, App Platform) is an ops choice and never changes the code.
+
+**One instance for now.** Run exactly one panel per database. More instances will need a
+remote Postgres as the single source of truth (see `.tinker/phase2/cluster.md` in the
+repository); SQLite never supports more than one.
+
+## Building
+
+```sh
+make release    # UI + agents + panel → target/x86_64-unknown-linux-musl/release/intf
+```
+
+`make release` builds the UI (`make fe-build`) and the Linux agents (`make agents`) first, so
+the binary carries them. Add the Mac agent with `make agent-mac` before it, on a Mac. The
+result is a static Linux x86_64 binary (about 35 MB).
+
+## Configuration
+
+Everything that differs per install comes from the environment. A `config/` folder next to
+the binary, if present, replaces the built-in config (useful in a checkout; not needed in a
+deploy).
+
+| Variable | Example | Notes |
+|---|---|---|
+| `APP_ENV` | `production` | JSON logs, HSTS, trusted proxy `127.0.0.1` |
+| `APP_URL` | `https://intf.example.com` | Where people reach the panel. Passkeys are bound to its host: changing it later invalidates them. |
+| `APP_KEY` | `openssl rand -base64 32` | Encrypts secrets at rest and signs cookies. **Back it up** (see below). |
+| `DATABASE_URL` | `sqlite:///var/lib/intf/intf.db` or `postgres://…` | Picks the database |
+| `PORT` | `8080` | Set by platforms: listen on `0.0.0.0:$PORT` |
+| `INTF_ADDR` | `127.0.0.1:3000` | Listen address when there's no `PORT` (wins over `PORT`) |
+| `TRUSTED_PROXY` | `127.0.0.1/32` | The proxy whose `X-Forwarded-For` is believed (production config) |
+| `LOG_FORMAT` | `json` | `pretty` for a terminal |
+| `RUST_LOG` | `info,server=debug` | Log filter |
+| `MAIL_URL`, `MAIL_FROM` | `smtps://user:pass@smtp.example.com` | Defaults to logging mail |
+| `INTF_BACKUP_DIR`, `INTF_BACKUP_AT` | `/var/lib/intf/backups`, `03:00` | SQLite backups (UTC; empty `AT` turns them off) |
+| `BACKUP_S3_*` | see below | Optional upload of each backup |
+
+`intf config:show` prints the resolved config with secrets redacted.
+
+### Rotating `APP_KEY`
+
+`APP_KEY` is a comma-separated list, newest first. New data is written with the first key;
+data written with an older one still opens while that key stays in the list.
+
+1. Generate a key: `openssl rand -base64 32`.
+2. Put it first: `APP_KEY=<new>,<old>`, and restart.
+3. Keep the old key in the list: two-factor secrets sealed with it are only re-sealed when
+   their owner sets two-factor up again. Remove it once nobody depends on it (or accept that
+   those people set two-factor up again).
+
+Losing `APP_KEY` signs everyone out and makes encrypted secrets unreadable. Keep a copy
+with your backups.
+
+## Local development
+
+```sh
+make key   # once: an APP_KEY in .env
+make up    # Vite and the panel together; Ctrl-C stops both
+```
+
+The checkout's `config/` and `public/` folders are read from disk, so edits show up on
+restart (UI changes live, through Vite).
+
+## A droplet or bare metal (systemd + Caddy)
+
+```sh
+make deploy HOST=203.0.113.10 DOMAIN=intf.example.com
+```
+
+Point the domain's DNS (an `A` record) at the server first: Caddy gets the HTTPS
+certificate on the first request. `make deploy` builds the release and runs
+`scripts/deploy.sh`, which, over ssh as root:
+
+1. copies the binary to `/usr/local/bin/intf`;
+2. creates the `intf` user and `/var/lib/intf` (database and backups, mode 0700);
+3. writes `/etc/intf/env` once (a new `APP_KEY` among it; later runs keep the file);
+4. installs a systemd service that runs `intf migrate`, then `intf serve`;
+5. installs Caddy and a Caddyfile that proxies `DOMAIN` to `127.0.0.1:3000`;
+6. restarts intf and checks `/health/ready`.
+
+Run it again to upgrade: the binary is replaced, the data and `/etc/intf/env` stay, and
+SIGTERM lets open requests finish while agents reconnect.
+
+To use Postgres instead of SQLite on a server, set `DATABASE_URL=postgres://…` in
+`/etc/intf/env` and restart; nothing else changes.
+
+The hub machine (often the same droplet) also needs UDP 51820 open for WireGuard.
+
+### Backups (SQLite)
+
+Every day at `INTF_BACKUP_AT` (03:00 UTC by default), the running panel writes a consistent
+copy (`VACUUM INTO`) to `INTF_BACKUP_DIR` and keeps the newest 7. `intf backup` makes one
+now. To also upload each one to an S3-compatible bucket (DO Spaces, R2, MinIO, …), set:
+
+```sh
+BACKUP_S3_ENDPOINT=https://ams3.digitaloceanspaces.com
+BACKUP_S3_REGION=ams3
+BACKUP_S3_BUCKET=my-intf-backups
+BACKUP_S3_PREFIX=intf/            # optional
+BACKUP_S3_ACCESS_KEY=…
+BACKUP_S3_SECRET_KEY=…
+```
+
+A bucket without the rest stops the panel at startup with a clear message.
+
+### Restoring
+
+On the server (or a fresh one, after `make deploy` to it):
+
+```sh
+systemctl stop intf
+sudo -u intf env $(cat /etc/intf/env | xargs) intf restore /var/lib/intf/backups/intf-….db
+systemctl start intf
+```
+
+`intf restore` refuses while a panel is running on the database, checks the backup with
+SQLite's integrity check, keeps the current database as `<file>.before-restore`, and puts
+the backup in place. On a new server, copy the old server's `APP_KEY` into
+`/etc/intf/env` first, and point DNS at the new server: the agents reconnect to the name.
+
+### Postgres
+
+Use the database's own backups: Managed Postgres keeps daily backups and point-in-time
+recovery; on your own server, a `pg_dump` systemd timer. `intf backup` is for SQLite only.
+
+## App Platform (Managed Postgres)
+
+App Platform has no persistent disk, so it needs Postgres. One instance.
+
+- **Database:** a Managed Postgres 18 cluster attached to the app; `DATABASE_URL` from it.
+- **Pre-deploy job:** `intf migrate`.
+- **Run command:** `intf serve` (listens on `$PORT`).
+- **Health check:** HTTP `/health/ready`.
+- **Env:** `APP_ENV=production`, `APP_URL=https://<your domain>`, `APP_KEY` (encrypted),
+  `TRUSTED_PROXY=10.0.0.0/8` (App Platform's load balancers reach the app from private
+  addresses and set `X-Forwarded-For`; check the range in your app's logs before
+  trusting it).
+- **Deploys:** App Platform runs the old and new instance side by side for a moment. That
+  overlap is safe: jobs claim their work in the database, and agents on the draining
+  instance reconnect to the new one within a few seconds.
+
+How the binary gets onto App Platform is still open (see `.tinker/progress.md`): App
+Platform runs containers, so either a minimal image that only holds the release binary, or
+a buildpack build.

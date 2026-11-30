@@ -1,0 +1,13 @@
+# Production: loaded on top of default.toml when APP_ENV=production. Everything that differs
+# per install still comes from env vars (see docs/deploy.md).
+
+[server]
+# TLS ends at the proxy in front (Caddy, App Platform): tell browsers to stay on HTTPS.
+hsts = true
+# The proxy whose X-Forwarded-For is believed: Caddy on the same machine by default. On App
+# Platform set TRUSTED_PROXY to its load balancers' range (see docs/deploy.md).
+trusted_proxies = ["env(TRUSTED_PROXY, 127.0.0.1/32)"]
+
+[logging]
+# One JSON object per line, for whatever collects stdout.
+format = "env(LOG_FORMAT, json)"

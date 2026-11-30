@@ -2,7 +2,7 @@
 CARGO ?= cargo
 DB    ?= storage/intf.db
 
-.PHONY: agents agent-mac test-pg dev up fmt fmt-check lint test check migrate db-reset key types fe-install fe-dev fe-preview fe-check fe-test fe-build
+.PHONY: agents agent-mac release deploy test-pg dev up fmt fmt-check lint test check migrate db-reset key types fe-install fe-dev fe-preview fe-check fe-test fe-build
 
 dev: ## Run the control plane
 	APP_ENV=$${APP_ENV:-development} $(CARGO) run --bin intf -- serve
@@ -73,6 +73,17 @@ agents:
 	$(CARGO) zigbuild --release -p agent --bin intf-agent --target aarch64-unknown-linux-musl
 	$(call publish-agent,linux-amd64,x86_64-unknown-linux-musl)
 	$(call publish-agent,linux-arm64,aarch64-unknown-linux-musl)
+
+# The panel for a Linux server, with the UI, the agents and the config inside: one static
+# file. The UI and agents are built first so the binary carries them.
+release: fe-build agents
+	$(CARGO) zigbuild --release -p server --bin intf --target x86_64-unknown-linux-musl
+	@ls -lh target/x86_64-unknown-linux-musl/release/intf
+
+# Install or update intf on a server: make deploy HOST=203.0.113.10 DOMAIN=intf.example.com
+deploy: release
+	@test -n "$(HOST)" -a -n "$(DOMAIN)" || { echo "usage: make deploy HOST=<ip or name> DOMAIN=<domain>"; exit 2; }
+	scripts/deploy.sh $(HOST) $(DOMAIN)
 
 # Built natively: run on an Apple silicon Mac.
 agent-mac:

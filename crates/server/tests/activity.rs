@@ -34,6 +34,11 @@ async fn account_actions_are_logged_once_there_is_a_team() {
 
     assert_eq!(
         log(&t).await,
-        [Activity::TeamCreated, Activity::SignedIn { method: SignInMethod::Password }, Activity::PasswordChanged]
+        [
+            Activity::TeamCreated,
+            Activity::SignedOut,
+            Activity::SignedIn { method: SignInMethod::Password },
+            Activity::PasswordChanged
+        ]
     );
 }

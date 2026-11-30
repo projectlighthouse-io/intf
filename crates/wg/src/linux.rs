@@ -76,7 +76,13 @@ impl<R: Run> Linux<R> {
 
 /// The `wg syncconf` input: `[Interface]` and one `[Peer]` per peer.
 pub(crate) fn wg_config(key: &PrivateKey, config: &proto::Config) -> String {
-    let mut out = format!("[Interface]\nPrivateKey = {}\nListenPort = {}\n", key.to_base64(), config.listen_port);
+    let mut out = format!("[Interface]\nPrivateKey = {}\n", key.to_base64());
+    // 0 means any port: leave it out, so `syncconf` keeps the port the interface already has.
+    // `ListenPort = 0` would pick a new one on every apply, and the hub would keep sending to
+    // the old one until the next keepalive.
+    if config.listen_port != 0 {
+        let _ = writeln!(out, "ListenPort = {}", config.listen_port);
+    }
     for p in &config.peers {
         // Writing to a String cannot fail.
         let _ = write!(out, "\n[Peer]\nPublicKey = {}\n", p.public_key);
@@ -217,6 +223,14 @@ mod tests {
         assert!(conf.contains(&format!("PrivateKey = {}", key.to_base64())));
         assert!(conf.contains("AllowedIPs = 10.80.1.0/24") && conf.contains("PersistentKeepalive = 25"), "{conf}");
         assert!(!commands.iter().any(|c| c.contains(&key.to_base64())), "key never on a command line");
+        assert!(conf.contains("ListenPort = 51820"), "{conf}");
+    }
+
+    #[test]
+    fn any_port_keeps_the_current_one() {
+        let key = PrivateKey::generate().expect("rng");
+        let conf = wg_config(&key, &proto::Config { listen_port: 0, ..config(false) });
+        assert!(!conf.contains("ListenPort"), "no ListenPort: syncconf keeps the port it has\n{conf}");
     }
 
     #[tokio::test]

@@ -9,6 +9,7 @@ use validate::Valid;
 
 use crate::{
     access::{self, TeamRole, failed},
+    client_ip::ClientIp,
     requests::teams::NewTeam,
     state::App,
     users::User,
@@ -65,6 +66,7 @@ pub async fn create_page(_: Authed<User>) -> inertia::Page<CreatePage> {
 /// page that needed a team, if any.
 pub async fn store(
     cx: Cx<App>,
+    ip: ClientIp,
     user: Authed<User>,
     mut current: CurrentTeam<TeamRole>,
     session: Session,
@@ -72,6 +74,7 @@ pub async fn store(
 ) -> Result<Redirect> {
     let t = access::teams(&cx.db);
     let team = t.create_team(user.id, None, input.name.trim()).await.map_err(failed)?;
+    crate::activity::record(&cx, team.id, user.id, Some(ip), domain::activity::Activity::TeamCreated).await;
     if let Some(m) = t.team_access(team.id, user.id).await.map_err(failed)? {
         current.set(&m).await.map_err(failed)?;
     }

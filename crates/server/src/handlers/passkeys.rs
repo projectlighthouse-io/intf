@@ -6,6 +6,7 @@
 //! browser posts `credential.toJSON()` back.
 
 use auth::{Auth, Authed, Provider, RecentlyConfirmed};
+use domain::activity::{Activity, SignInMethod};
 use factor2::Device;
 use passkeys::{CreationChallengeResponse, Passkey, RequestChallengeResponse, Uuid};
 use route::{
@@ -81,11 +82,13 @@ pub async fn add_options(
 /// `POST /account/passkeys`.
 pub async fn add(
     cx: Cx<App>,
+    ip: ClientIp,
     user: RecentlyConfirmed<User>,
     session: Session,
     input: Valid<Json<AddPasskey>>,
 ) -> Result<Redirect> {
     cx.passkeys.finish_registration(&session, user.id, input.name.trim(), &input.credential).await.map_err(failed)?;
+    crate::activity::account(&cx, user.id, Some(ip), Activity::PasskeyAdded).await;
     Ok(Redirect::to_route("account"))
 }
 
@@ -105,11 +108,15 @@ pub async fn rename(
 /// `DELETE /account/passkeys/{passkey}`. Sudo mode.
 pub async fn remove(
     cx: Cx<App>,
+    ip: ClientIp,
     user: RecentlyConfirmed<User>,
     Path(passkey): Path<Uuid<Passkey>>,
 ) -> Result<Redirect> {
     match cx.passkeys.remove(user.id, passkey).await.map_err(failed)? {
-        true => Ok(Redirect::to_route("account")),
+        true => {
+            crate::activity::account(&cx, user.id, Some(ip), Activity::PasskeyRemoved).await;
+            Ok(Redirect::to_route("account"))
+        }
         false => Err(StatusCode::NOT_FOUND.into_response()),
     }
 }
@@ -130,6 +137,7 @@ pub async fn login(
     input: Valid<Json<UsePasskey>>,
 ) -> Result<Redirect> {
     let used = cx.passkeys.finish_login(&session, Some(ip.0), &input.credential).await.map_err(failed)?;
+    crate::activity::account(&cx, used.user_id, Some(ip), Activity::SignedIn { method: SignInMethod::Passkey }).await;
     log_in(&cx, &auth, used.user_id, false).await
 }
 

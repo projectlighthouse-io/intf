@@ -2,6 +2,7 @@
 //! account settings. Adapted from the toolkit's `factor2` stubs.
 
 use auth::{AttemptError, Auth, Authed, Provider, RecentlyConfirmed};
+use domain::activity::{Activity, SignInMethod};
 use factor2::{ChallengeError, Code, Device, Setup, Status, TrustedDevice, Uuid};
 use route::{
     Body, Cx, IntoResponse, Json, Path, Redirect,
@@ -51,6 +52,7 @@ fn trust_days(cx: &App) -> u64 {
 /// The auth layer throttles failures per email and IP (`[rate_limits] login`).
 pub async fn login(
     cx: Cx<App>,
+    ip: ClientIp,
     auth: Auth<User>,
     session: Session,
     device: Device,
@@ -73,6 +75,7 @@ pub async fn login(
         tf.begin(&session, user.id, input.remember).map_err(failed)?;
         return Ok(Redirect::to_route("two-factor.login"));
     }
+    crate::activity::account(&cx, user.id, Some(ip), Activity::SignedIn { method: SignInMethod::Password }).await;
     if input.remember {
         auth.login_remember(&user);
     } else {
@@ -114,6 +117,7 @@ pub async fn challenge(
         (None, code) => Code::Totp(code.as_deref().unwrap_or_default()),
     };
     let field = if input.backup_code.is_some() { "backup_code" } else { "code" };
+    let ip_addr = ip;
     let ip = Some(ip.0);
     let passed = match tf.challenge(&session, ip, code).await {
         Ok(passed) => passed,
@@ -128,6 +132,7 @@ pub async fn challenge(
     let Some(user) = users.find(passed.user_id).await.map_err(server_error)? else {
         return Ok(Redirect::to_route("login").into_response());
     };
+    crate::activity::account(&cx, user.id, Some(ip_addr), Activity::SignedIn { method: SignInMethod::Password }).await;
     if passed.remember {
         auth.login_remember(&user);
     } else {
@@ -173,11 +178,13 @@ pub async fn enable(cx: Cx<App>, user: RecentlyConfirmed<User>) -> Result<Redire
 /// `POST /account/two-factor/confirm`: the first code turns it on and shows backup codes.
 pub async fn confirm(
     cx: Cx<App>,
+    ip: ClientIp,
     user: Authed<User>,
     session: Session,
     input: Valid<Json<ConfirmCode>>,
 ) -> Result<Redirect> {
     let codes = cx.two_factor.confirm(user.id, &input.code).await.map_err(failed)?;
+    crate::activity::account(&cx, user.id, Some(ip), Activity::TwoFactorEnabled).await;
     if let Err(e) = session.flash(CODES, &codes) {
         tracing::error!(error = %e, "flashing backup codes");
     }
@@ -185,8 +192,9 @@ pub async fn confirm(
 }
 
 /// `DELETE /account/two-factor`: turn it off. Sudo mode.
-pub async fn disable(cx: Cx<App>, user: RecentlyConfirmed<User>) -> Result<Response<Body>> {
+pub async fn disable(cx: Cx<App>, ip: ClientIp, user: RecentlyConfirmed<User>) -> Result<Response<Body>> {
     cx.two_factor.disable(user.id).await.map_err(failed)?;
+    crate::activity::account(&cx, user.id, Some(ip), Activity::TwoFactorDisabled).await;
     with_cookie(Redirect::to_route("two-factor.show"), &cx.two_factor.forget_cookie())
 }
 

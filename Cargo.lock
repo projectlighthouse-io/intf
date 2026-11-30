@@ -3206,6 +3206,7 @@ dependencies = [
  "session",
  "socialite",
  "sqlx",
+ "store",
  "teams",
  "thiserror 2.0.21",
  "throttle",

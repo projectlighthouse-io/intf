@@ -28,11 +28,43 @@ pub enum Actor {
     System,
 }
 
-/// What happened. Team and sign-in events come with floor 2, when the toolkit's team and
-/// auth flows are wired.
+/// What happened. Account events land in the person's current team's log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", content = "data")]
 pub enum Activity {
+    /// Someone signed in.
+    #[serde(rename = "auth.signed_in")]
+    SignedIn {
+        /// How.
+        method: SignInMethod,
+    },
+    /// Someone changed their password.
+    #[serde(rename = "auth.password_changed")]
+    PasswordChanged,
+    /// Someone turned two-factor on.
+    #[serde(rename = "auth.two_factor_enabled")]
+    TwoFactorEnabled,
+    /// Someone turned two-factor off.
+    #[serde(rename = "auth.two_factor_disabled")]
+    TwoFactorDisabled,
+    /// Someone added a passkey.
+    #[serde(rename = "auth.passkey_added")]
+    PasskeyAdded,
+    /// Someone removed a passkey.
+    #[serde(rename = "auth.passkey_removed")]
+    PasskeyRemoved,
+    /// Someone made an API token.
+    #[serde(rename = "auth.api_token_created")]
+    ApiTokenCreated {
+        /// Its name.
+        name: String,
+    },
+    /// Someone revoked an API token.
+    #[serde(rename = "auth.api_token_revoked")]
+    ApiTokenRevoked,
+    /// A team was created.
+    #[serde(rename = "team.created")]
+    TeamCreated,
     /// A pool was created.
     #[serde(rename = "pool.created")]
     PoolCreated,
@@ -158,6 +190,20 @@ impl Activity {
             }
         }
     }
+}
+
+/// How someone signed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInMethod {
+    /// Email and password (and a code, if two-factor is on).
+    Password,
+    /// A passkey.
+    Passkey,
+    /// GitHub.
+    Github,
+    /// Google.
+    Google,
 }
 
 /// One activity log row.

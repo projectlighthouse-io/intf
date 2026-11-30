@@ -22,6 +22,8 @@ pub struct App {
     pub cfg: Arc<Config>,
     /// The SQLite database.
     pub db: Db<Primary>,
+    /// intf's own tables (pools, machines, activity, ...).
+    pub store: store::SqliteStore,
     /// Per-feature rate limits.
     pub limits: RateLimiter,
     /// Outgoing mail.
@@ -45,7 +47,8 @@ impl App {
         let mailer = crate::mailer::from_config(&cfg)?;
         let two_factor = Arc::new(two_factor(&cfg, &db, &limits)?);
         let passkeys = Arc::new(passkeys(&cfg, &db, &limits)?);
-        Ok(Self { cfg: Arc::new(cfg), db, limits, mailer, two_factor, passkeys })
+        let store = store::SqliteStore::new(db.pool().clone());
+        Ok(Self { cfg: Arc::new(cfg), db, store, limits, mailer, two_factor, passkeys })
     }
 }
 

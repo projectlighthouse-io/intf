@@ -1,7 +1,10 @@
 //! The account page and what hangs off it: profile, password, sudo mode, sessions.
 
 use auth::{Auth, Authed, ChangeError, RecentlyConfirmed};
-use domain::time::{Rfc3339, Timestamp};
+use domain::{
+    activity::Activity,
+    time::{Rfc3339, Timestamp},
+};
 use route::{Body, Cx, IntoResponse, Json, Path, Redirect, http::Response, http::StatusCode};
 use serde::Serialize;
 use session::Session;
@@ -12,6 +15,7 @@ use super::{
     invalid, server_error,
 };
 use crate::{
+    client_ip::ClientIp,
     requests::accounts::{ChangePassword, ConfirmPassword, MIN_PASSWORD, UpdateProfile},
     state::App,
     users::{User, UserStore},
@@ -186,6 +190,7 @@ pub async fn password_page(user: Authed<User>) -> inertia::Page<PasswordPage> {
 /// everywhere; this browser stays signed in.
 pub async fn change_password(
     cx: Cx<App>,
+    ip: ClientIp,
     auth: Auth<User>,
     session: Session,
     input: Valid<Json<ChangePassword>>,
@@ -207,6 +212,7 @@ pub async fn change_password(
     }
     if let Some(user) = auth.user() {
         users.password_changed(user.id, Timestamp::now().secs()).await.map_err(server_error)?;
+        crate::activity::account(&cx, user.id, Some(ip), Activity::PasswordChanged).await;
     }
     flash(&session, "Password changed.");
     Ok(Redirect::to_route("account"))

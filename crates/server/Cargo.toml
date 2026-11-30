@@ -19,6 +19,7 @@ crypt = { workspace = true }
 csrf = { workspace = true, features = ["route"] }
 db = { workspace = true, features = ["sqlite", "configured", "uuid"] }
 domain = { path = "../domain" }
+store = { path = "../store" }
 factor2 = { workspace = true, features = ["sqlite", "throttle"] }
 passkeys = { workspace = true, features = ["sqlite", "throttle"] }
 inertia = { workspace = true, features = ["validate"] }

@@ -183,7 +183,7 @@ pub async fn reset_page(Path(token): Path<String>, Query(q): Query<EmailQuery>) 
 
 /// `POST /reset-password`: set the password, drop "remember me" everywhere, log in here,
 /// and (if asked) end every other session.
-pub async fn reset(cx: Cx<App>, auth: Auth<User>, input: Valid<Json<ResetPassword>>) -> Result<Redirect> {
+pub async fn reset(cx: Cx<App>, auth: Auth<User>, ip: ClientIp, input: Valid<Json<ResetPassword>>) -> Result<Redirect> {
     let users = users(&cx);
     let user = match auth::reset_password(&users, input.email.trim(), &input.token, &input.password).await {
         Ok(user) => user,
@@ -194,6 +194,7 @@ pub async fn reset(cx: Cx<App>, auth: Auth<User>, input: Valid<Json<ResetPasswor
     };
     users.set_remember_token(user.id, None).await.map_err(server_error)?;
     users.password_changed(user.id, Timestamp::now().secs()).await.map_err(server_error)?;
+    crate::activity::account(&cx, user.id, Some(ip), domain::activity::Activity::PasswordChanged).await;
     auth.login(&user);
     if input.sign_out_others {
         auth.revoke_other_sessions(&users.sessions()).await.map_err(server_error)?;

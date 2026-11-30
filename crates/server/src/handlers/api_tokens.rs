@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use auth::{Authed, RecentlyConfirmed};
 use db::Uuid;
+use domain::activity::Activity;
 use route::{Body, Cx, IntoResponse, Json, Path, Redirect, http::Response, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use session::Session;
@@ -12,6 +13,7 @@ use validate::Valid;
 use super::server_error;
 use crate::{
     api_tokens::{ApiToken, Scope},
+    client_ip::ClientIp,
     requests::api_tokens::NewApiToken,
     state::App,
     users::{User, UserStore},
@@ -43,6 +45,7 @@ pub async fn create_page(_: Authed<User>) -> inertia::Page<CreatePage> {
 /// `POST /account/tokens`. Sudo mode: a token is a lasting way in.
 pub async fn store(
     cx: Cx<App>,
+    ip: ClientIp,
     user: RecentlyConfirmed<User>,
     session: Session,
     input: Valid<Json<NewApiToken>>,
@@ -53,6 +56,8 @@ pub async fn store(
     scopes.dedup();
     let users = UserStore { db: cx.db.clone() };
     let secret = users.create_api_token(&user, input.name.trim(), &scopes, ttl).await.map_err(server_error)?;
+    let name = input.name.trim().to_owned();
+    crate::activity::account(&cx, user.id, Some(ip), Activity::ApiTokenCreated { name }).await;
     if let Err(e) = session.flash(CREATED, &CreatedToken { name: input.name.trim().to_owned(), secret }) {
         tracing::error!(error = %e, "flashing the new token");
     }
@@ -62,12 +67,16 @@ pub async fn store(
 /// `DELETE /account/tokens/{token}`.
 pub async fn destroy(
     cx: Cx<App>,
+    ip: ClientIp,
     user: Authed<User>,
     Path(token): Path<Uuid<ApiToken>>,
 ) -> Result<Redirect, Response<Body>> {
     let users = UserStore { db: cx.db.clone() };
     match users.revoke_api_token(user.id, token).await.map_err(server_error)? {
-        true => Ok(Redirect::to_route("account")),
+        true => {
+            crate::activity::account(&cx, user.id, Some(ip), Activity::ApiTokenRevoked).await;
+            Ok(Redirect::to_route("account"))
+        }
         false => Err(StatusCode::NOT_FOUND.into_response()),
     }
 }

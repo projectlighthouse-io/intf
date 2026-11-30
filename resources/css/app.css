@@ -17,6 +17,13 @@
   font-display: swap;
 }
 
+/* Width and height include padding and border, so `width: 100%` plus padding fits. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 :root {
   --ink: #151715;
   --ink-hover: #2c2f2c;

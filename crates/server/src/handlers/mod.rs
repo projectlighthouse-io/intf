@@ -6,6 +6,7 @@
 
 pub mod account;
 pub mod accounts;
+pub mod passkeys;
 pub mod two_factor;
 
 use auth::Auth;

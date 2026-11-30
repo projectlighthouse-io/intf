@@ -23,7 +23,7 @@ use crate::{
 
 /// Every route in one place.
 pub fn register(r: &mut Router<App>) {
-    use handlers::{account, accounts, two_factor};
+    use handlers::{account, accounts, passkeys, two_factor};
 
     r.get("/up", handlers::up).name("up");
     r.get("/", handlers::home).name("home");
@@ -35,6 +35,10 @@ pub fn register(r: &mut Router<App>) {
         r.post("/login", two_factor::login).name("login.store");
         r.get("/two-factor", two_factor::challenge_page).name("two-factor.login");
         r.post("/two-factor/challenge", two_factor::challenge).name("two-factor.challenge");
+        r.post("/login/passkey/options", passkeys::login_options).name("passkeys.login.options");
+        r.post("/login/passkey", passkeys::login).name("passkeys.login");
+        r.post("/two-factor/passkey/options", passkeys::second_factor_options).name("passkeys.second-factor.options");
+        r.post("/two-factor/passkey", passkeys::second_factor).name("passkeys.second-factor");
         r.get("/register", accounts::register_page).name("register");
         r.post("/register", accounts::register).name("register.store");
         r.get("/forgot-password", accounts::forgot_page).name("password.request");
@@ -59,6 +63,13 @@ pub fn register(r: &mut Router<App>) {
         r.post("/account/confirm-password", account::confirm).name("password.confirm.store");
         r.delete("/account/sessions", account::end_other_sessions).name("sessions.destroy-others");
         r.delete("/account/sessions/{session}", account::end_session).name("sessions.destroy");
+        r.get("/account/passkeys/create", passkeys::add_page).name("passkeys.create");
+        r.post("/account/passkeys/options", passkeys::add_options).name("passkeys.options");
+        r.post("/account/passkeys", passkeys::add).name("passkeys.store");
+        r.patch("/account/passkeys/{passkey}", passkeys::rename).name("passkeys.update");
+        r.delete("/account/passkeys/{passkey}", passkeys::remove).name("passkeys.destroy");
+        r.post("/account/confirm-password/passkey/options", passkeys::confirm_options).name("passkeys.confirm.options");
+        r.post("/account/confirm-password/passkey", passkeys::confirm).name("passkeys.confirm");
         r.get("/account/two-factor", two_factor::show).name("two-factor.show");
         r.post("/account/two-factor", two_factor::enable).name("two-factor.enable");
         r.post("/account/two-factor/confirm", two_factor::confirm).name("two-factor.confirm");

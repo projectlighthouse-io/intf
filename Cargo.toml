@@ -17,6 +17,7 @@ crypt = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce
 configured = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 mail = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 db = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
+passkeys = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 route = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 csrf = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 factor2 = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }

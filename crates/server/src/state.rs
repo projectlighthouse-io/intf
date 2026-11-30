@@ -28,7 +28,12 @@ pub struct App {
     pub mailer: Arc<dyn mail::Mailer>,
     /// Two-factor sign-in.
     pub two_factor: Arc<TwoFactor>,
+    /// Passkey sign-in and management.
+    pub passkeys: Arc<Passkeys>,
 }
+
+/// The app's passkey service, on SQLite.
+pub type Passkeys = passkeys::Passkeys<passkeys::SqliteStore>;
 
 /// The app's two-factor service, on SQLite.
 pub type TwoFactor = factor2::TwoFactor<factor2::SqliteStore>;
@@ -39,7 +44,8 @@ impl App {
         let limits = RateLimiter::new(&cfg.rate_limits)?;
         let mailer = crate::mailer::from_config(&cfg)?;
         let two_factor = Arc::new(two_factor(&cfg, &db, &limits)?);
-        Ok(Self { cfg: Arc::new(cfg), db, limits, mailer, two_factor })
+        let passkeys = Arc::new(passkeys(&cfg, &db, &limits)?);
+        Ok(Self { cfg: Arc::new(cfg), db, limits, mailer, two_factor, passkeys })
     }
 }
 
@@ -62,4 +68,15 @@ fn two_factor(cfg: &Config, db: &Db<Primary>, limits: &RateLimiter) -> Result<Tw
         tf = tf.throttle(Arc::new(limiter));
     }
     Ok(tf)
+}
+
+/// Passkeys are bound to the host of `app.url`: changing it later orphans every passkey.
+/// Failed passkey sign-ins and second factors are limited by `[rate_limits] login`.
+fn passkeys(cfg: &Config, db: &Db<Primary>, limits: &RateLimiter) -> Result<Passkeys, AppError> {
+    let mut pk = passkeys::Passkeys::new(passkeys::SqliteStore::new(db.pool().clone()), &cfg.app.url, &cfg.app.name)
+        .map_err(|e| AppError::Config(format!("app.url (passkeys): {e}")))?;
+    if let Some(limiter) = limits.standalone(crate::rate_limit::Feature::Login) {
+        pk = pk.throttle(Arc::new(limiter));
+    }
+    Ok(pk)
 }

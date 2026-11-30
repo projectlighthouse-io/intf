@@ -53,7 +53,7 @@ pub struct AccountSession {
 /// A passkey as the account page lists it.
 #[derive(Serialize)]
 pub struct PasskeyItem {
-    uuid: uuid::Uuid,
+    uuid: db::Uuid<passkeys::Passkey>,
     name: String,
 }
 
@@ -104,6 +104,14 @@ pub async fn show(cx: Cx<App>, user: Authed<User>, session: Session) -> Result<i
         })
         .collect();
     let status = cx.two_factor.status(user.id).await.map_err(server_error)?;
+    let passkeys = cx
+        .passkeys
+        .passkeys(user.id)
+        .await
+        .map_err(server_error)?
+        .into_iter()
+        .map(|p| PasskeyItem { uuid: p.public_id, name: p.name })
+        .collect();
     let two_factor = TwoFactorState {
         enabled: status.enabled,
         backup_codes_left: u32::try_from(status.backup_codes_left).unwrap_or(u32::MAX),
@@ -115,7 +123,7 @@ pub async fn show(cx: Cx<App>, user: Authed<User>, session: Session) -> Result<i
             profile: Profile { name: user.name.clone().unwrap_or_default(), email: user.email.clone() },
             password_changed_at: user.password_changed_at.map(|t| Rfc3339(Timestamp(t))),
             two_factor,
-            passkeys: vec![],
+            passkeys,
             sessions,
             api_tokens: vec![],
             status: session.get(super::accounts::STATUS).ok().flatten(),

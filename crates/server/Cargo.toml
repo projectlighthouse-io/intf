@@ -20,6 +20,7 @@ csrf = { workspace = true, features = ["route"] }
 db = { workspace = true, features = ["sqlite", "configured", "uuid"] }
 domain = { path = "../domain" }
 factor2 = { workspace = true, features = ["sqlite", "throttle"] }
+passkeys = { workspace = true, features = ["sqlite", "throttle"] }
 inertia = { workspace = true, features = ["validate"] }
 mail = { workspace = true, features = ["configured"] }
 route = { workspace = true, features = ["server", "command"] }

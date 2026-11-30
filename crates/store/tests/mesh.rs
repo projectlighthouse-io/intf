@@ -74,8 +74,11 @@ async fn terminal_sessions() {
     let s = db.store.open_terminal(m.id, db.user, "sam", NOW).await.expect("open");
     db.store.open_terminal(m.id, db.user, "root", NOW).await.expect("open");
     assert_eq!(db.store.open_terminals(db.user).await.expect("open").len(), 2);
-    db.store.close_terminal(s.id, TerminalEndReason::Closed, NOW).await.expect("close");
-    db.store.close_terminal(s.id, TerminalEndReason::IdleTimeout, NOW).await.expect("again keeps the first");
+    assert!(db.store.close_terminal(s.id, TerminalEndReason::Closed, NOW).await.expect("close"));
+    assert!(
+        !db.store.close_terminal(s.id, TerminalEndReason::IdleTimeout, NOW).await.expect("again keeps the first"),
+        "only the first close ends it"
+    );
     let s = db.store.terminal(s.uuid).await.expect("db").expect("session");
     assert_eq!(s.end_reason, Some(TerminalEndReason::Closed));
     assert_eq!(db.store.close_all_terminals(NOW).await.expect("all"), 1);

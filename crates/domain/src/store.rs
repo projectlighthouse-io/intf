@@ -331,13 +331,14 @@ pub trait TerminalStore {
         now: Timestamp,
     ) -> impl Future<Output = StoreResult<TerminalSession>> + Send;
 
-    /// A session ended. Ending twice keeps the first.
+    /// A session ended. Ending twice keeps the first; `true` when this call ended it, so
+    /// only one caller records the end.
     fn close_terminal(
         &self,
         session: TerminalSessionId,
         reason: TerminalEndReason,
         now: Timestamp,
-    ) -> impl Future<Output = StoreResult<()>> + Send;
+    ) -> impl Future<Output = StoreResult<bool>> + Send;
 
     /// A session by public id.
     fn terminal(&self, uuid: TerminalSessionUuid) -> impl Future<Output = StoreResult<Option<TerminalSession>>> + Send;

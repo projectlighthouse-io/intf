@@ -202,10 +202,13 @@ pub async fn close(
     Path(SessionPath { session }): Path<SessionPath>,
 ) -> Result<Redirect> {
     let s = own_session(&cx, &access, session).await?;
+    // End it in the store before detaching: the browser's bridge then finds it ended and
+    // records nothing, so "closed" is logged once.
+    let ended =
+        cx.store.close_terminal(s.id, TerminalEndReason::Closed, Timestamp::now()).await.map_err(server_error)?;
     cx.agents.send(access.machine.id, proto::ServerMessage::TerminalClose { session: s.uuid.0 });
     cx.agents.detach_terminal(s.uuid.0);
-    if s.ended_at.is_none() {
-        cx.store.close_terminal(s.id, TerminalEndReason::Closed, Timestamp::now()).await.map_err(server_error)?;
+    if ended {
         record(
             &cx,
             &access,
@@ -296,10 +299,14 @@ async fn bridge(app: App, access: MachineAccess, s: TerminalSession, mut socket:
     }
     app.agents.detach_terminal(s.uuid.0);
     let _ = socket.close(None).await;
-    if let Err(e) = app.store.close_terminal(s.id, reason, Timestamp::now()).await {
-        tracing::error!(error = %e, "closing a terminal");
+    match app.store.close_terminal(s.id, reason, Timestamp::now()).await {
+        Ok(true) => {
+            record(&app, &access, s.user_id.0, None, Activity::TerminalClosed { session: s.uuid, reason }).await;
+        }
+        // Someone else (Disconnect, the panel shutting down) ended it and logged it.
+        Ok(false) => {}
+        Err(e) => tracing::error!(error = %e, "closing a terminal"),
     }
-    record(&app, &access, s.user_id.0, None, Activity::TerminalClosed { session: s.uuid, reason }).await;
 }
 
 async fn record(app: &App, access: &MachineAccess, user: i64, ip: Option<ClientIp>, activity: Activity) {

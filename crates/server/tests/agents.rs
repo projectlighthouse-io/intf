@@ -380,6 +380,12 @@ async fn terminal_end_to_end() {
     let uuid: domain::ids::TerminalSessionUuid = to.rsplit('/').next().expect("uuid").parse().expect("uuid");
     let s = domain::store::TerminalStore::terminal(&t.app.store, uuid).await.expect("db").expect("session");
     assert!(s.ended_at.is_some());
+    // The browser's socket ends too, after the close: still one "closed" in the log.
+    drop(ws);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let log = t.app.store.activity(m.s.pool.team_id, None, 50).await.expect("log");
+    let closed = log.iter().filter(|e| matches!(e.activity, Activity::TerminalClosed { .. })).count();
+    assert_eq!(closed, 1, "one close, one event");
 }
 
 #[tokio::test]

@@ -198,15 +198,16 @@ impl TerminalStore for SqliteStore {
         session: TerminalSessionId,
         reason: TerminalEndReason,
         now: Timestamp,
-    ) -> StoreResult<()> {
-        sqlx::query("update terminal_sessions set ended_at = ?, end_reason = ? where id = ? and ended_at is null")
-            .bind(now)
-            .bind(reason)
-            .bind(session)
-            .execute(&self.pool)
-            .await
-            .map_err(db)?;
-        Ok(())
+    ) -> StoreResult<bool> {
+        let done =
+            sqlx::query("UPDATE terminal_sessions SET ended_at = ?, end_reason = ? WHERE id = ? AND ended_at IS NULL")
+                .bind(now)
+                .bind(reason)
+                .bind(session)
+                .execute(&self.pool)
+                .await
+                .map_err(db)?;
+        Ok(done.rows_affected() == 1)
     }
 
     async fn terminal(&self, uuid: TerminalSessionUuid) -> StoreResult<Option<TerminalSession>> {

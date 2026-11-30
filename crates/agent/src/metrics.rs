@@ -22,7 +22,7 @@ pub trait Source: Send {
 /// The source for a driver: the same config name that picks WireGuard.
 pub fn source(driver: DriverName) -> Box<dyn Source> {
     match driver {
-        DriverName::Linux => Box::new(Proc::default()),
+        DriverName::Linux => Box::new(Proc::new()),
         DriverName::MacOs => Box::new(Darwin),
         DriverName::Fake => Box::new(Fake),
     }
@@ -78,9 +78,21 @@ impl Source for Fake {
 }
 
 /// Linux: `/proc`, `/sys` and `df`. CPU use needs two samples; this keeps the previous one.
-#[derive(Default)]
 pub struct Proc {
     prev_cpu: Option<(u64, u64)>,
+}
+
+impl Proc {
+    /// Reads the CPU counters once now, so the first sample already has a CPU figure.
+    pub fn new() -> Self {
+        Self { prev_cpu: read("/proc/stat").and_then(|s| cpu_times(&s)) }
+    }
+}
+
+impl Default for Proc {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Source for Proc {

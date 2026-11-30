@@ -202,12 +202,15 @@ pub async fn run(
     stop: impl Future<Output = ()>,
 ) -> Result<(), Error> {
     let key = PrivateKey::from_base64(&state.private_key).map_err(|e| Error::Protocol(e.to_string()))?;
+    // One sampler for the agent's life: CPU use compares with the previous sample, so a new
+    // one per connection would report nothing after every reconnect.
+    let mut sampler = host.sampler();
     tokio::pin!(stop);
     let mut backoff = Duration::from_secs(1);
     loop {
         tokio::select! {
             () = &mut stop => return Ok(()),
-            result = session(state, &key, host, heartbeat, addresses) => match result {
+            result = session(state, &key, host, &mut sampler, heartbeat, addresses) => match result {
                 Err(Error::Removed(reason)) => return Err(Error::Removed(reason)),
                 Err(Error::Url(e)) => return Err(Error::Url(e)),
                 Ok(()) => {
@@ -230,6 +233,7 @@ async fn session(
     state: &State,
     key: &PrivateKey,
     host: &Host,
+    sampler: &mut metrics::Sampler,
     heartbeat: Duration,
     addresses: &Addresses,
 ) -> Result<(), Error> {
@@ -240,7 +244,6 @@ async fn session(
     let (mut socket, _) = connect_async(request).await?;
     tracing::info!("connected");
 
-    let mut sampler = host.sampler();
     let hello = proto::AgentMessage::Hello {
         protocol: proto::VERSION,
         agent_version: env!("CARGO_PKG_VERSION").to_owned(),

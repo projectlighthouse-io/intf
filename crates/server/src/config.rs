@@ -28,6 +28,9 @@ pub struct Config {
     /// Who may create an account.
     #[serde(default)]
     pub accounts: AccountsConfig,
+    /// Sign-in with GitHub or Google. A provider is on when its section is present.
+    #[serde(default)]
+    pub socialite: SocialConfig,
     /// Browser sessions: cookie name, lifetime, SameSite. `secure` is ignored: it comes
     /// from `server.secure_cookies`.
     #[serde(default)]
@@ -60,6 +63,16 @@ pub struct AccountsConfig {
     /// created that way (the owner); everyone else is added by them.
     #[serde(default)]
     pub registration_open: bool,
+}
+
+/// `[socialite]`: one optional section per provider.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SocialConfig {
+    /// `[socialite.github]`.
+    pub github: Option<socialite::ProviderConfig>,
+    /// `[socialite.google]`.
+    pub google: Option<socialite::ProviderConfig>,
 }
 
 /// `[server]`.

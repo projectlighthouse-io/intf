@@ -22,6 +22,17 @@ secure_cookies = true
 # could otherwise make an account.
 registration_open = false
 
+# Sign-in with GitHub or Google: uncomment a section to turn that provider on.
+# [socialite.github]
+# client_id = "required_env(GITHUB_CLIENT_ID)"
+# client_secret = "required_secret_env(GITHUB_CLIENT_SECRET)"
+# redirect_url = "env(GITHUB_REDIRECT_URL, http://localhost:3000/auth/github/callback)"
+#
+# [socialite.google]
+# client_id = "required_env(GOOGLE_CLIENT_ID)"
+# client_secret = "required_secret_env(GOOGLE_CLIENT_SECRET)"
+# redirect_url = "env(GOOGLE_REDIRECT_URL, http://localhost:3000/auth/google/callback)"
+
 [session]
 cookie_name = "intf_session"
 lifetime = "14d"

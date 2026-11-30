@@ -13,6 +13,7 @@ use tower::{
 
 use crate::{
     access, client_ip,
+    config::SocialConfig,
     error::AppError,
     handlers,
     middleware::{self, TraceLayer},
@@ -63,6 +64,7 @@ pub fn register(r: &mut Router<App>) {
         r.post("/account/confirm-password", account::confirm).name("password.confirm.store");
         r.delete("/account/sessions", account::end_other_sessions).name("sessions.destroy-others");
         r.delete("/account/sessions/{session}", account::end_session).name("sessions.destroy");
+        r.delete("/account/social/{provider}", handlers::social::unlink).name("social.unlink");
         r.get("/teams/select", teams::select_page).name("teams.select");
         r.get("/teams/create", teams::create_page).name("teams.create");
         r.post("/teams", teams::store).name("teams.store");
@@ -111,9 +113,40 @@ pub fn build(app: App) -> Result<Routes, AppError> {
     r.layer(teams::layer(access::teams(&app.db), teams::auth_user(|u: &User| u.id)));
 
     register(&mut r);
+    social_routes(&mut r, &app.cfg.socialite)?;
     // Router layers don't wrap the fallback, so it gets its own copy.
     r.fallback(ServiceBuilder::new().layer(TraceLayer).layer(headers).service_fn(not_found));
     Ok(r.build(app)?)
+}
+
+/// `GET /auth/{provider}` and its callback, for each provider in `[socialite]`. None
+/// configured: no routes, so the endpoints are a plain 404.
+fn social_routes(r: &mut Router<App>, cfg: &SocialConfig) -> Result<(), AppError> {
+    let bad = |e: socialite::ConfigError| AppError::Config(format!("socialite: {e}"));
+    if let Some(github) = &cfg.github {
+        let mut provider = socialite::GitHub::from_config(copy(github)).map_err(bad)?;
+        // Without `user:email` GitHub won't say whether the email is verified, and an
+        // unverified email can't sign anyone in.
+        if github.scopes.is_none() {
+            provider = provider.scopes(&["read:user", "user:email"]);
+        }
+        socialite::routes(r, provider, handlers::social::callback);
+    }
+    if let Some(google) = &cfg.google {
+        socialite::routes(r, socialite::Google::from_config(copy(google)).map_err(bad)?, handlers::social::callback);
+    }
+    Ok(())
+}
+
+/// `ProviderConfig` isn't `Clone`; the app keeps its config, the provider gets a copy.
+fn copy(c: &socialite::ProviderConfig) -> socialite::ProviderConfig {
+    socialite::ProviderConfig {
+        client_id: c.client_id.clone(),
+        client_secret: c.client_secret.clone(),
+        redirect_url: c.redirect_url.clone(),
+        scopes: c.scopes.clone(),
+        base_url: c.base_url.clone(),
+    }
 }
 
 /// Who is signed in: session, "remember me" cookie, email verification, and login

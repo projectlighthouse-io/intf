@@ -26,6 +26,7 @@ mail = { workspace = true, features = ["configured"] }
 route = { workspace = true, features = ["server", "command"] }
 securecookie = { workspace = true }
 session = { workspace = true, features = ["sqlite", "route", "csrf", "command", "configured"] }
+socialite = { workspace = true, features = ["route", "github", "google", "configured"] }
 teams = { workspace = true, features = ["sqlite", "auth", "session"] }
 throttle = { workspace = true }
 validate = { workspace = true, features = ["route"] }

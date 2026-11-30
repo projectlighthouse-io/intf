@@ -12,6 +12,7 @@ pub mod middleware;
 pub mod rate_limit;
 pub mod requests;
 pub mod routes;
+pub mod social;
 pub mod state;
 pub mod telemetry;
 pub mod users;

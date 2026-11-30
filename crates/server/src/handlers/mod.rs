@@ -7,6 +7,7 @@
 pub mod account;
 pub mod accounts;
 pub mod passkeys;
+pub mod social;
 pub mod teams;
 pub mod two_factor;
 

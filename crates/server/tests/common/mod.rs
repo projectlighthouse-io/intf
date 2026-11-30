@@ -28,6 +28,7 @@ pub fn config() -> Config {
             secure_cookies: true,
         },
         accounts: Default::default(),
+        socialite: Default::default(),
         session: session::Config::default(),
         database: DatabaseConfig {
             url: "sqlite::memory:".into(),

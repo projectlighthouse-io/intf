@@ -435,9 +435,17 @@ async fn add_machine_page_runs_a_join_live() {
         p["props"]["attempt"]["steps"].as_array().is_some_and(|st| st.iter().all(|x| x["status"] == "done"))
     })
     .await;
-    let fresh = s.t.visit(&format!("{create}?fresh=1")).await.json();
-    assert_ne!(fresh["props"]["token"]["value"], token.as_str(), "a new command for the next machine");
-    assert!(fresh["props"]["attempt"].is_null());
+    // The page moves on to the result; after that, Add machine starts over.
+    let a = s.t.app.store.latest_attempt(s.machine("droplet").await.machine.id).await.expect("db").expect("attempt");
+    let joined = s.t.visit(&format!("/pools/{}/join-attempts/{}", s.pool.uuid, a.uuid)).await.json();
+    assert_eq!(joined["component"], "machines/joined");
+    assert_eq!(joined["props"]["attempt"]["machine_name"], "droplet");
+    let next = s.t.visit(&create).await.json();
+    assert_eq!(next["component"], "machines/create", "not the old result again");
+    assert_ne!(next["props"]["token"]["value"], token.as_str(), "a new command for the next machine");
+    assert!(next["props"]["attempt"].is_null());
+    assert_ne!(next["props"]["name"], "droplet", "the form starts empty");
+    assert_eq!(next["props"]["labels"], json!([]));
     let labels: Vec<String> = sqlx::query_scalar(
         "select l.label from machine_labels l join machines m on m.id = l.machine_id where m.name = 'droplet'",
     )
@@ -445,11 +453,6 @@ async fn add_machine_page_runs_a_join_live() {
     .await
     .expect("labels");
     assert_eq!(labels, ["cloud"]);
-
-    let a = s.t.app.store.latest_attempt(s.machine("droplet").await.machine.id).await.expect("db").expect("attempt");
-    let joined = s.t.visit(&format!("/pools/{}/join-attempts/{}", s.pool.uuid, a.uuid)).await.json();
-    assert_eq!(joined["component"], "machines/joined");
-    assert_eq!(joined["props"]["attempt"]["machine_name"], "droplet");
 
     let script = s.t.get("/install.sh").await.text();
     assert!(script.starts_with("#!/bin/sh") && script.contains("SERVER=\"http://localhost:3000\""));

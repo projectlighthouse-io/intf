@@ -37,6 +37,10 @@ struct Draft {
     name: String,
     kind: MachineKind,
     labels: Vec<Label>,
+    /// Its join ended and the result was shown: the next visit gets a new command, keeping
+    /// these values for a retry.
+    #[serde(default)]
+    done: bool,
 }
 
 fn draft_key(pool: &domain::pools::Pool) -> String {
@@ -277,7 +281,7 @@ pub async fn create(
     let key = draft_key(pool);
     let kept: Option<Draft> = session.get(&key).ok().flatten();
     let reusable = match (&kept, q.fresh.is_some()) {
-        (Some(d), false) => match cx.store.find_join_token_by_uuid(d.token).await.map_err(server_error)? {
+        (Some(d), false) if !d.done => match cx.store.find_join_token_by_uuid(d.token).await.map_err(server_error)? {
             Some(t) if t.pool_id == pool.id => {
                 let has_attempt = cx.store.token_attempt(t.id).await.map_err(server_error)?.is_some();
                 (t.unusable(now).is_none() || has_attempt).then_some(t)
@@ -310,6 +314,7 @@ pub async fn create(
                 name: old.as_ref().map_or_else(|| format!("machine-{}", count + 1), |d| d.name.clone()),
                 kind: old.as_ref().map_or(MachineKind::Linux, |d| d.kind),
                 labels: old.map(|d| d.labels).unwrap_or_default(),
+                done: false,
             };
             if let Err(e) = session.insert(&key, &draft) {
                 tracing::error!(error = %e, "keeping the add-machine draft");
@@ -413,6 +418,7 @@ pub struct ResultPage {
 pub async fn show(
     cx: Cx<App>,
     access: PoolAccess,
+    session: Session,
     Path(AttemptPath { attempt }): Path<AttemptPath>,
 ) -> Result<std::result::Result<inertia::Page<ResultPage>, Redirect>> {
     let pool = &access.pool;
@@ -422,6 +428,7 @@ pub async fn show(
         JoinAttemptStatus::Failed => "machines/join-failed",
         JoinAttemptStatus::InProgress => return Ok(Err(Redirect::to(format!("/pools/{}/machines/create", pool.uuid)))),
     };
+    finish_draft(&cx, &session, pool, &a).await;
     let view = attempt_view(&cx, pool, &a, "machine", MachineKind::Linux).await;
     Ok(Ok(inertia::render(
         component,
@@ -431,6 +438,25 @@ pub async fn show(
             wg_port: pool.wg_port.0,
         },
     )))
+}
+
+/// The join behind the page's draft has ended and its result is on screen, so Add machine
+/// starts over: from scratch after a success, with the same name and labels after a failure.
+async fn finish_draft(cx: &App, session: &Session, pool: &domain::pools::Pool, a: &domain::join::JoinAttempt) {
+    let key = draft_key(pool);
+    let Some(mut draft) = session.get::<Draft>(&key).ok().flatten() else { return };
+    let token = cx.store.find_join_token_by_uuid(draft.token).await.ok().flatten();
+    if token.is_none_or(|t| t.id != a.join_token_id) {
+        return;
+    }
+    if a.status() == JoinAttemptStatus::Succeeded {
+        session.remove(&key);
+        return;
+    }
+    draft.done = true;
+    if let Err(e) = session.insert(&key, &draft) {
+        tracing::error!(error = %e, "finishing the add-machine draft");
+    }
 }
 
 /// `POST …/join-attempts/{attempt}/retry`: a new install command.

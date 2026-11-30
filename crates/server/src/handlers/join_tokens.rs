@@ -33,8 +33,9 @@ const CREATED: &str = "join_token.created";
 const MAX_USES: i64 = 1000;
 
 /// Where a token stands.
-#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "tokens.ts")]
 pub enum TokenState {
     /// Works.
     Active,
@@ -59,7 +60,8 @@ fn state(t: &JoinToken, now: Timestamp) -> TokenState {
 }
 
 /// Which machine used a single-use token.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "tokens.ts", rename = "JoinTokenUse")]
 pub struct UsedBy {
     uuid: MachineUuid,
     name: String,
@@ -67,7 +69,8 @@ pub struct UsedBy {
 }
 
 /// A token in the list. Never the secret or its hash.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "tokens.ts", rename = "JoinTokenRow")]
 pub struct TokenRow {
     uuid: JoinTokenUuid,
     name: String,
@@ -82,7 +85,8 @@ pub struct TokenRow {
 }
 
 /// The secret of the token just made.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "tokens.ts")]
 pub struct CreatedToken {
     name: String,
     secret: String,

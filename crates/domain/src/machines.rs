@@ -9,9 +9,10 @@ use crate::{
 };
 
 /// What kind of computer it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type, Serialize, Deserialize, ts_rs::TS)]
 #[sqlx(type_name = "TEXT", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "models.ts")]
 pub enum MachineKind {
     /// Any Linux box.
     Linux,
@@ -22,9 +23,10 @@ pub enum MachineKind {
 }
 
 /// Where a machine is in its life.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type, Serialize, Deserialize, ts_rs::TS)]
 #[sqlx(type_name = "TEXT", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "models.ts")]
 pub enum MachineStatus {
     /// Token used, waiting for the first handshake.
     Joining,

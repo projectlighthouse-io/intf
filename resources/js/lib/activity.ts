@@ -30,14 +30,14 @@ function dots(...parts: Array<Part | null>): Part[] {
 
 /** `base` is the pool path, e.g. /pools/{uuid}. */
 export function describe(e: ActivityEvent, base: string, alerts: boolean): ActivityLine {
-  const machineLink = (m: { uuid: string; name: string }) => ({ text: m.name, href: `${base}/machines/${m.uuid}` })
+  const machineLink = (m: { uuid: string; name: string } | null) => (m ? { text: m.name, href: `${base}/machines/${m.uuid}` } : null)
   switch (e.kind) {
     case 'terminal_opened':
       return {
         dot: 'idle',
         before: `${e.actor} opened a `,
-        link: { text: 'terminal', href: `${base}/machines/${e.machine.uuid}/terminal` },
-        after: ` on ${e.machine.name}`,
+        link: e.machine ? { text: 'terminal', href: `${base}/machines/${e.machine.uuid}/terminal` } : { text: 'terminal', href: base },
+        after: e.machine ? ` on ${e.machine.name}` : '',
         detail: dots(`As ${e.data.unix_user}`, e.data.duration_s === null ? 'open now' : minutes(e.data.duration_s), 'over the mesh'),
       }
     case 'machine_online':

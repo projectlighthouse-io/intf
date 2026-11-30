@@ -61,7 +61,8 @@ pub struct TokenView {
 }
 
 /// What the step lines mention.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "join.ts")]
 pub struct JoinFacts {
     source_ip: Option<String>,
     agent_version: Option<String>,
@@ -74,16 +75,30 @@ pub struct JoinFacts {
 }
 
 /// One line of the join log.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "join.ts")]
 pub struct LogLine {
     time: Rfc3339,
     text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    tone: Option<&'static str>,
+    #[ts(optional)]
+    tone: Option<LogTone>,
+}
+
+/// How a log line is drawn.
+#[derive(Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "join.ts")]
+pub enum LogTone {
+    /// The step running now.
+    Current,
+    /// The step that failed.
+    Error,
 }
 
 /// A step, with times as ISO strings.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "join.ts", rename = "StepState")]
 pub struct StepView {
     step: JoinStep,
     status: StepStatus,
@@ -92,7 +107,8 @@ pub struct StepView {
 }
 
 /// Why a join failed, for the failed page.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "join.ts", rename = "JoinError")]
 pub struct ErrorView {
     code: String,
     step: JoinStep,
@@ -100,7 +116,8 @@ pub struct ErrorView {
 }
 
 /// A join attempt as the pages show it.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "join.ts", rename = "JoinAttempt")]
 pub struct AttemptView {
     uuid: JoinAttemptUuid,
     machine_uuid: Option<MachineUuid>,
@@ -110,6 +127,7 @@ pub struct AttemptView {
     facts: JoinFacts,
     log: Vec<LogLine>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     error: Option<ErrorView>,
 }
 
@@ -182,8 +200,8 @@ async fn attempt_view(
             time: Rfc3339(s.finished_at.or(s.started_at).unwrap_or(attempt.created_at)),
             text: step_text(s).to_owned(),
             tone: match s.status {
-                StepStatus::Running => Some("current"),
-                StepStatus::Failed => Some("error"),
+                StepStatus::Running => Some(LogTone::Current),
+                StepStatus::Failed => Some(LogTone::Error),
                 _ => None,
             },
         })

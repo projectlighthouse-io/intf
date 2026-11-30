@@ -45,11 +45,13 @@ fn store_error(e: StoreError) -> Response<Body> {
 }
 
 /// A pool as lists and headers show it.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts")]
 pub struct PoolSummary {
     uuid: PoolUuid,
     name: String,
     slug: Slug,
+    #[ts(type = "string")]
     mesh_cidr: Cidr,
     /// `None` until a hub is set.
     hub_name: Option<String>,

@@ -1,0 +1,4 @@
+# ts-rs: `make types` writes the page prop types into resources/js/types.
+[env]
+TS_RS_EXPORT_DIR = { value = "resources/js/types", relative = true }
+TS_RS_LARGE_INT = "number"

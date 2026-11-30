@@ -94,8 +94,9 @@ pub struct NewJoinToken {
 }
 
 /// The five steps of joining, in order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "join.ts")]
 pub enum JoinStep {
     /// Agent reached the control plane with the token.
     Connected,
@@ -115,8 +116,9 @@ impl JoinStep {
 }
 
 /// Where one step is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "join.ts")]
 pub enum StepStatus {
     /// Not started.
     Pending,

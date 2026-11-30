@@ -50,7 +50,8 @@ pub struct PoolLink {
 }
 
 /// The machine, as the page shows it.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts")]
 pub struct MachineDetail {
     uuid: MachineUuid,
     name: String,
@@ -76,7 +77,8 @@ pub struct MachineDetail {
 }
 
 /// CPU now and over the last hour.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts", rename = "CpuUse")]
 pub struct Cpu {
     pct: f64,
     cores: i32,
@@ -85,7 +87,8 @@ pub struct Cpu {
 }
 
 /// Memory now and over the last hour.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts", rename = "MemoryUse")]
 pub struct Memory {
     used_bytes: i64,
     total_bytes: i64,
@@ -94,7 +97,8 @@ pub struct Memory {
 }
 
 /// Disk now.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts", rename = "DiskUse")]
 pub struct Disk {
     used_bytes: i64,
     total_bytes: i64,
@@ -102,7 +106,8 @@ pub struct Disk {
 }
 
 /// Temperature, where the machine reports one.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts")]
 pub struct Temperature {
     celsius: f64,
     throttled: bool,
@@ -110,7 +115,8 @@ pub struct Temperature {
 }
 
 /// The resources card.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts")]
 pub struct Resources {
     cpu: Cpu,
     memory: Memory,
@@ -119,18 +125,34 @@ pub struct Resources {
 }
 
 /// Another machine this one talks to.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts")]
 pub struct PeerRow {
     name: String,
     mesh_ip: String,
     is_hub: bool,
     path: LinkPath,
-    relation: &'static str,
+    relation: PeerRelation,
     endpoint: Option<String>,
     keepalive_secs: Option<u32>,
     tx_bytes: i64,
     rx_bytes: i64,
     last_handshake_at: Option<Rfc3339>,
+}
+
+/// How this machine reaches a peer.
+#[derive(Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "models.ts")]
+pub enum PeerRelation {
+    /// It dials the peer (the hub).
+    ConnectsOut,
+    /// Both on one LAN.
+    SameNetwork,
+    /// Through the hub.
+    ViaHub,
+    /// Through a relay.
+    Relayed,
 }
 
 /// One ping reply.
@@ -321,7 +343,7 @@ fn peer_row(
     let link = MachinePair::new(me, other.machine.id)
         .and_then(|p| links.iter().find(|l| l.machine_a_id == p.a() && l.machine_b_id == p.b()));
     // Spokes connect out to the hub; every other pair talks through it.
-    let relation = if hub == Some(other.machine.id) { "connects_out" } else { "via_hub" };
+    let relation = if hub == Some(other.machine.id) { PeerRelation::ConnectsOut } else { PeerRelation::ViaHub };
     PeerRow {
         name: other.machine.name.to_string(),
         mesh_ip: other.machine.mesh_ip.to_string(),

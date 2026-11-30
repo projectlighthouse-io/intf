@@ -35,15 +35,18 @@ pub struct Profile {
 }
 
 /// Two-factor at a glance.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "account.ts")]
 pub struct TwoFactorState {
     enabled: bool,
     backup_codes_left: u32,
 }
 
 /// One signed-in browser.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "account.ts")]
 pub struct AccountSession {
+    #[ts(type = "string")]
     uuid: uuid::Uuid,
     /// "Firefox on macOS".
     device: String,
@@ -55,17 +58,22 @@ pub struct AccountSession {
 }
 
 /// A passkey as the account page lists it.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "account.ts", rename = "Passkey")]
 pub struct PasskeyItem {
+    #[ts(type = "string")]
     uuid: db::Uuid<passkeys::Passkey>,
     name: String,
 }
 
 /// An API token as the account page lists it.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "account.ts", rename = "ApiToken")]
 pub struct ApiTokenItem {
+    #[ts(type = "string")]
     uuid: db::Uuid<crate::api_tokens::ApiToken>,
     name: String,
+    #[ts(type = "string[]")]
     scopes: Vec<crate::api_tokens::Scope>,
     last_used_at: Option<Rfc3339>,
     expires_at: Option<Rfc3339>,

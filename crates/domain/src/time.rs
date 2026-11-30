@@ -51,7 +51,8 @@ impl Serialize for Rfc3339 {
 }
 
 /// A [`Timestamp`] that serializes as an RFC 3339 string, for page props.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ts_rs::TS)]
+#[ts(type = "string", export, export_to = "scalars.ts")]
 pub struct Rfc3339(pub Timestamp);
 
 /// Days since 1970-01-01 to (year, month, day), proleptic Gregorian.

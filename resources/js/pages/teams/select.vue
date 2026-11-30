@@ -3,9 +3,8 @@
 import { Link, router } from '@inertiajs/vue3'
 import AuthLayout from '../../layouts/AuthLayout.vue'
 import Button from '../../components/Button.vue'
-import type { Uuid } from '../../types/shared'
 
-defineProps<{ teams: Array<{ uuid: Uuid; name: string; role: 'owner' | 'admin' | 'member'; current: boolean }> }>()
+defineProps<{ teams: Array<{ uuid: string; name: string; role: 'owner' | 'admin' | 'member'; current: boolean }> }>()
 </script>
 
 <template>

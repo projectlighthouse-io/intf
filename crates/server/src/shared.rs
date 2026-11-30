@@ -47,8 +47,10 @@ pub fn read(ext: &Extensions) -> serde_json::Value {
 }
 
 /// The signed-in user.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "shared.ts")]
 struct SharedUser {
+    #[ts(type = "string")]
     uuid: db::Uuid<User>,
     name: String,
     email: String,
@@ -57,24 +59,29 @@ struct SharedUser {
 }
 
 /// The current team.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "shared.ts")]
 struct SharedTeam {
+    #[ts(type = "string")]
     uuid: teams::Uuid<teams::Team>,
     name: String,
 }
 
 /// A pool in the switcher.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "shared.ts", rename = "SharedPoolLink")]
 struct PoolLink {
     uuid: domain::ids::PoolUuid,
     name: String,
+    #[ts(type = "string")]
     mesh_cidr: domain::types::Cidr,
     machine_count: i64,
     offline_count: i64,
 }
 
 /// Features that exist in the UI but ship after phase 1.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "shared.ts")]
 struct Features {
     alerts: bool,
     updates: bool,
@@ -82,7 +89,8 @@ struct Features {
 }
 
 /// A machine the command palette can find.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "shared.ts")]
 struct PaletteMachine {
     uuid: domain::ids::MachineUuid,
     pool_uuid: domain::ids::PoolUuid,
@@ -93,7 +101,8 @@ struct PaletteMachine {
 }
 
 /// The props every page gets.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "shared.ts", rename = "SharedProps")]
 struct Shared {
     commit: &'static str,
     panel_host: String,
@@ -104,6 +113,7 @@ struct Shared {
     pools: Vec<PoolLink>,
     /// Only when the palette asks for it (a partial reload of `palette`).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     palette: Option<Vec<PaletteMachine>>,
 }
 

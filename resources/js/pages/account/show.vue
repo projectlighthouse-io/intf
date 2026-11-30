@@ -11,11 +11,10 @@ import Notice from '../../components/Notice.vue'
 import StatusDot from '../../components/StatusDot.vue'
 import { monthYear, wordsAgo } from '../../lib/format'
 import type { AccountSession, ApiToken, Passkey, TwoFactorState } from '../../types/account'
-import type { Uuid } from '../../types/shared'
 
 const props = defineProps<{
   /** Null while the team has no pool yet. */
-  pool: { uuid: Uuid; name: string } | null
+  pool: { uuid: string; name: string } | null
   profile: { name: string; email: string }
   password_changed_at: string | null
   two_factor: TwoFactorState

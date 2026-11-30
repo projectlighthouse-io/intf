@@ -55,8 +55,9 @@ macro_rules! text_column {
 
 /// Checked lowercase name: `[a-z0-9-]{1,63}`, no leading or trailing `-`. Valid as a DNS
 /// label, so pool slugs and machine names double as hostnames (`pi-4.sam-home.intf`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, ts_rs::TS)]
 #[serde(try_from = "String", into = "String")]
+#[ts(type = "string", export, export_to = "scalars.ts")]
 pub struct Slug(String);
 
 impl Slug {

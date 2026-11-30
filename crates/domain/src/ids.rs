@@ -20,9 +20,10 @@ macro_rules! internal_id {
 macro_rules! public_id {
     ($($name:ident => $table:literal),* $(,)?) => {$(
         #[doc = concat!("Public id of a `", $table, "` row, used in URLs and JSON.")]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, sqlx::Type, Serialize, Deserialize)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, sqlx::Type, Serialize, Deserialize, ts_rs::TS)]
         #[sqlx(transparent)]
         #[serde(transparent)]
+        #[ts(type = "string", export, export_to = "scalars.ts")]
         pub struct $name(pub Uuid);
 
         impl $name {

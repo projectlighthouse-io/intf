@@ -75,7 +75,8 @@ fn hardware(kind: MachineKind) -> &'static str {
 }
 
 /// Hardware line on a machine row.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts", rename = "MachineFacts")]
 pub struct RowFacts {
     hardware: &'static str,
     arch: String,
@@ -84,7 +85,8 @@ pub struct RowFacts {
 }
 
 /// Load on a machine row.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts")]
 pub struct Usage {
     cpu_pct: f64,
     mem_used_bytes: i64,
@@ -92,7 +94,8 @@ pub struct Usage {
 }
 
 /// One machine on the overview.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts")]
 pub struct MachineRow {
     uuid: MachineUuid,
     name: String,
@@ -109,7 +112,8 @@ pub struct MachineRow {
 }
 
 /// Used and total.
-#[derive(Serialize, Default)]
+#[derive(Serialize, Default, ts_rs::TS)]
+#[ts(export, export_to = "models.ts")]
 pub struct Capacity {
     used: i64,
     total: i64,
@@ -131,7 +135,8 @@ pub struct Mesh {
 }
 
 /// One link on the overview.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts", rename = "MeshLinkRow")]
 pub struct LinkRow {
     up: bool,
     from: String,
@@ -143,7 +148,8 @@ pub struct LinkRow {
 }
 
 /// A machine that's offline, and what we know about why.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts")]
 pub struct OfflineMachine {
     uuid: MachineUuid,
     name: String,
@@ -151,8 +157,30 @@ pub struct OfflineMachine {
     last_handshake_at: Rfc3339,
     last_endpoint: Option<String>,
     unreachable_from: Vec<String>,
-    cause: &'static str,
-    alert: Option<()>,
+    cause: OfflineCause,
+    /// Set when an alert went out. Alerts ship later; always `None` for now.
+    alert: Option<OfflineAlert>,
+}
+
+/// Why we think a machine is offline, worked out from what the hub can see.
+#[derive(Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "models.ts")]
+pub enum OfflineCause {
+    /// It went quiet on its own.
+    LostPowerOrNetwork,
+    /// The hub is down, so nothing behind NAT can be reached.
+    HubUnreachable,
+    /// Not enough to tell.
+    Unknown,
+}
+
+/// Where an offline alert went.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "models.ts")]
+pub struct OfflineAlert {
+    targets: Vec<String>,
+    sent_at: Rfc3339,
 }
 
 /// Props for `pools/show`.
@@ -254,7 +282,11 @@ pub async fn show(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<ShowP
         .iter()
         .filter(|m| m.machine.status == MachineStatus::Offline)
         .map(|m| {
-            let cause = if Some(m.machine.id) != hub && hub_down { "hub_unreachable" } else { "lost_power_or_network" };
+            let cause = if Some(m.machine.id) != hub && hub_down {
+                OfflineCause::HubUnreachable
+            } else {
+                OfflineCause::LostPowerOrNetwork
+            };
             let seen = m.presence.last_handshake_at.or(m.presence.last_seen_at).unwrap_or(m.machine.created_at);
             OfflineMachine {
                 uuid: m.machine.uuid,
@@ -293,7 +325,8 @@ pub async fn show(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<ShowP
 }
 
 /// A machine on the map.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "network.ts", rename = "MeshNode")]
 pub struct Node {
     uuid: MachineUuid,
     name: String,
@@ -306,7 +339,8 @@ pub struct Node {
 }
 
 /// A link on the map.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "network.ts")]
 pub struct NetworkLink {
     a: MachineUuid,
     b: MachineUuid,
@@ -322,13 +356,23 @@ pub struct NetworkLink {
     last_handshake_at: Option<Rfc3339>,
 }
 
+/// A network several machines share, such as a home router.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "network.ts")]
+pub struct MeshSite {
+    key: String,
+    name: String,
+    public_ip: String,
+    nat: bool,
+}
+
 /// Props for `pools/network`.
 #[derive(Serialize)]
 pub struct NetworkPage {
     pool: PoolSummary,
     nodes: Vec<Node>,
     /// Shared networks (a home router). Not detected yet.
-    sites: Vec<()>,
+    sites: Vec<MeshSite>,
     links: Vec<NetworkLink>,
     handshake_every_s: u32,
     keepalive_s: u32,
@@ -392,34 +436,118 @@ pub async fn network(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<Ne
 #[derive(Deserialize)]
 pub struct ActivityQuery {
     #[serde(default)]
-    filter: Option<String>,
+    filter: ActivityFilter,
     #[serde(default)]
     before: Option<ActivityEventUuid>,
 }
 
+/// Which events the feed shows.
+#[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "activity.ts")]
+pub enum ActivityFilter {
+    /// Everything.
+    #[default]
+    All,
+    /// Joins, leaves, online and offline.
+    Machines,
+    /// The pool and its links.
+    Mesh,
+    /// Terminals and join tokens.
+    Security,
+}
+
 /// A machine an event is about.
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "activity.ts")]
 pub struct MachineRef {
     uuid: MachineUuid,
     name: String,
 }
 
+/// Where an alert went. Alerts ship later; always empty for now.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "activity.ts")]
+pub enum AlertChannel {
+    /// By email.
+    #[serde(rename = "email")]
+    Email,
+    /// To a Discord webhook.
+    Discord,
+}
+
+/// How someone signed in.
+#[derive(Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "activity.ts")]
+pub enum SignInMethod {
+    /// Email and password.
+    Password,
+    /// A passkey.
+    Passkey,
+    /// GitHub.
+    Github,
+    /// Google.
+    Google,
+}
+
+/// Dot colour for events the server words itself.
+#[derive(Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "activity.ts")]
+pub enum Tone {
+    /// Good news.
+    Ok,
+    /// Needs a look.
+    Warn,
+    /// Notable.
+    Ink,
+    /// Routine.
+    Idle,
+}
+
+/// What happened. Each kind carries its own data, so the UI never parses strings.
+#[derive(Serialize, ts_rs::TS)]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
+#[ts(export, export_to = "activity.ts")]
+#[allow(missing_docs)] // field names say it; the variant docs say when
+pub enum EventBody {
+    /// A web terminal was opened.
+    TerminalOpened { unix_user: String, duration_s: Option<i64> },
+    /// A machine came back.
+    MachineOnline { offline_s: i64, via: Option<String>, reason: Option<String>, alerted: Vec<AlertChannel> },
+    /// A machine went quiet.
+    MachineOffline { silent_s: i64, last_endpoint: Option<String>, alerted: Vec<AlertChannel> },
+    /// A machine joined.
+    MachineJoined { token_name: String, mesh_ip: String, peers_updated: usize },
+    /// A join token was made.
+    JoinTokenCreated { token_name: String, single_use: bool, ttl_s: i64 },
+    /// The pool's mesh keys were rotated.
+    KeysRotated { machines: usize, recovered_ms: u64 },
+    /// Someone signed in from a browser not seen before.
+    SignedInNewDevice { device: String, place: String, method: SignInMethod },
+    /// Everything else (renames, hub changes, removals, …), worded by the server.
+    Other { text: String, tone: Tone },
+}
+
 /// One event, as the feed shows it.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "activity.ts", rename = "ActivityEvent")]
 pub struct EventView {
     uuid: ActivityEventUuid,
     at: Rfc3339,
+    /// Display name of who did it, when a person did.
     actor: Option<String>,
-    kind: &'static str,
     machine: Option<MachineRef>,
-    data: serde_json::Value,
+    #[serde(flatten)]
+    body: EventBody,
 }
 
 /// Props for `pools/activity`.
 #[derive(Serialize)]
 pub struct ActivityPage {
     pool: PoolSummary,
-    filter: String,
+    filter: ActivityFilter,
     /// Merged into what the page has when "Load older" asks for more.
     events: inertia::Merge<Vec<EventView>>,
     has_older: bool,
@@ -442,10 +570,10 @@ pub async fn activity(
     let events = cx.store.pool_activity(pool.id, before, PAGE + 1).await.map_err(server_error)?;
     let has_older = events.len() > PAGE as usize;
     let machines = cx.store.machines(pool.id).await.map_err(server_error)?;
-    let filter = q.filter.unwrap_or_else(|| "all".into());
+    let filter = q.filter;
     let mut views = Vec::new();
     for e in events.into_iter().take(PAGE as usize) {
-        if category(&e.activity).is_none_or(|c| filter == "all" || filter == c) {
+        if filter == ActivityFilter::All || category(&e.activity) == Some(filter) {
             views.push(view(&cx, &machines, e).await);
         }
     }
@@ -457,24 +585,24 @@ pub async fn activity(
 }
 
 /// The filter an event falls under.
-fn category(a: &Activity) -> Option<&'static str> {
+fn category(a: &Activity) -> Option<ActivityFilter> {
     Some(match a {
         Activity::MachineJoined { .. }
         | Activity::MachineJoinFailed { .. }
         | Activity::MachineOnline
         | Activity::MachineOffline { .. }
         | Activity::MachineRenamed { .. }
-        | Activity::MachineRemoved => "machines",
+        | Activity::MachineRemoved => ActivityFilter::Machines,
         Activity::HubChanged { .. }
         | Activity::PoolKeysRotated
         | Activity::PingSent { .. }
         | Activity::PoolCreated
         | Activity::PoolRenamed { .. }
-        | Activity::PoolDeleted => "mesh",
+        | Activity::PoolDeleted => ActivityFilter::Mesh,
         Activity::TerminalOpened { .. }
         | Activity::TerminalClosed { .. }
         | Activity::JoinTokenCreated { .. }
-        | Activity::JoinTokenRevoked { .. } => "security",
+        | Activity::JoinTokenRevoked { .. } => ActivityFilter::Security,
         _ => return None,
     })
 }
@@ -498,66 +626,57 @@ async fn view(app: &App, machines: &[MachineWithPresence], e: ActivityEvent) -> 
         }
         Actor::Agent(_) | Actor::System => None,
     };
-    let other = |text: String, tone: &str| ("other", serde_json::json!({ "text": text, "tone": tone }));
-    let (kind, data) = match &e.activity {
+    let other = |text: String, tone: Tone| EventBody::Other { text, tone };
+    let body = match &e.activity {
         Activity::TerminalOpened { session } => {
             let s = app.store.terminal(*session).await.ok().flatten();
-            let duration = s.as_ref().and_then(|s| s.ended_at.map(|end| end.0 - s.started_at.0));
-            (
-                "terminal_opened",
-                serde_json::json!({ "unix_user": s.map(|s| s.unix_user).unwrap_or_default(), "duration_s": duration }),
-            )
+            let duration_s = s.as_ref().and_then(|s| s.ended_at.map(|end| end.0 - s.started_at.0));
+            EventBody::TerminalOpened { unix_user: s.map(|s| s.unix_user).unwrap_or_default(), duration_s }
         }
-        Activity::MachineOnline => {
-            ("machine_online", serde_json::json!({ "offline_s": 0, "via": null, "reason": null, "alerted": [] }))
-        }
-        Activity::MachineOffline { last_handshake_at } => {
-            let silent = last_handshake_at.map_or(0, |t| (e.created_at.0 - t.0).max(0));
-            ("machine_offline", serde_json::json!({ "silent_s": silent, "last_endpoint": null, "alerted": [] }))
-        }
+        Activity::MachineOnline => EventBody::MachineOnline { offline_s: 0, via: None, reason: None, alerted: vec![] },
+        Activity::MachineOffline { last_handshake_at } => EventBody::MachineOffline {
+            silent_s: last_handshake_at.map_or(0, |t| (e.created_at.0 - t.0).max(0)),
+            last_endpoint: None,
+            alerted: vec![],
+        },
         Activity::MachineJoined { token } => {
-            let name = token_name(app, *token).await;
-            let ip = e
+            let mesh_ip = e
                 .machine_id
                 .and_then(|id| machines.iter().find(|m| m.machine.id == id))
                 .map(|m| m.machine.mesh_ip.to_string());
-            (
-                "machine_joined",
-                serde_json::json!({ "token_name": name, "mesh_ip": ip.unwrap_or_default(), "peers_updated": machines.len().saturating_sub(1) }),
-            )
+            EventBody::MachineJoined {
+                token_name: token_name(app, *token).await,
+                mesh_ip: mesh_ip.unwrap_or_default(),
+                peers_updated: machines.len().saturating_sub(1),
+            }
         }
         Activity::JoinTokenCreated { token } => {
             let t = app.store.find_join_token_by_uuid(*token).await.ok().flatten();
-            let (name, single, ttl) =
+            let (token_name, single_use, ttl_s) =
                 t.map_or((String::new(), true, 0), |t| (t.name, t.max_uses == 1, t.expires_at.0 - t.created_at.0));
-            ("join_token_created", serde_json::json!({ "token_name": name, "single_use": single, "ttl_s": ttl }))
+            EventBody::JoinTokenCreated { token_name, single_use, ttl_s }
         }
-        Activity::PoolKeysRotated => {
-            ("keys_rotated", serde_json::json!({ "machines": machines.len(), "recovered_ms": 0 }))
-        }
-        Activity::PoolCreated => other("created the pool".into(), "ink"),
-        Activity::PoolRenamed { from, to } => other(format!("renamed the pool from {from} to {to}"), "idle"),
-        Activity::PoolDeleted => other("deleted the pool".into(), "warn"),
+        Activity::PoolKeysRotated => EventBody::KeysRotated { machines: machines.len(), recovered_ms: 0 },
+        Activity::PoolCreated => other("created the pool".into(), Tone::Ink),
+        Activity::PoolRenamed { from, to } => other(format!("renamed the pool from {from} to {to}"), Tone::Idle),
+        Activity::PoolDeleted => other("deleted the pool".into(), Tone::Warn),
         Activity::HubChanged { to, .. } => {
             let name = machines
                 .iter()
                 .find(|m| m.machine.uuid == *to)
                 .map_or_else(|| "a machine".to_owned(), |m| m.machine.name.to_string());
-            other(format!("made {name} the hub"), "ink")
+            other(format!("made {name} the hub"), Tone::Ink)
         }
         Activity::JoinTokenRevoked { token } => {
-            other(format!("revoked join token “{}”", token_name(app, *token).await), "idle")
+            other(format!("revoked join token “{}”", token_name(app, *token).await), Tone::Idle)
         }
-        Activity::MachineJoinFailed { code, .. } => other(
-            format!(
-                "a machine couldn't join ({})",
-                serde_json::to_value(code).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
-            ),
-            "warn",
-        ),
-        Activity::MachineRenamed { from, to } => other(format!("renamed {from} to {to}"), "idle"),
-        Activity::MachineRemoved => other("removed a machine".into(), "warn"),
-        Activity::PingSent { .. } => other("pinged a machine".into(), "idle"),
+        Activity::MachineJoinFailed { code, .. } => {
+            let code = serde_json::to_value(code).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+            other(format!("a machine couldn't join ({code})"), Tone::Warn)
+        }
+        Activity::MachineRenamed { from, to } => other(format!("renamed {from} to {to}"), Tone::Idle),
+        Activity::MachineRemoved => other("removed a machine".into(), Tone::Warn),
+        Activity::PingSent { .. } => other("pinged a machine".into(), Tone::Idle),
         Activity::TerminalClosed { reason, .. } => {
             let why = match reason {
                 TerminalEndReason::Closed => "closed",
@@ -565,11 +684,11 @@ async fn view(app: &App, machines: &[MachineWithPresence], e: ActivityEvent) -> 
                 TerminalEndReason::Disconnected => "disconnected",
                 TerminalEndReason::MachineOffline => "machine offline",
             };
-            other(format!("terminal ended ({why})"), "idle")
+            other(format!("terminal ended ({why})"), Tone::Idle)
         }
-        other_activity => other(format!("{other_activity:?}"), "idle"),
+        other_activity => other(format!("{other_activity:?}"), Tone::Idle),
     };
-    EventView { uuid: e.uuid, at: Rfc3339(e.created_at), actor, kind, machine, data }
+    EventView { uuid: e.uuid, at: Rfc3339(e.created_at), actor, machine, body }
 }
 
 async fn token_name(app: &App, token: domain::ids::JoinTokenUuid) -> String {

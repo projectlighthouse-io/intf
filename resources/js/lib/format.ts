@@ -1,8 +1,9 @@
 /** Small, pure formatters shared by pages. */
 import { now } from './clock'
 
-/** "3s ago", "12m ago", "4h ago", "2d ago". */
-export function ago(iso: string): string {
+/** "3s ago", "12m ago", "4h ago", "2d ago"; "never" for null. */
+export function ago(iso: string | null): string {
+  if (iso === null) return 'never'
   const s = Math.max(0, Math.round((now() - Date.parse(iso)) / 1000))
   if (s < 60) return `${s}s ago`
   if (s < 3600) return `${Math.floor(s / 60)}m ago`
@@ -31,8 +32,9 @@ export function clockTime(iso: string): string {
   return new Date(iso).toLocaleTimeString('en-GB', { hour12: false })
 }
 
-/** Time since `iso` as "4m 12s" (short) or "4 min 12 s" (long). */
-export function since(iso: string, style: 'short' | 'long' = 'short'): string {
+/** Time since `iso` as "4m 12s" (short) or "4 min 12 s" (long); "never" for null. */
+export function since(iso: string | null, style: 'short' | 'long' = 'short'): string {
+  if (iso === null) return 'never'
   const s = Math.max(0, Math.round((now() - Date.parse(iso)) / 1000))
   const m = Math.floor(s / 60)
   const r = s % 60

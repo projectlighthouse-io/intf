@@ -10,10 +10,9 @@ import Button from '../../components/Button.vue'
 import DeletePoolDialog from '../../components/DeletePoolDialog.vue'
 import RotateKeysDialog from '../../components/RotateKeysDialog.vue'
 import SettingField from '../../components/SettingField.vue'
-import type { Uuid } from '../../types/shared'
 
 interface HubCandidate {
-  uuid: Uuid
+  uuid: string
   name: string
   public_ip: string | null
   behind_nat: boolean
@@ -22,13 +21,13 @@ interface HubCandidate {
 
 const props = defineProps<{
   pool: {
-    uuid: Uuid
+    uuid: string
     name: string
     description: string
     mesh_cidr: string
     listen_port: number
     keepalive_s: number
-    hub_uuid: Uuid | null
+    hub_uuid: string | null
     keys_rotated_at: string | null
   }
   machines: HubCandidate[]

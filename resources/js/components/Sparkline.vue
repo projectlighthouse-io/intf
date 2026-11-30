@@ -28,12 +28,14 @@ const top = computed(() =>
 const points = computed(() => {
   const v = smoothed.value
   const step = v.length > 1 ? 120 / (v.length - 1) : 0
-  return v.map((y, i) => `${Math.round(i * step * 100) / 100},${32 - (Math.min(y, top.value) / top.value) * 32}`).join(' ')
+  return v.map((y, i) => `${Math.round(i * step * 100) / 100},${31 - (Math.min(y, top.value) / top.value) * 30}`).join(' ')
 })
 </script>
 
 <template>
   <svg viewBox="0 0 120 32" width="100%" height="32" preserveAspectRatio="none" aria-hidden="true">
+    <!-- The floor: 2 px at the band's bottom, the same as a Meter's track, so charts and bars line up. -->
+    <line class="floor" x1="0" y1="31" x2="120" y2="31" />
     <polyline :points="points" />
   </svg>
 </template>
@@ -42,6 +44,15 @@ const points = computed(() => {
 polyline {
   fill: none;
   stroke: var(--ink);
-  stroke-width: 1.4;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  /* The SVG stretches to its width; keep the line as thick as written. */
+  vector-effect: non-scaling-stroke;
+}
+
+.floor {
+  stroke: var(--line);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
 }
 </style>

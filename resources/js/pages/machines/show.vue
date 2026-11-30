@@ -126,7 +126,7 @@ function peerNote(p: PeerRow): string {
             <div class="res">
               <div class="lbl">Disk</div>
               <div class="big">{{ gb(r.disk.used_bytes) }} <span v-if="r.disk.total_bytes !== null" class="unit">/ {{ gb(r.disk.total_bytes) }} GB</span></div>
-              <div class="chart"><Meter :value="percentOf(r.disk.used_bytes, r.disk.total_bytes) ?? 0" class="disk-bar" /></div>
+              <div class="chart"><Meter :value="percentOf(r.disk.used_bytes, r.disk.total_bytes) ?? 0" :height="2" /></div>
               <div class="note">
                 <template v-if="r.disk.smart_ok !== null">SMART {{ r.disk.smart_ok ? 'OK' : 'warning' }} · </template>{{ orDash(percentOf(r.disk.used_bytes, r.disk.total_bytes), '%') }}
               </div>
@@ -371,10 +371,6 @@ h2 {
 
 .chart > * {
   width: 100%;
-}
-
-.disk-bar {
-  margin-bottom: 1px;
 }
 
 .note {

@@ -281,8 +281,10 @@ async fn ping_from_the_hub() {
     let ping = m.s.t.visit(&m.path(&m.pi)).await.json()["props"]["ping"].clone();
     assert_eq!(ping["from"], "droplet");
     assert_eq!(ping["replies"].as_array().map(Vec::len), Some(4));
-    let links = m.s.t.app.store.links(m.s.pool.id).await.expect("links");
-    assert!(links[0].latency_ms.is_some(), "the ping measured the link");
+    eventually("the ping measured the link", async || {
+        m.s.t.app.store.links(m.s.pool.id).await.expect("links").first().is_some_and(|l| l.latency_ms.is_some())
+    })
+    .await;
 
     let res = m.s.t.post_json(&format!("{}/pings", m.path(&m.pi)), json!({ "from": m.pi.uuid.to_string() })).await;
     assert_eq!(res.status, route::http::StatusCode::UNPROCESSABLE_ENTITY, "not from itself");

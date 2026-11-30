@@ -104,3 +104,20 @@ async fn csrf_cookie_follows_secure_cookies() {
         assert_eq!(cookie.contains("Secure"), secure, "{cookie}");
     }
 }
+
+#[tokio::test]
+async fn first_visit_gets_the_ui_shell() {
+    let t = TestApp::new().await;
+    let res = t.get("/login").await;
+    assert_eq!(res.status, StatusCode::OK);
+    let html = res.text();
+    assert!(html.contains("<title>intf</title>"), "the UI's root template");
+    assert!(html.contains(r#"data-page="app""#) && html.contains("auth/login"), "the page object");
+    // With a build (make fe-build) the asset tags point into /build/, and the files are served.
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../public/build/.vite/manifest.json");
+    if std::path::Path::new(manifest).exists() {
+        assert!(html.contains("/build/assets/"), "asset tags");
+        assert_eq!(t.get("/build/.vite/manifest.json").await.status, StatusCode::OK);
+    }
+    assert_eq!(t.get("/build/nope.js").await.status, StatusCode::NOT_FOUND);
+}

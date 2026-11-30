@@ -129,6 +129,17 @@ pub struct ServerConfig {
     /// browsers send it over HTTPS only. On by default; off only for local HTTP.
     #[serde(default = "yes")]
     pub secure_cookies: bool,
+    /// The Vite dev server, e.g. `http://localhost:5173`, allowed by the CSP. Development
+    /// only; unset in production.
+    #[serde(default)]
+    pub dev_origin: Option<String>,
+    /// Where `resources/` and `public/` are. Default: the working directory.
+    #[serde(default = "here")]
+    pub root: std::path::PathBuf,
+}
+
+fn here() -> std::path::PathBuf {
+    std::path::PathBuf::from(".")
 }
 
 fn yes() -> bool {

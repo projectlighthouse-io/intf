@@ -3,6 +3,8 @@
 [server]
 # Local HTTP: browsers drop Secure cookies on plain http://localhost.
 secure_cookies = false
+# `make fe-dev`: pages load their JS and CSS from the Vite dev server.
+dev_origin = "http://localhost:5173"
 
 [logging]
 filter = "env(RUST_LOG, info,server=debug,store=debug)"

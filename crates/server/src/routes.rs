@@ -120,7 +120,9 @@ pub fn register(r: &mut Router<App>) {
 /// headers, session, CSRF and Inertia. Unmatched paths get a 404 through the first three.
 pub fn build(app: App) -> Result<Routes, AppError> {
     let hsts = app.cfg.server.hsts;
-    let headers = MapResponseLayer::new(move |res| middleware::security_headers(res, hsts));
+    let csp = middleware::csp(&app.cfg.app.url, app.cfg.server.dev_origin.as_deref());
+    let csp = route::http::HeaderValue::from_str(&csp).map_err(|e| AppError::Config(format!("csp: {e}")))?;
+    let headers = MapResponseLayer::new(move |res| middleware::security_headers(res, &csp, hsts));
 
     let trusted: std::sync::Arc<[ipnet::IpNet]> = app.cfg.server.trusted_proxies.clone().into();
     let client_ip = MapRequestLayer::new(move |req| client_ip::tag(req, &trusted));
@@ -137,17 +139,38 @@ pub fn build(app: App) -> Result<Routes, AppError> {
     r.layer(sessions);
     // Every POST/PUT/PATCH/DELETE needs the token Inertia sends from the XSRF-TOKEN cookie.
     r.layer(csrf::layer::<session::Session>().secure(secure));
-    // ponytail: no root template or Vite assets until the frontend lands (floor 6); Inertia
-    // visits (JSON) work, a plain browser visit gets the toolkit's bare page.
-    r.layer(inertia::layer());
+    r.layer(pages(&app)?);
     r.layer(auth_layer(&app)?);
     r.layer(teams::layer(access::teams(&app.db), teams::auth_user(|u: &User| u.id)));
 
     register(&mut r);
     social_routes(&mut r, &app.cfg.socialite)?;
     // Router layers don't wrap the fallback, so it gets its own copy.
-    r.fallback(ServiceBuilder::new().layer(TraceLayer).layer(headers).service_fn(not_found));
+    // Anything else is a file under public/ (the build's assets), or 404.
+    let files =
+        tower_http::services::ServeDir::new(app.cfg.server.root.join("public")).fallback(tower::service_fn(not_found));
+    let boxed = |res: route::http::Response<_>| {
+        use http_body_util::BodyExt;
+        res.map(|b: tower_http::services::fs::ServeFileSystemResponseBody| b.map_err(Into::into).boxed_unsync())
+    };
+    r.fallback(ServiceBuilder::new().layer(TraceLayer).layer(headers).map_response(boxed).service(files));
     Ok(r.build(app)?)
+}
+
+/// Inertia: the UI's root template, asset tags from Vite (its dev server while
+/// `public/hot` exists, else the build), and the build's hash as the asset version, so
+/// open pages reload after a deploy.
+fn pages(app: &App) -> Result<inertia::InertiaLayer, AppError> {
+    let root = &app.cfg.server.root;
+    let vite = vite::Vite::load(root.join("public"), &["resources/js/app.ts"])
+        .map_err(|e| AppError::Config(format!("vite: {e}")))?;
+    let version = vite.manifest_hash().to_owned();
+    let template = root.join("resources/views/app.html");
+    Ok(inertia::layer()
+        .root_template(&template.to_string_lossy())
+        .pages_dir(&root.join("resources/js/pages").to_string_lossy())
+        .version(&version)
+        .head(move || vite.tags()))
 }
 
 /// `GET /auth/{provider}` and its callback, for each provider in `[socialite]`. None

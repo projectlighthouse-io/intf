@@ -74,7 +74,7 @@ pub struct ApiTokenItem {
 /// The pool the page is shown in, for the layout.
 #[derive(Serialize)]
 pub struct PoolLink {
-    uuid: uuid::Uuid,
+    uuid: domain::ids::PoolUuid,
     name: String,
 }
 
@@ -95,7 +95,22 @@ pub struct AccountPage {
 }
 
 /// `GET /account`.
-pub async fn show(cx: Cx<App>, user: Authed<User>, session: Session) -> Result<inertia::Page<AccountPage>> {
+pub async fn show(
+    cx: Cx<App>,
+    user: Authed<User>,
+    current: teams::CurrentTeam<crate::access::TeamRole>,
+    session: Session,
+) -> Result<inertia::Page<AccountPage>> {
+    // The settings tabs belong to a pool: the current team's first, if it has one.
+    let pool = match current.as_ref() {
+        Some(team) => domain::store::PoolStore::pools(&cx.store, domain::ids::TeamId(team.team.id))
+            .await
+            .map_err(server_error)?
+            .into_iter()
+            .next()
+            .map(|p| PoolLink { uuid: p.uuid, name: p.name }),
+        None => None,
+    };
     let current = session.public_id();
     let mut devices = session::Devices::devices(&users(&cx).sessions(), user.id).await.map_err(server_error)?;
     devices.sort_by_key(|d| std::cmp::Reverse(d.last_seen_at));
@@ -138,7 +153,7 @@ pub async fn show(cx: Cx<App>, user: Authed<User>, session: Session) -> Result<i
     Ok(inertia::render(
         "account/show",
         AccountPage {
-            pool: None,
+            pool,
             profile: Profile { name: user.name.clone().unwrap_or_default(), email: user.email.clone() },
             password_changed_at: user.password_changed_at.map(|t| Rfc3339(Timestamp(t))),
             two_factor,

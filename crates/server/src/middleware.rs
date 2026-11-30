@@ -100,23 +100,33 @@ fn new_id() -> HeaderValue {
     HeaderValue::from_str(&id).unwrap_or_else(|_| HeaderValue::from_static("invalid"))
 }
 
-/// Content-Security-Policy for server-rendered pages. Tightened further in floor 7
-/// once the frontend's needs are known.
-const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
-font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; \
-frame-ancestors 'none'";
+/// The Content-Security-Policy. Scripts only from the panel (and the Vite dev server when
+/// one is set); styles also inline, because Vue transitions and xterm set them; sockets to
+/// the panel's own origin (the terminal).
+pub fn csp(app_url: &str, dev_origin: Option<&str>) -> String {
+    let ws = app_url.trim_end_matches('/').replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
+    let (dev, dev_ws) = match dev_origin {
+        Some(o) => (format!(" {o}"), format!(" {}", o.replacen("http://", "ws://", 1))),
+        None => (String::new(), String::new()),
+    };
+    format!(
+        "default-src 'self'; script-src 'self'{dev}; style-src 'self' 'unsafe-inline'{dev}; img-src 'self' data:; \
+         font-src 'self'{dev}; connect-src 'self' {ws}{dev}{dev_ws}; object-src 'none'; base-uri 'self'; \
+         form-action 'self'; frame-ancestors 'none'"
+    )
+}
 
 /// One year, subdomains included.
 const HSTS: &str = "max-age=31536000; includeSubDomains";
 
 /// Add the security headers to a response, keeping any a handler set itself.
 /// `hsts` only when served over HTTPS (see `server.hsts`).
-pub fn security_headers(mut res: Response<Body>, hsts: bool) -> Response<Body> {
+pub fn security_headers(mut res: Response<Body>, csp: &HeaderValue, hsts: bool) -> Response<Body> {
     let h: &mut HeaderMap = res.headers_mut();
+    h.entry(header::CONTENT_SECURITY_POLICY).or_insert_with(|| csp.clone());
     let mut set = |name: HeaderName, value: &'static str| {
         h.entry(name).or_insert(HeaderValue::from_static(value));
     };
-    set(header::CONTENT_SECURITY_POLICY, CSP);
     set(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     set(header::X_FRAME_OPTIONS, "DENY");
     set(header::REFERRER_POLICY, "strict-origin-when-cross-origin");
@@ -131,6 +141,18 @@ pub fn security_headers(mut res: Response<Body>, hsts: bool) -> Response<Body> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn csp_follows_the_panel_and_dev_server() {
+        let prod = csp("https://panel.sam.dev", None);
+        assert!(
+            prod.contains("script-src 'self';") && prod.contains("connect-src 'self' wss://panel.sam.dev;"),
+            "{prod}"
+        );
+        let dev = csp("http://localhost:3000", Some("http://localhost:5173"));
+        assert!(dev.contains("script-src 'self' http://localhost:5173;"), "{dev}");
+        assert!(dev.contains("ws://localhost:3000 http://localhost:5173 ws://localhost:5173"), "{dev}");
+    }
 
     #[test]
     fn request_ids_from_outside_are_checked() {

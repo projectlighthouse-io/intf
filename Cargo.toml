@@ -27,6 +27,7 @@ session = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90ab
 validate = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 socialite = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 teams = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
+vite = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 throttle = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
 
 clap = { version = "4", features = ["derive"] }

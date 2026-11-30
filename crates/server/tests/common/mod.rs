@@ -26,6 +26,9 @@ pub fn config() -> Config {
             hsts: false,
             trusted_proxies: vec![],
             secure_cookies: true,
+            dev_origin: None,
+            // Tests run in crates/server; the frontend lives at the workspace root.
+            root: concat!(env!("CARGO_MANIFEST_DIR"), "/../..").into(),
         },
         accounts: Default::default(),
         socialite: Default::default(),
@@ -51,6 +54,8 @@ pub fn config() -> Config {
 
 /// The app under test.
 pub struct TestApp {
+    /// The asset version Inertia visits must carry, as the browser client does.
+    version: String,
     pub app: App,
     /// Every mail the app sent.
     pub mail: mail::MemoryMailer,
@@ -137,7 +142,10 @@ impl TestApp {
         let mail = mail::MemoryMailer::new("intf <noreply@intf.test>");
         app.mailer = std::sync::Arc::new(mail.clone());
         let routes = routes::build(app.clone()).expect("routes");
-        Self { app, mail, routes, cookies: Mutex::new(HashMap::new()) }
+        let version = vite::Vite::load(app.cfg.server.root.join("public"), &["resources/js/app.ts"])
+            .map(|v| v.manifest_hash().to_owned())
+            .unwrap_or_default();
+        Self { version, app, mail, routes, cookies: Mutex::new(HashMap::new()) }
     }
 
     /// Serve the app on a local port, as `intf serve` would. Returns `http://127.0.0.1:port`.
@@ -207,7 +215,7 @@ impl TestApp {
             req = req.header("x-xsrf-token", token);
         }
         if inertia {
-            req = req.header("x-inertia", "true");
+            req = req.header("x-inertia", "true").header("x-inertia-version", &self.version);
         } else {
             req = req.header(header::ACCEPT, "application/json");
         }

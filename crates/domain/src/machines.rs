@@ -101,6 +101,8 @@ pub struct MachinePresence {
     pub last_handshake_at: Option<Timestamp>,
     /// Last heartbeat from the agent.
     pub last_seen_at: Option<Timestamp>,
+    /// The last heartbeat before it last went offline.
+    pub offline_since: Option<Timestamp>,
     /// Row written.
     pub updated_at: Timestamp,
 }

@@ -47,7 +47,7 @@ export function describe(e: ActivityEvent, base: string, alerts: boolean): Activ
         link: machineLink(e.machine),
         after: ' is back online',
         detail: dots(
-          `Offline for ${minutes(e.data.offline_s)}`,
+          e.data.offline_s === null ? null : `Offline for ${minutes(e.data.offline_s)}`,
           e.data.via ? `handshake via ${e.data.via}` : null,
           e.data.reason,
           alertedTo(e.data.alerted, alerts),

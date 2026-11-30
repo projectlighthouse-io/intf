@@ -93,6 +93,7 @@ mod tests {
             behind_nat: public.is_none(),
             last_handshake_at: None,
             last_seen_at: None,
+            offline_since: None,
             updated_at: Timestamp(0),
         };
         MachineWithPresence { machine, presence }

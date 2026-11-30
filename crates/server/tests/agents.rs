@@ -158,7 +158,7 @@ async fn quiet_machines_go_offline_and_stuck_joins_fail() {
     let token = s.token(5).await;
     let (hub_wg, _) = fake();
     let hub_state = agent::join(&s.opts(&token, "droplet", public()), &hub_wg).await.expect("hub");
-    let stop = s.run(hub_state, hub_wg, public());
+    let stop = s.run(hub_state.clone(), hub_wg.clone(), public());
     eventually("hub online", async || s.machine("droplet").await.machine.status == MachineStatus::Online).await;
 
     let (pi_wg, _) = fake();
@@ -180,6 +180,12 @@ async fn quiet_machines_go_offline_and_stuck_joins_fail() {
         log.iter()
             .any(|e| matches!(e.activity, Activity::MachineJoinFailed { code: JoinErrorCode::HandshakeTimeout, .. }))
     );
+
+    // It comes back: "back online" says since when.
+    let _stop = s.run(hub_state, hub_wg, public());
+    eventually("hub back", async || s.machine("droplet").await.machine.status == MachineStatus::Online).await;
+    let log = s.t.app.store.activity(s.pool.team_id, None, 50).await.expect("log");
+    assert!(log.iter().any(|e| matches!(e.activity, Activity::MachineOnline { offline_since: Some(_) })));
 }
 
 #[tokio::test]

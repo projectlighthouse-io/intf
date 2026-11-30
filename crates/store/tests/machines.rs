@@ -109,6 +109,8 @@ async fn status_presence_and_offline_detection() {
     let later = Timestamp(NOW.0 + 1);
     assert_eq!(db.store.mark_stale_offline(later).await.expect("check"), [(m.id, p.id)]);
     assert!(db.store.mark_stale_offline(later).await.expect("again").is_empty(), "only online ones flip");
+    let gone = db.store.machines(p.id).await.expect("machines");
+    assert_eq!(gone[0].presence.offline_since, Some(NOW), "offline since the last heartbeat");
 
     db.store.set_status(m.id, MachineStatus::Online, Timestamp(NOW.0 + 50)).await.expect("back");
     assert_eq!(db.store.machine(p.id, m.uuid).await.expect("m").joined_at, Some(NOW), "joined_at kept");

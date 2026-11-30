@@ -116,9 +116,12 @@ pub enum Activity {
         /// Why.
         code: JoinErrorCode,
     },
-    /// A machine came online.
+    /// A machine came back online.
     #[serde(rename = "machine.online")]
-    MachineOnline,
+    MachineOnline {
+        /// Its last heartbeat before it went offline, if known.
+        offline_since: Option<Timestamp>,
+    },
     /// A machine went offline.
     #[serde(rename = "machine.offline")]
     MachineOffline {

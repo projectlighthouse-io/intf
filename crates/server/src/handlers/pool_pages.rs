@@ -515,7 +515,7 @@ pub enum EventBody {
     /// A web terminal was opened.
     TerminalOpened { unix_user: String, duration_s: Option<i64> },
     /// A machine came back.
-    MachineOnline { offline_s: i64, via: Option<String>, reason: Option<String>, alerted: Vec<AlertChannel> },
+    MachineOnline { offline_s: Option<i64>, via: Option<String>, reason: Option<String>, alerted: Vec<AlertChannel> },
     /// A machine went quiet.
     MachineOffline { silent_s: i64, last_endpoint: Option<String>, alerted: Vec<AlertChannel> },
     /// A machine joined.
@@ -589,7 +589,7 @@ fn category(a: &Activity) -> Option<ActivityFilter> {
     Some(match a {
         Activity::MachineJoined { .. }
         | Activity::MachineJoinFailed { .. }
-        | Activity::MachineOnline
+        | Activity::MachineOnline { .. }
         | Activity::MachineOffline { .. }
         | Activity::MachineRenamed { .. }
         | Activity::MachineRemoved => ActivityFilter::Machines,
@@ -633,7 +633,12 @@ async fn view(app: &App, machines: &[MachineWithPresence], e: ActivityEvent) -> 
             let duration_s = s.as_ref().and_then(|s| s.ended_at.map(|end| end.0 - s.started_at.0));
             EventBody::TerminalOpened { unix_user: s.map(|s| s.unix_user).unwrap_or_default(), duration_s }
         }
-        Activity::MachineOnline => EventBody::MachineOnline { offline_s: 0, via: None, reason: None, alerted: vec![] },
+        Activity::MachineOnline { offline_since } => EventBody::MachineOnline {
+            offline_s: offline_since.map(|t| (e.created_at.0 - t.0).max(0)),
+            via: None,
+            reason: None,
+            alerted: vec![],
+        },
         Activity::MachineOffline { last_handshake_at } => EventBody::MachineOffline {
             silent_s: last_handshake_at.map_or(0, |t| (e.created_at.0 - t.0).max(0)),
             last_endpoint: None,

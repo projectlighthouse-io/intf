@@ -236,7 +236,7 @@ async fn heartbeat(
             record_links(app, &pool, machine, peers, now).await?;
         }
         // The others reach the hub at its public address: tell them when it moves.
-        if is_hub && before.is_some_and(|p| p.public_ip != public_ip) {
+        if is_hub && before.as_ref().is_some_and(|p| p.public_ip != public_ip) {
             super::push_pool(app, pool.id).await;
         }
 
@@ -249,10 +249,10 @@ async fn heartbeat(
         let activity = if current.status == MachineStatus::Joining {
             match finish_join(app, machine, now).await? {
                 Some(token) => Activity::MachineJoined { token },
-                None => Activity::MachineOnline,
+                None => Activity::MachineOnline { offline_since: None },
             }
         } else {
-            Activity::MachineOnline
+            Activity::MachineOnline { offline_since: before.and_then(|p| p.offline_since) }
         };
         app.store.set_status(machine.id, MachineStatus::Online, now).await?;
         crate::activity::machine(app, &pool, machine.id, Actor::Agent(machine.id), activity).await;

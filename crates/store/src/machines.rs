@@ -18,7 +18,8 @@ const MACHINE: &str = "m.id, m.uuid, m.pool_id, m.name, m.kind, m.status, m.note
                        m.wg_public_key, m.joined_at, m.removed_at, m.created_by, m.created_at";
 
 /// The presence columns read alongside a machine. None clash with `machines` columns.
-const PRESENCE: &str = "p.wg_endpoint, p.public_ip, p.behind_nat, p.last_handshake_at, p.last_seen_at, p.updated_at";
+const PRESENCE: &str =
+    "p.wg_endpoint, p.public_ip, p.behind_nat, p.last_handshake_at, p.last_seen_at, p.offline_since, p.updated_at";
 
 /// Every column `MachineFacts` reads.
 const FACTS: &str =
@@ -33,6 +34,7 @@ fn with_presence(row: &SqliteRow) -> Result<MachineWithPresence, sqlx::Error> {
         behind_nat: row.try_get("behind_nat")?,
         last_handshake_at: row.try_get("last_handshake_at")?,
         last_seen_at: row.try_get("last_seen_at")?,
+        offline_since: row.try_get("offline_since")?,
         updated_at: row.try_get("updated_at")?,
     };
     Ok(MachineWithPresence { machine, presence })
@@ -178,17 +180,27 @@ impl MachineStore for SqliteStore {
     }
 
     async fn mark_stale_offline(&self, cutoff: Timestamp) -> StoreResult<Vec<(MachineId, PoolId)>> {
-        sqlx::query_as(
-            "update machines set status = 'offline' \
-             where status = 'online' and removed_at is null \
-               and id in (select machine_id from machine_presence \
-                          where last_seen_at is null or last_seen_at < ?) \
-             returning id, pool_id",
+        let mut tx = self.write_tx().await?;
+        let gone: Vec<(MachineId, PoolId)> = sqlx::query_as(
+            "UPDATE machines SET status = 'offline' \
+             WHERE status = 'online' AND removed_at IS NULL \
+               AND id IN (SELECT machine_id FROM machine_presence \
+                          WHERE last_seen_at IS NULL OR last_seen_at < ?) \
+             RETURNING id, pool_id",
         )
         .bind(cutoff)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await
-        .map_err(db)
+        .map_err(db)?;
+        for (machine, _) in &gone {
+            sqlx::query("UPDATE machine_presence SET offline_since = last_seen_at WHERE machine_id = ?")
+                .bind(machine)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+        }
+        tx.commit().await.map_err(db)?;
+        Ok(gone)
     }
 
     async fn save_facts(&self, f: MachineFacts) -> StoreResult<()> {

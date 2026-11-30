@@ -7,7 +7,9 @@
 pub mod account;
 pub mod accounts;
 pub mod api_tokens;
+pub mod join_tokens;
 pub mod passkeys;
+pub mod pools;
 pub mod social;
 pub mod teams;
 pub mod two_factor;
@@ -29,13 +31,25 @@ pub async fn up(cx: Cx<App>) -> Result<&'static str, AppError> {
 }
 
 /// `GET /`: signed out, the login page; without a team, the team picker; otherwise the
-/// account page for now (the current team's first pool once pools exist, floor 3).
-pub async fn home(auth: Auth<User>, current: ::teams::CurrentTeam<crate::access::TeamRole>) -> Redirect {
-    match (auth.user(), current.as_ref()) {
-        (None, _) => Redirect::to_route("login"),
-        (Some(_), None) => Redirect::to_route("teams.select"),
-        (Some(_), Some(_)) => Redirect::to_route("account"),
-    }
+/// current team's first pool, or "create a pool" when it has none.
+pub async fn home(
+    cx: Cx<App>,
+    auth: Auth<User>,
+    current: ::teams::CurrentTeam<crate::access::TeamRole>,
+) -> Result<Redirect, Response<Body>> {
+    use domain::store::PoolStore;
+    let (Some(_), Some(team)) = (auth.user(), current.as_ref()) else {
+        return Ok(if auth.user().is_none() {
+            Redirect::to_route("login")
+        } else {
+            Redirect::to_route("teams.select")
+        });
+    };
+    let pools = cx.store.pools(domain::ids::TeamId(team.team.id)).await.map_err(server_error)?;
+    Ok(match pools.first() {
+        Some(p) => Redirect::to(format!("/pools/{}", p.uuid)),
+        None => Redirect::to_route("pools.create"),
+    })
 }
 
 /// A 422 with one message under `field`, the shape validation failures have, so

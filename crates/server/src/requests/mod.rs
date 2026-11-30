@@ -3,5 +3,6 @@
 pub mod accounts;
 pub mod api_tokens;
 pub mod passkeys;
+pub mod pools;
 pub mod teams;
 pub mod two_factor;

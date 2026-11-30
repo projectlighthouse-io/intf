@@ -2,14 +2,20 @@
 //! joins one, and routes that need a team sit behind `teams::require_current_team`.
 //! Organizations exist in the store's types only; phase 1 doesn't use them.
 
+use std::sync::Arc;
+
 use db::Db;
 use route::{
-    Body, IntoResponse,
-    http::{Response, StatusCode},
+    Body, FromRequestParts, IntoResponse,
+    http::{Response, StatusCode, request::Parts},
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{handlers::invalid, state::Primary};
+use crate::{
+    handlers::invalid,
+    state::{App, Primary},
+    users::User,
+};
 
 /// The teams store on SQLite.
 pub type Store = teams::SqliteStore<TeamRole, OrgRole>;
@@ -81,5 +87,86 @@ pub fn failed(e: teams::Error) -> Response<Body> {
             tracing::error!(error = %other, "teams");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
+    }
+}
+
+/// `{pool}` in a path, resolved by public id. Not a handler input on its own: it says
+/// nothing about who may see the pool. Use [`PoolAccess`].
+struct PoolParam(domain::pools::Pool);
+
+impl route::Bind<App> for PoolParam {
+    const PARAM: &'static str = "pool";
+    type Key = domain::ids::PoolUuid;
+
+    async fn resolve(key: Self::Key, app: &App) -> Result<Option<Self>, route::BoxError> {
+        use domain::store::PoolStore;
+        Ok(app.store.find_pool(key).await?.map(Self))
+    }
+}
+
+/// The pool `{pool}` names, opened by a member of its team. Anyone else gets 404, the
+/// same as for a pool that doesn't exist, so uuids can't be probed.
+pub struct PoolAccess {
+    /// The pool.
+    pub pool: domain::pools::Pool,
+    /// The user's role in the pool's team.
+    pub role: TeamRole,
+    /// Who is asking.
+    pub user: User,
+}
+
+impl FromRequestParts<App> for PoolAccess {
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Response<Body>> {
+        let auth::Authed(user) = auth::Authed::<User>::from_request_parts(parts, app).await?;
+        let route::Bound(PoolParam(pool)) = route::Bound::<PoolParam>::from_request_parts(parts, app).await?;
+        match teams(&app.db).team_access(pool.team_id.0, user.id).await.map_err(failed)? {
+            Some(m) => Ok(Self { pool, role: m.role, user }),
+            None => Err(StatusCode::NOT_FOUND.into_response()),
+        }
+    }
+}
+
+/// A [`PoolAccess`] whose role may change the pool: owners and admins. Members get 403.
+pub struct ManagePool(pub PoolAccess);
+
+impl std::ops::Deref for ManagePool {
+    type Target = PoolAccess;
+
+    fn deref(&self) -> &PoolAccess {
+        &self.0
+    }
+}
+
+impl TeamRole {
+    /// Create, change and delete pools; make and revoke join tokens.
+    pub fn manages_pools(self) -> bool {
+        matches!(self, Self::Owner | Self::Admin)
+    }
+}
+
+impl FromRequestParts<App> for ManagePool {
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Response<Body>> {
+        let access = PoolAccess::from_request_parts(parts, app).await?;
+        if access.role.manages_pools() { Ok(Self(access)) } else { Err(StatusCode::FORBIDDEN.into_response()) }
+    }
+}
+
+/// Also usable as a handler's last input.
+impl route::FromRequest<App> for PoolAccess {
+    fn from_request(
+        req: route::http::Request<Body>,
+        app: &Arc<App>,
+    ) -> impl std::future::Future<Output = Result<Self, Response<Body>>> + Send {
+        route::from_parts(req, app)
+    }
+}
+
+/// Also usable as a handler's last input.
+impl route::FromRequest<App> for ManagePool {
+    fn from_request(
+        req: route::http::Request<Body>,
+        app: &Arc<App>,
+    ) -> impl std::future::Future<Output = Result<Self, Response<Body>>> + Send {
+        route::from_parts(req, app)
     }
 }

@@ -3,7 +3,8 @@
 
 use domain::{
     activity::{Activity, Actor, NewActivity},
-    ids::{TeamId, UserId},
+    ids::{PoolId, TeamId, UserId},
+    pools::Pool,
     store::ActivityStore,
     time::Timestamp,
     types::IpAddress,
@@ -13,9 +14,18 @@ use crate::{client_ip::ClientIp, state::App};
 
 /// An event in `team`'s log, by `user`.
 pub async fn record(cx: &App, team: i64, user: i64, ip: Option<ClientIp>, activity: Activity) {
+    write(cx, TeamId(team), None, user, ip, activity).await;
+}
+
+/// An event about a pool, in its team's log.
+pub async fn pool(cx: &App, pool: &Pool, user: i64, ip: Option<ClientIp>, activity: Activity) {
+    write(cx, pool.team_id, Some(pool.id), user, ip, activity).await;
+}
+
+async fn write(cx: &App, team: TeamId, pool: Option<PoolId>, user: i64, ip: Option<ClientIp>, activity: Activity) {
     let event = NewActivity {
-        team_id: TeamId(team),
-        pool_id: None,
+        team_id: team,
+        pool_id: pool,
         machine_id: None,
         actor: Actor::User(UserId(user)),
         activity,

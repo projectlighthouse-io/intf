@@ -66,6 +66,32 @@ impl Slug {
     }
 }
 
+impl Slug {
+    /// A slug made from a display name: lowercase letters and digits, everything else
+    /// one `-`, cut to 63. `"Sam's Home Lab"` → `sams-home-lab`. `pool` if nothing is left.
+    pub fn from_name(name: &str) -> Self {
+        let mut out = String::new();
+        for c in name.chars().flat_map(char::to_lowercase) {
+            if c.is_ascii_alphanumeric() {
+                out.push(c);
+            } else if c != '\'' && !out.ends_with('-') && !out.is_empty() {
+                out.push('-');
+            }
+        }
+        out.truncate(63);
+        let out = out.trim_end_matches('-');
+        Self(if out.is_empty() { "pool".to_owned() } else { out.to_owned() })
+    }
+
+    /// This slug with `-n` on the end, still within 63 characters: `home-2`.
+    #[must_use]
+    pub fn numbered(&self, n: u32) -> Self {
+        let suffix = format!("-{n}");
+        let keep = self.0.len().min(63 - suffix.len());
+        Self(format!("{}{suffix}", self.0[..keep].trim_end_matches('-')))
+    }
+}
+
 impl FromStr for Slug {
     type Err = ParseError;
 
@@ -302,6 +328,21 @@ mod tests {
         }
         for bad in ["", "-a", "a-", "Pi", "a_b", "a.b", &"a".repeat(64)] {
             assert!(bad.parse::<Slug>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn slugs_from_names() {
+        assert_eq!(Slug::from_name("Sam's Home Lab").as_str(), "sams-home-lab");
+        assert_eq!(Slug::from_name("  --Cloud / EU-1--").as_str(), "cloud-eu-1");
+        assert_eq!(Slug::from_name("☃").as_str(), "pool");
+        let long = Slug::from_name(&"a".repeat(80));
+        assert_eq!(long.as_str().len(), 63);
+        assert_eq!(long.numbered(12).as_str().len(), 63);
+        assert!(long.numbered(12).as_str().ends_with("-12"));
+        for s in ["Sam's Home Lab", "x", &"b-".repeat(40)] {
+            assert!(Slug::from_name(s).as_str().parse::<Slug>().is_ok());
+            assert!(Slug::from_name(s).numbered(3).as_str().parse::<Slug>().is_ok());
         }
     }
 

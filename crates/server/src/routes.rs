@@ -24,7 +24,7 @@ use crate::{
 
 /// Every route in one place.
 pub fn register(r: &mut Router<App>) {
-    use handlers::{account, accounts, passkeys, teams, two_factor};
+    use handlers::{account, accounts, join_tokens, passkeys, pools, teams, two_factor};
 
     r.get("/up", handlers::up).name("up");
     r.get("/", handlers::home).name("home");
@@ -54,6 +54,12 @@ pub fn register(r: &mut Router<App>) {
     r.group("", |r| {
         r.layer(auth::require::<User>());
         r.post("/logout", accounts::logout).name("logout");
+        // Pool routes find their team from the pool; making one needs a current team.
+        r.group("", |r| {
+            r.layer(::teams::require_current_team::<access::TeamRole>());
+            r.get("/pools/create", pools::create_page).name("pools.create");
+            r.post("/pools", pools::store).name("pools.store");
+        });
         r.get("/verify-email", accounts::verify_notice).name("verification.notice");
         r.post("/email/verification-notification", accounts::verify_resend).name("verification.send");
         r.get("/account", account::show).name("account");
@@ -68,6 +74,14 @@ pub fn register(r: &mut Router<App>) {
         r.post("/account/tokens", handlers::api_tokens::store).name("tokens.store");
         r.delete("/account/tokens/{token}", handlers::api_tokens::destroy).name("tokens.destroy");
         r.delete("/account/social/{provider}", handlers::social::unlink).name("social.unlink");
+        r.get("/pools/{pool}", pools::show).name("pools.show");
+        r.get("/pools/{pool}/settings", pools::settings).name("pools.settings");
+        r.get("/pools/{pool}/settings/rotate-keys", pools::settings_rotate).name("pools.settings.rotate");
+        r.patch("/pools/{pool}/settings", pools::update).name("pools.update");
+        r.delete("/pools/{pool}", pools::destroy).name("pools.destroy");
+        r.get("/pools/{pool}/settings/tokens", join_tokens::index).name("tokens.index");
+        r.post("/pools/{pool}/tokens", join_tokens::store).name("join-tokens.store");
+        r.delete("/pools/{pool}/tokens/{token}", join_tokens::destroy).name("join-tokens.destroy");
         r.get("/teams/select", teams::select_page).name("teams.select");
         r.get("/teams/create", teams::create_page).name("teams.create");
         r.post("/teams", teams::store).name("teams.store");

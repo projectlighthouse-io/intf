@@ -16,7 +16,7 @@ async fn a_new_account_has_no_team_and_is_asked_to_create_one() {
 
     let res = t.post("/teams", json!({ "name": "Sam's lab" })).await;
     assert_eq!(res.location(), Some("/"));
-    assert_eq!(t.visit("/").await.location(), Some("/account"), "a current team now");
+    assert_eq!(t.visit("/").await.location(), Some("/pools/create"), "a current team now, without pools");
 
     let range: String =
         sqlx::query_scalar("select mesh_range from teams").fetch_one(t.app.db.pool()).await.expect("team");

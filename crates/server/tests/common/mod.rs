@@ -96,6 +96,20 @@ pub fn path_of(link: &str) -> String {
 pub const PASSWORD: &str = "correct horse battery";
 
 impl TestApp {
+    /// Sam, signed in, with a team "Sam's lab" as the current team.
+    pub async fn sam_with_team(&self) {
+        self.register_sam().await;
+        let res = self.post("/teams", serde_json::json!({ "name": "Sam's lab" })).await;
+        assert!(res.status.is_redirection(), "team: {}", res.text());
+    }
+
+    /// Create a pool through the UI route; returns its uuid.
+    pub async fn create_pool(&self, body: serde_json::Value) -> String {
+        let res = self.post("/pools", body).await;
+        let to = res.location().unwrap_or_else(|| panic!("pool: {} {}", res.status, res.text())).to_owned();
+        to.trim_start_matches("/pools/").to_owned()
+    }
+
     /// Register Sam (the first account) and stay signed in.
     pub async fn register_sam(&self) -> Res {
         let res = self
@@ -152,6 +166,11 @@ impl TestApp {
     /// A JSON API-style post (no Inertia header): validation failures are a 422 body.
     pub async fn post_json(&self, path: &str, json: serde_json::Value) -> Res {
         self.send("POST", path, Some(json), false).await
+    }
+
+    /// Any method with JSON, as an API client (validation failures are a 422 body).
+    pub async fn request_json(&self, method: &str, path: &str, json: serde_json::Value) -> Res {
+        self.send(method, path, Some(json), false).await
     }
 
     /// Any method, as an Inertia request with the CSRF token.

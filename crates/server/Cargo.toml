@@ -12,6 +12,9 @@ name = "intf"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
+getrandom = "0.3"
+sha2 = "0.10"
 auth = { workspace = true, features = ["throttle"] }
 command = { workspace = true }
 configured = { workspace = true }

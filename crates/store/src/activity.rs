@@ -1,0 +1,91 @@
+use domain::{
+    activity::{Activity, ActivityEvent, Actor, NewActivity},
+    ids::{ActivityEventId, ActivityEventUuid, MachineId, TeamId, UserId},
+    store::{ActivityStore, StoreError, StoreResult},
+    time::Timestamp,
+};
+use sqlx::{Row, sqlite::SqliteRow};
+
+use crate::{SqliteStore, db};
+
+/// Every column an `ActivityEvent` reads.
+const EVENT: &str = "id, uuid, team_id, pool_id, machine_id, actor_kind, actor_user_id, action, data, ip, created_at";
+
+fn event(row: &SqliteRow) -> StoreResult<ActivityEvent> {
+    let machine_id: Option<MachineId> = row.try_get("machine_id").map_err(db)?;
+    let actor = match row.try_get::<&str, _>("actor_kind").map_err(db)? {
+        "user" => Actor::User(row.try_get::<UserId, _>("actor_user_id").map_err(db)?),
+        // The table guarantees an agent event has its machine.
+        "agent" => Actor::Agent(machine_id.ok_or_else(|| StoreError::Corrupt("agent event without machine".into()))?),
+        "system" => Actor::System,
+        other => return Err(StoreError::Corrupt(format!("actor_kind {other}"))),
+    };
+    let action: &str = row.try_get("action").map_err(db)?;
+    let data: &str = row.try_get("data").map_err(db)?;
+    let activity = Activity::from_columns(action, data).map_err(|e| StoreError::Corrupt(format!("{action}: {e}")))?;
+    Ok(ActivityEvent {
+        id: row.try_get("id").map_err(db)?,
+        uuid: row.try_get("uuid").map_err(db)?,
+        team_id: row.try_get("team_id").map_err(db)?,
+        pool_id: row.try_get("pool_id").map_err(db)?,
+        machine_id,
+        actor,
+        activity,
+        ip: row.try_get("ip").map_err(db)?,
+        created_at: row.try_get("created_at").map_err(db)?,
+    })
+}
+
+impl ActivityStore for SqliteStore {
+    async fn record(&self, e: NewActivity, now: Timestamp) -> StoreResult<ActivityEvent> {
+        let (kind, user, machine) = match e.actor {
+            Actor::User(user) => ("user", Some(user), e.machine_id),
+            // An agent always acts on its own machine.
+            Actor::Agent(machine) => ("agent", None, Some(machine)),
+            Actor::System => ("system", None, e.machine_id),
+        };
+        let (action, data) = e
+            .activity
+            .to_columns()
+            .map_err(|err| StoreError::Corrupt(err.to_string()))?;
+        let row = sqlx::query(&format!(
+            "insert into activity_events \
+                (uuid, team_id, pool_id, machine_id, actor_kind, actor_user_id, action, data, ip, created_at) \
+             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning {EVENT}"
+        ))
+        .bind(ActivityEventUuid::new())
+        .bind(e.team_id)
+        .bind(e.pool_id)
+        .bind(machine)
+        .bind(kind)
+        .bind(user)
+        .bind(action)
+        .bind(data)
+        .bind(e.ip)
+        .bind(now)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db)?;
+        event(&row)
+    }
+
+    async fn activity(
+        &self,
+        team: TeamId,
+        before: Option<ActivityEventId>,
+        limit: u32,
+    ) -> StoreResult<Vec<ActivityEvent>> {
+        let rows = sqlx::query(&format!(
+            "select {EVENT} from activity_events \
+             where team_id = ?1 and (?2 is null or id < ?2) \
+             order by id desc limit ?3"
+        ))
+        .bind(team)
+        .bind(before)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)?;
+        rows.iter().map(event).collect()
+    }
+}

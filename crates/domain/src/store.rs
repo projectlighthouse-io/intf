@@ -25,6 +25,9 @@ pub enum StoreError {
     /// A uniqueness rule refused it; the field says which, e.g. `slug`.
     #[error("{0} is already taken")]
     Taken(&'static str),
+    /// Refused while something still depends on it, e.g. a pool with machines.
+    #[error("still in use: {0}")]
+    InUse(&'static str),
     /// No free pool slice left in the team's range.
     #[error("no free network left in the team's range")]
     RangeFull,

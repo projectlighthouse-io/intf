@@ -1,0 +1,251 @@
+//! Join token and attempt stores against the real schema.
+
+mod common;
+
+use common::{NOW, file, memory, new_pool, slug};
+use domain::{
+    ids::{JoinTokenUuid, PoolId, UserId},
+    join::{JoinError, JoinErrorCode, JoinErrorKind, JoinStep, JoinTokenKind, NewJoinToken, StepStatus},
+    store::{JoinAttemptStore, JoinTokenStore, MachineStore, PoolStore, StoreError},
+    time::Timestamp,
+    types::{Secs, TokenHash, TokenPrefix},
+};
+
+fn token(pool: PoolId, user: UserId, kind: JoinTokenKind, max_uses: i64, seed: u8) -> NewJoinToken {
+    NewJoinToken {
+        pool_id: pool,
+        name: "pi-4 one-off".into(),
+        prefix: TokenPrefix("join_r8Vn".into()),
+        token_hash: TokenHash(vec![seed; 32]),
+        kind,
+        max_uses,
+        default_labels: vec![slug("home")],
+        expires_at: Timestamp(NOW.0 + 3600),
+        created_by: user,
+    }
+}
+
+fn code(r: Result<domain::join::JoinToken, JoinErrorKind>) -> Option<JoinErrorCode> {
+    r.err().map(|k| k.code())
+}
+
+#[tokio::test]
+async fn single_use_token_works_once() {
+    let db = memory().await;
+    let p = db
+        .store
+        .create_pool(new_pool(db.team, "home"), NOW)
+        .await
+        .expect("pool");
+    let t = db
+        .store
+        .create_join_token(token(p.id, db.user, JoinTokenKind::SingleUse, 99, 1), NOW)
+        .await
+        .expect("t");
+    assert_eq!(t.max_uses, 1, "single-use ignores max_uses");
+    assert_eq!(t.default_labels.0, [slug("home")]);
+
+    let used = db
+        .store
+        .use_join_token(&t.token_hash, NOW)
+        .await
+        .expect("db")
+        .expect("first use");
+    assert_eq!(used.use_count, 1);
+    assert_eq!(
+        code(db.store.use_join_token(&t.token_hash, NOW).await.expect("db")),
+        Some(JoinErrorCode::TokenUsedUp)
+    );
+}
+
+#[tokio::test]
+async fn refusals_say_why() {
+    let db = memory().await;
+    let p = db
+        .store
+        .create_pool(new_pool(db.team, "home"), NOW)
+        .await
+        .expect("pool");
+    let t = db
+        .store
+        .create_join_token(token(p.id, db.user, JoinTokenKind::Reusable, 5, 1), NOW)
+        .await
+        .expect("t");
+
+    let unknown = TokenHash(vec![9; 32]);
+    assert_eq!(
+        code(db.store.use_join_token(&unknown, NOW).await.expect("db")),
+        Some(JoinErrorCode::TokenInvalid)
+    );
+
+    let after_expiry = Timestamp(NOW.0 + 3600);
+    assert_eq!(
+        code(db.store.use_join_token(&t.token_hash, after_expiry).await.expect("db")),
+        Some(JoinErrorCode::TokenExpired)
+    );
+
+    db.store.revoke_join_token(p.id, t.uuid, NOW).await.expect("revoke");
+    db.store
+        .revoke_join_token(p.id, t.uuid, Timestamp(NOW.0 + 9))
+        .await
+        .expect("revoke again");
+    let refused = db.store.use_join_token(&t.token_hash, NOW).await.expect("db");
+    assert_eq!(
+        refused.err(),
+        Some(JoinErrorKind::TokenRevoked { revoked_at: NOW }),
+        "first revoke time kept"
+    );
+}
+
+#[tokio::test]
+async fn deleted_pool_token_is_invalid() {
+    let db = memory().await;
+    let p = db
+        .store
+        .create_pool(new_pool(db.team, "home"), NOW)
+        .await
+        .expect("pool");
+    let t = db
+        .store
+        .create_join_token(token(p.id, db.user, JoinTokenKind::Reusable, 5, 1), NOW)
+        .await
+        .expect("t");
+    db.store.delete_pool(p.id, NOW).await.expect("delete");
+    assert_eq!(
+        code(db.store.use_join_token(&t.token_hash, NOW).await.expect("db")),
+        Some(JoinErrorCode::TokenInvalid)
+    );
+}
+
+#[tokio::test]
+async fn revoke_is_scoped_to_the_pool() {
+    let db = memory().await;
+    let home = db
+        .store
+        .create_pool(new_pool(db.team, "home"), NOW)
+        .await
+        .expect("home");
+    let cloud = db
+        .store
+        .create_pool(new_pool(db.team, "cloud"), NOW)
+        .await
+        .expect("cloud");
+    let t = db
+        .store
+        .create_join_token(token(home.id, db.user, JoinTokenKind::SingleUse, 1, 1), NOW)
+        .await
+        .expect("t");
+    assert!(matches!(
+        db.store.revoke_join_token(cloud.id, t.uuid, NOW).await,
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(
+        db.store.revoke_join_token(home.id, JoinTokenUuid::new(), NOW).await,
+        Err(StoreError::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn listing_is_newest_first() {
+    let db = memory().await;
+    let p = db
+        .store
+        .create_pool(new_pool(db.team, "home"), NOW)
+        .await
+        .expect("pool");
+    let a = db
+        .store
+        .create_join_token(token(p.id, db.user, JoinTokenKind::SingleUse, 1, 1), NOW)
+        .await
+        .expect("a");
+    let b = db
+        .store
+        .create_join_token(token(p.id, db.user, JoinTokenKind::SingleUse, 1, 2), NOW)
+        .await
+        .expect("b");
+    let list = db.store.join_tokens(p.id).await.expect("list");
+    assert_eq!(list.iter().map(|t| t.id).collect::<Vec<_>>(), [b.id, a.id]);
+}
+
+#[tokio::test]
+async fn racing_agents_share_a_single_use_token_once() {
+    let db = file("token-race").await;
+    let p = db
+        .store
+        .create_pool(new_pool(db.team, "home"), NOW)
+        .await
+        .expect("pool");
+    let t = db
+        .store
+        .create_join_token(token(p.id, db.user, JoinTokenKind::SingleUse, 1, 1), NOW)
+        .await
+        .expect("t");
+    let tasks: Vec<_> = (0..16)
+        .map(|_| {
+            let (store, hash) = (db.store.clone(), t.token_hash.clone());
+            tokio::spawn(async move { store.use_join_token(&hash, NOW).await })
+        })
+        .collect();
+    let mut wins = 0;
+    for task in tasks {
+        if task.await.expect("task").expect("db").is_ok() {
+            wins += 1;
+        }
+    }
+    assert_eq!(wins, 1);
+}
+
+#[tokio::test]
+async fn attempts_track_steps_and_errors() {
+    let db = memory().await;
+    let p = db
+        .store
+        .create_pool(new_pool(db.team, "home"), NOW)
+        .await
+        .expect("pool");
+    let t = db
+        .store
+        .create_join_token(token(p.id, db.user, JoinTokenKind::SingleUse, 1, 1), NOW)
+        .await
+        .expect("t");
+    let a = db
+        .store
+        .start_attempt(t.id, Some("81.2.3.4".parse().expect("ip")), NOW)
+        .await
+        .expect("attempt");
+    assert_eq!(a.steps.0.len(), 5);
+    assert!(a.last_error.is_none());
+
+    let m = db
+        .store
+        .add_machine(common::new_machine(p.id, "pi", 1), NOW)
+        .await
+        .expect("machine");
+    let mut steps = a.steps.0.clone();
+    steps[0].status = StepStatus::Done;
+    steps[1].status = StepStatus::Failed;
+    let error = JoinError {
+        step: JoinStep::Keys,
+        at: NOW,
+        kind: JoinErrorKind::TimedOut { after: Secs(30) },
+    };
+    db.store
+        .update_attempt(a.id, Some(m.id), &steps, Some(&error))
+        .await
+        .expect("update");
+    // A later update without a machine keeps the one already set.
+    db.store
+        .update_attempt(a.id, None, &steps, Some(&error))
+        .await
+        .expect("update again");
+
+    let (machine_id, steps_json, error_json): (Option<i64>, String, String) =
+        sqlx::query_as("select machine_id, steps, last_error from join_attempts where id = ?")
+            .bind(a.id)
+            .fetch_one(&db.pool)
+            .await
+            .expect("row");
+    assert_eq!(machine_id, Some(m.id.0));
+    assert!(steps_json.contains(r#""status":"failed""#));
+    assert!(error_json.contains(r#""code":"timed_out""#));
+}

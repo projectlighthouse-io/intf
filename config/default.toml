@@ -33,6 +33,13 @@ registration_open = false
 # client_secret = "required_secret_env(GOOGLE_CLIENT_SECRET)"
 # redirect_url = "env(GOOGLE_REDIRECT_URL, http://localhost:3000/auth/google/callback)"
 
+[agents]
+# No heartbeat for this long: the machine is offline (agents beat every 15 s).
+offline_after = "60s"
+# A join that hasn't shaken hands with the hub by then has failed.
+handshake_timeout = "120s"
+check_every = "15s"
+
 [session]
 cookie_name = "intf_session"
 lifetime = "14d"

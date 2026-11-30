@@ -65,3 +65,15 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Pool pages are open only to members of the pool's team (others get "not found"); creating,
   changing and deleting pools and tokens is for owners and admins.
 - Pool and token changes are written to the activity log.
+- The agent (`intf-agent`): `join` makes a WireGuard key on the machine (the private key never
+  leaves it), joins with a token over a TLS WebSocket and gets a per-machine credential; `run`
+  keeps one connection to the control plane, applies the WireGuard config it is sent and
+  reports a heartbeat. The WireGuard backend is a driver chosen in config: `linux` (kernel
+  WireGuard through `ip` and `wg`) or `fake` (for tests; never in production).
+- Joining records each step (connected, keys, address, peers, handshake). The first machine
+  with a public IP becomes the pool's hub; machines behind NAT peer with it and the hub
+  forwards between them. Refusals say why and how to fix it, and are checked before a token
+  use is spent.
+- Machines come online when their agent reports in (and, for machines behind NAT, has shaken
+  hands with the hub), go offline after a minute without a heartbeat, and a join that never
+  shakes hands fails after two minutes. All of it lands in the activity log.

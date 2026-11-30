@@ -87,6 +87,16 @@ const KEYWORDS: &[&str] = &[
     "real",
     "bigint",
     "current_timestamp",
+    // Postgres types and words (`uuid` is also a column name here, so it isn't listed).
+    "bigserial",
+    "bytea",
+    "jsonb",
+    "timestamptz",
+    "citext",
+    "boolean",
+    "double",
+    "precision",
+    "extension",
 ];
 
 /// Functions: uppercase when called.
@@ -109,6 +119,8 @@ const FUNCTIONS: &[&str] = &[
     "round",
     "substr",
     "trim",
+    "jsonb_typeof",
+    "now",
 ];
 
 /// Keywords that are also column names here (`instance_settings.key`): only checked right
@@ -225,6 +237,7 @@ fn sql_keywords_are_uppercase() {
     let mut problems = Vec::new();
     let mut sql_files = Vec::new();
     files(&root.join("migrations"), "sql", &mut sql_files);
+    files(&root.join("migrations-pg"), "sql", &mut sql_files);
     for path in sql_files {
         let src = std::fs::read_to_string(&path).expect("read");
         for (at, word) in lowercase_keywords(&src) {

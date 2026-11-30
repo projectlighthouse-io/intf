@@ -40,7 +40,8 @@ const name = ref(props.name)
 const labels = ref<string[]>(props.labels)
 const base = computed(() => `/pools/${props.pool.uuid}`)
 
-const command = computed(() => `curl -fsSL ${props.install_url} | sudo sh -s -- --join ${props.token.value} --name ${name.value}`)
+// `$(whoami)` expands in the pasting user's shell, before sudo: terminals run as that user.
+const command = computed(() => `curl -fsSL ${props.install_url} | sudo INTF_TERMINAL_USERS=$(whoami) sh -s -- --join ${props.token.value} --name ${name.value}`)
 const hostname = computed(() => `${name.value || 'name'}.${props.pool.slug}.intf`)
 
 // Keep the server's draft in step so the join uses the chosen kind, name and labels.
@@ -135,8 +136,12 @@ const expiresIn = computed(() => `${Math.floor(remaining.value / 60)}:${String(r
               Token expires in <span class="mono">{{ expiresIn }}</span> · {{ token.single_use ? 'single use' : 'reusable' }}
             </span>
           </div>
+          <p class="muted small terminal-note">
+            Web terminals will run as the user who pastes this (<span class="mono">$(whoami)</span>). To allow others, list them,
+            e.g. <span class="mono">INTF_TERMINAL_USERS=sam,deploy</span>; leave it empty to turn terminals off.
+          </p>
           <CopyField :text="command" framed prompt class="command">
-            curl -fsSL {{ install_url }} | sudo sh -s -- --join <span class="token">{{ token.preview }}</span> --name {{ name }}
+            curl -fsSL {{ install_url }} | sudo INTF_TERMINAL_USERS=$(whoami) sh -s -- --join <span class="token">{{ token.preview }}</span> --name {{ name }}
           </CopyField>
           <p class="muted small keys">
             The agent creates its own WireGuard keys on the machine. The private key never leaves it. Only the public key is sent here.
@@ -321,6 +326,11 @@ h1 {
 
 .small {
   font-size: 13px;
+}
+
+.terminal-note {
+  margin: 12px 0 0;
+  max-width: 72ch;
 }
 
 .command {

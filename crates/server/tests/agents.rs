@@ -21,12 +21,13 @@ use wg::{Driver, DriverName, fake::Fake};
 
 const BEAT: Duration = Duration::from_millis(50);
 
-/// The fake driver, chosen by name, and a handle to inspect it.
-fn fake() -> (Driver, Fake) {
-    match Driver::new("fake".parse::<DriverName>().expect("driver")) {
-        Driver::Fake(f) => (Driver::Fake(f.clone()), f),
-        Driver::Linux(_) => unreachable!("asked for fake"),
-    }
+/// A host on the `fake` driver, chosen by name as config would, allowing terminals for
+/// `sam`; and a handle on its fake WireGuard.
+fn fake() -> (agent::Host, Fake) {
+    let host = agent::Host::new("fake".parse::<DriverName>().expect("driver"), vec!["sam".into()]);
+    let Driver::Fake(wg) = &host.wg else { unreachable!("asked for fake") };
+    let wg = wg.clone();
+    (host, wg)
 }
 
 /// Seen from the server, every test agent comes from 127.0.0.1. Listing it as one of the
@@ -74,11 +75,11 @@ impl Setup {
     }
 
     /// Run an agent until the returned sender is dropped or fired.
-    fn run(&self, state: State, wg: Driver, addresses: Vec<IpAddr>) -> oneshot::Sender<()> {
+    fn run(&self, state: State, host: agent::Host, addresses: Vec<IpAddr>) -> oneshot::Sender<()> {
         let (stop, stopped) = oneshot::channel::<()>();
         let addrs: Arc<agent::Addresses> = Arc::new(move || addresses.clone());
         tokio::spawn(async move {
-            let _ = agent::run(&state, &wg, BEAT, &*addrs, async {
+            let _ = agent::run(&state, &host, BEAT, &*addrs, async {
                 let _ = stopped.await;
             })
             .await;

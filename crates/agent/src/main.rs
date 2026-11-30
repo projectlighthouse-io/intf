@@ -8,7 +8,7 @@
 use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand, ValueEnum};
-use wg::{Driver, DriverName};
+use wg::DriverName;
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -16,9 +16,12 @@ struct Cli {
     /// Where the agent keeps its key and credential.
     #[arg(long, env = "INTF_STATE_DIR", default_value = "/var/lib/intf")]
     state_dir: PathBuf,
-    /// WireGuard backend: `linux`, or `fake` (no network; never in production).
-    #[arg(long, env = "INTF_WG_DRIVER", default_value = "linux")]
+    /// What the agent acts on: `linux`, or `fake` (touches nothing; never in production).
+    #[arg(long, env = "INTF_DRIVER", default_value = "linux")]
     driver: String,
+    /// Unix users the web terminal may run as, e.g. `sam,root`. Empty: terminals off.
+    #[arg(long, env = "INTF_TERMINAL_USERS", default_value = "")]
+    terminal_users: String,
     #[command(subcommand)]
     command: Command,
 }
@@ -78,9 +81,9 @@ async fn main() -> ExitCode {
 async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     // One TLS provider for the whole process: ring (see Cargo.toml).
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let driver = Driver::new(cli.driver.parse::<DriverName>()?);
-    if !driver.is_real() {
-        tracing::warn!("WireGuard driver `fake`: nothing reaches the network. Never use this in production.");
+    let host = agent::Host::new(cli.driver.parse::<DriverName>()?, agent::host::parse_users(&cli.terminal_users));
+    if !host.wg.is_real() {
+        tracing::warn!("driver `fake`: the agent touches nothing on this machine. Never use this in production.");
     }
     let state = match cli.command {
         Command::Join { server, token, name, kind } => {
@@ -94,7 +97,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let name = name.or_else(hostname).ok_or("no --name and no hostname")?;
             let opts =
                 agent::JoinOptions { server, token, name, kind: kind.into(), addresses: agent::facts::addresses() };
-            let state = agent::join(&opts, &driver).await?;
+            let state = agent::join(&opts, &host).await?;
             agent::state::save(&cli.state_dir, &state)?;
             tracing::info!(machine = %state.machine, "joined");
             state
@@ -104,7 +107,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let stop = async {
         let _ = tokio::signal::ctrl_c().await;
     };
-    agent::run(&state, &driver, agent::HEARTBEAT, &agent::facts::addresses, stop).await?;
+    agent::run(&state, &host, agent::HEARTBEAT, &agent::facts::addresses, stop).await?;
     Ok(())
 }
 

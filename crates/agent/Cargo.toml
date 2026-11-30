@@ -15,9 +15,11 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+base64 = "0.22"
 clap = { workspace = true, features = ["env"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 if-addrs = "0.13"
+pty-process = { version = "0.5", features = ["async"] }
 proto = { path = "../proto" }
 # `ring`, not rustls' default `aws-lc-rs`: no C toolchain or cmake to cross-compile for a Pi.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }

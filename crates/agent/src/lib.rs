@@ -2,17 +2,24 @@
 //! plane, applies the WireGuard config it is sent and reports a heartbeat.
 
 pub mod facts;
+pub mod host;
+pub mod metrics;
+pub mod ping;
 pub mod state;
+pub mod terminal;
 
-use std::{future::Future, time::Duration};
+use std::{collections::HashMap, future::Future, time::Duration};
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt};
+use tokio::sync::mpsc;
 use tokio_tungstenite::{
     connect_async,
     tungstenite::{Message, client::IntoClientRequest, http::HeaderValue},
 };
 use wg::{PrivateKey, WireGuard};
 
+pub use host::Host;
 pub use state::State;
 
 /// How often the agent reports in.
@@ -96,7 +103,7 @@ pub struct JoinOptions {
 pub type Addresses = dyn Fn() -> Vec<std::net::IpAddr> + Send + Sync;
 
 /// Join a pool: make a key, ask the server, apply the config, return the state to save.
-pub async fn join<W: WireGuard>(opts: &JoinOptions, wg: &W) -> Result<State, Error> {
+pub async fn join(opts: &JoinOptions, host: &Host) -> Result<State, Error> {
     let key = PrivateKey::generate().map_err(|e| Error::Protocol(format!("random: {e}")))?;
     let request = proto::Join {
         protocol: proto::VERSION,
@@ -122,7 +129,7 @@ pub async fn join<W: WireGuard>(opts: &JoinOptions, wg: &W) -> Result<State, Err
     match reply {
         proto::JoinReply::Refused { code, message, hint } => Err(Error::Refused { code, message, hint }),
         proto::JoinReply::Joined { machine, credential, config } => {
-            wg.apply(&key, &config).await?;
+            host.wg.apply(&key, &config).await?;
             Ok(State { server: opts.server.clone(), machine, credential, private_key: key.to_base64() })
         }
     }
@@ -130,9 +137,9 @@ pub async fn join<W: WireGuard>(opts: &JoinOptions, wg: &W) -> Result<State, Err
 
 /// Stay connected until `stop` resolves or the server removes the machine. Reconnects with
 /// backoff; every connection starts with a fresh config from the server.
-pub async fn run<W: WireGuard>(
+pub async fn run(
     state: &State,
-    wg: &W,
+    host: &Host,
     heartbeat: Duration,
     addresses: &Addresses,
     stop: impl Future<Output = ()>,
@@ -143,7 +150,7 @@ pub async fn run<W: WireGuard>(
     loop {
         tokio::select! {
             () = &mut stop => return Ok(()),
-            result = session(state, &key, wg, heartbeat, addresses) => match result {
+            result = session(state, &key, host, heartbeat, addresses) => match result {
                 Err(Error::Removed(reason)) => return Err(Error::Removed(reason)),
                 Err(Error::Url(e)) => return Err(Error::Url(e)),
                 Ok(()) => {
@@ -162,10 +169,10 @@ pub async fn run<W: WireGuard>(
 }
 
 /// One connection, until it drops.
-async fn session<W: WireGuard>(
+async fn session(
     state: &State,
     key: &PrivateKey,
-    wg: &W,
+    host: &Host,
     heartbeat: Duration,
     addresses: &Addresses,
 ) -> Result<(), Error> {
@@ -180,38 +187,96 @@ async fn session<W: WireGuard>(
         protocol: proto::VERSION,
         agent_version: env!("CARGO_PKG_VERSION").to_owned(),
         facts: facts::collect(),
-        terminal_users: vec![],
+        terminal_users: host.terminal_users.clone(),
     };
     socket.send(Message::text(json(&hello)?)).await?;
+
+    // Pings and terminals answer through here while the loop keeps running.
+    let (out, mut outbox) = mpsc::channel::<proto::AgentMessage>(64);
+    let mut terminals: HashMap<uuid::Uuid, terminal::Handle> = HashMap::new();
+    let mut sampler = host.sampler();
     let mut beat = tokio::time::interval(heartbeat);
     loop {
         tokio::select! {
             _ = beat.tick() => {
-                let peers = wg.status().await.unwrap_or_else(|e| {
+                let peers = host.wg.status().await.unwrap_or_else(|e| {
                     tracing::warn!(error = %e, "reading WireGuard status");
                     Vec::new()
                 });
-                let msg = proto::AgentMessage::Heartbeat { peers, addresses: addresses(), metrics: None };
+                let metrics = Some(sampler.sample().await);
+                let msg = proto::AgentMessage::Heartbeat { peers, addresses: addresses(), metrics };
+                socket.send(Message::text(json(&msg)?)).await?;
+            }
+            Some(msg) = outbox.recv() => {
+                if let proto::AgentMessage::TerminalClosed { session, .. } = &msg {
+                    terminals.remove(session);
+                }
                 socket.send(Message::text(json(&msg)?)).await?;
             }
             incoming = socket.next() => match incoming {
-                Some(Ok(Message::Text(text))) => match parse::<proto::ServerMessage>(&text)? {
-                    proto::ServerMessage::Config(config) => {
-                        wg.apply(key, &config).await?;
-                        tracing::info!(peers = config.peers.len(), "config applied");
-                    }
-                    proto::ServerMessage::Goodbye { reason } => {
-                        let _ = wg.down().await;
+                Some(Ok(Message::Text(text))) => {
+                    let msg = parse::<proto::ServerMessage>(&text)?;
+                    if let Some(reason) = handle(msg, key, host, &out, &mut terminals).await? {
                         return Err(Error::Removed(reason));
                     }
-                    other => tracing::debug!(?other, "not handled yet"),
-                },
+                }
                 Some(Ok(Message::Close(_))) | None => return Ok(()),
                 Some(Ok(_)) => {}
                 Some(Err(e)) => return Err(e.into()),
             },
         }
     }
+}
+
+/// One message from the server. `Some(reason)` when the server said goodbye.
+async fn handle(
+    msg: proto::ServerMessage,
+    key: &PrivateKey,
+    host: &Host,
+    out: &mpsc::Sender<proto::AgentMessage>,
+    terminals: &mut HashMap<uuid::Uuid, terminal::Handle>,
+) -> Result<Option<String>, Error> {
+    match msg {
+        proto::ServerMessage::Config(config) => {
+            host.wg.apply(key, &config).await?;
+            tracing::info!(peers = config.peers.len(), "config applied");
+        }
+        proto::ServerMessage::Goodbye { reason } => {
+            let _ = host.wg.down().await;
+            return Ok(Some(reason));
+        }
+        proto::ServerMessage::Ping { id, target, count } => {
+            let (host, out) = (host.clone(), out.clone());
+            tokio::spawn(async move {
+                let replies = host.ping(target, count.clamp(1, 10)).await;
+                let _ = out.send(proto::AgentMessage::PingResult { id, replies }).await;
+            });
+        }
+        proto::ServerMessage::TerminalOpen { session, user, cols, rows } => {
+            if host.may_open_terminal(&user) {
+                tracing::info!(%session, %user, "terminal opened");
+                terminals.insert(session, terminal::open(host.mode, session, &user, cols, rows, out.clone()));
+            } else {
+                tracing::warn!(%session, %user, "terminal refused: user not allowed on this machine");
+                let reason = format!("{user} isn't allowed here; set INTF_TERMINAL_USERS on the machine");
+                let _ = out.send(proto::AgentMessage::TerminalClosed { session, reason }).await;
+            }
+        }
+        proto::ServerMessage::TerminalInput { session, data } => {
+            if let (Some(t), Ok(bytes)) = (terminals.get(&session), STANDARD.decode(data)) {
+                let _ = t.tx.send(terminal::Command::Input(bytes)).await;
+            }
+        }
+        proto::ServerMessage::TerminalResize { session, cols, rows } => {
+            if let Some(t) = terminals.get(&session) {
+                let _ = t.tx.send(terminal::Command::Resize { cols, rows }).await;
+            }
+        }
+        proto::ServerMessage::TerminalClose { session } => {
+            terminals.remove(&session);
+        }
+    }
+    Ok(None)
 }
 
 fn json<T: serde::Serialize>(value: &T) -> Result<String, Error> {

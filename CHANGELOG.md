@@ -21,10 +21,18 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The UI's prop types in `resources/js/types/` are generated from the Rust structs with
   ts-rs (`make types`).
 - A README.
+- `make key` puts an `APP_KEY` in `.env` (keeping an existing one unless `FORCE=1`), and
+  `make up` runs Vite and the panel in one terminal.
+- `accounts.min_password_length` sets the shortest password: 12 by default, 8 in
+  development.
+- Page changes fade and slide the content area (View Transitions); off when the system
+  asks for reduced motion.
 
 ### Changed
 
 - Web terminals are for team owners and admins only.
+- Logs are coloured only when written to a terminal.
+- Every element sizes with `border-box`, which fixes the account menu overflowing.
 - Join tokens, agent credentials and terminal data print as `[redacted]` in debug output;
   every agent message, in both directions, is traced.
 

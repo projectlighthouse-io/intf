@@ -77,3 +77,16 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Machines come online when their agent reports in (and, for machines behind NAT, has shaken
   hands with the hub), go offline after a minute without a heartbeat, and a join that never
   shakes hands fails after two minutes. All of it lands in the activity log.
+- Machine pages: status, resources (CPU, memory, disk, temperature over the last hour), peers,
+  hub, labels and note. Rename a machine, change its labels, make it the hub, or remove it
+  (its agent is told to stop and its credential stops working).
+- Ping a machine over the mesh from another machine; each reply is shown and the link's
+  latency is kept.
+- Web terminal: a shell on a machine in the browser, as a Unix user the machine allows
+  (`INTF_TERMINAL_USERS` on the agent; empty keeps terminals off). Opening one asks for the
+  password again; only the panel's own pages can attach to it; it closes after 15 idle
+  minutes. Who opened it, where, as whom and how it ended are logged, never what was typed.
+- Agents report load every heartbeat; samples are kept for 7 days. The hub's view of each
+  machine keeps the pool's mesh links (traffic, last handshake) current.
+- The agent's `--driver` (`INTF_DRIVER`) now covers everything it does to the machine:
+  WireGuard, ping, terminals and metrics. `fake` touches nothing.

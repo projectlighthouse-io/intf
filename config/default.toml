@@ -39,6 +39,10 @@ offline_after = "60s"
 # A join that hasn't shaken hands with the hub by then has failed.
 handshake_timeout = "120s"
 check_every = "15s"
+# Health samples older than this are deleted.
+metrics_retention = "7d"
+# A web terminal nobody typed in for this long is closed.
+terminal_idle = "15m"
 
 [session]
 cookie_name = "intf_session"

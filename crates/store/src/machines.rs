@@ -22,8 +22,8 @@ const PRESENCE: &str =
     "p.wg_endpoint, p.public_ip, p.behind_nat, p.last_handshake_at, p.last_seen_at, p.offline_since, p.updated_at";
 
 /// Every column `MachineFacts` reads.
-const FACTS: &str =
-    "machine_id, arch, os, kernel, agent_version, cpu_cores, memory_bytes, disk_bytes, terminal_users, reported_at";
+const FACTS: &str = "machine_id, arch, os, kernel, agent_version, cpu_cores, memory_bytes, disk_bytes, terminal_users, reported_at, \
+     booted_at";
 
 fn with_presence(row: &SqliteRow) -> Result<MachineWithPresence, sqlx::Error> {
     let machine = Machine::from_row(row)?;
@@ -205,13 +205,13 @@ impl MachineStore for SqliteStore {
 
     async fn save_facts(&self, f: MachineFacts) -> StoreResult<()> {
         sqlx::query(&format!(
-            "insert into machine_facts ({FACTS}) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+            "insert into machine_facts ({FACTS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
              on conflict (machine_id) do update set \
                 arch = excluded.arch, os = excluded.os, kernel = excluded.kernel, \
                 agent_version = excluded.agent_version, cpu_cores = excluded.cpu_cores, \
                 memory_bytes = excluded.memory_bytes, disk_bytes = excluded.disk_bytes, \
                 terminal_users = excluded.terminal_users, \
-                reported_at = excluded.reported_at"
+                reported_at = excluded.reported_at, booted_at = excluded.booted_at"
         ))
         .bind(f.machine_id)
         .bind(f.arch)
@@ -223,6 +223,7 @@ impl MachineStore for SqliteStore {
         .bind(f.disk_bytes)
         .bind(f.terminal_users)
         .bind(f.reported_at)
+        .bind(f.booted_at)
         .execute(&self.pool)
         .await
         .map_err(db)?;

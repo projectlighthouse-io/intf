@@ -134,6 +134,7 @@ async fn facts_upsert() {
         disk_bytes: None,
         terminal_users: sqlx::types::Json(vec!["sam".into()]),
         reported_at: NOW,
+        booted_at: Some(Timestamp(NOW.0 - 600)),
     };
     db.store.save_facts(facts.clone()).await.expect("save");
     facts.os = Some("Debian 13".into());

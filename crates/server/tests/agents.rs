@@ -270,6 +270,10 @@ async fn machine_page_shows_metrics_links_and_peers() {
     assert_eq!(props["machine"]["hostname"], "pi.home.intf");
     assert_eq!(props["machine"]["is_hub"], false);
     assert_eq!(props["machine"]["can_be_hub"], false);
+    assert!(props["machine"]["uptime_seconds"].as_u64().is_some(), "uptime from the reported boot time");
+    assert_eq!(props["resources"]["memory"]["swap_used_bytes"], 0);
+    // 512 MiB of 4 GiB, as a percent for the 0..100 chart.
+    assert_eq!(props["resources"]["memory"]["series"][0], 12.5);
     assert_eq!(props["peers"][0]["name"], "droplet");
     assert_eq!(props["peers"][0]["relation"], "connects_out");
     assert_eq!(props["ping_sources"][0]["label"], "droplet (hub)");

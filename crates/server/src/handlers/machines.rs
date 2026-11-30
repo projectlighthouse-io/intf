@@ -242,8 +242,11 @@ async fn show_page(cx: &App, access: &MachineAccess, open: Option<&'static str>)
         memory: Memory {
             used_bytes: last.and_then(|s| s.mem_used_bytes).map(|b| b.0),
             total_bytes: memory_total,
-            swap_used_bytes: None,
-            series: samples.iter().filter_map(|s| s.mem_used_bytes).map(|b| b.0 as f64).collect(),
+            swap_used_bytes: last.and_then(|s| s.swap_used_bytes).map(|b| b.0),
+            // Percent of the machine's memory, so the chart's 0..100 scale fits.
+            series: memory_total.filter(|t| *t > 0).map_or_else(Vec::new, |total| {
+                samples.iter().filter_map(|s| s.mem_used_bytes).map(|b| b.0 as f64 * 100.0 / total as f64).collect()
+            }),
         },
         disk: Disk {
             used_bytes: last.and_then(|s| s.disk_used_bytes).map(|b| b.0),
@@ -304,7 +307,12 @@ async fn show_page(cx: &App, access: &MachineAccess, open: Option<&'static str>)
         memory_total_bytes: memory_total,
         location: m.location.clone(),
         mesh_ip: m.mesh_ip.to_string(),
-        uptime_seconds: None,
+        // Only while it's up: a boot time from before it went offline says nothing now.
+        uptime_seconds: facts
+            .as_ref()
+            .and_then(|f| f.booted_at)
+            .filter(|_| me.machine.status == MachineStatus::Online)
+            .and_then(|b| u64::try_from(Timestamp::now().0 - b.0).ok()),
         seen_from: me.presence.public_ip.map(|ip| ip.to_string()),
         behind_nat: me.presence.behind_nat,
         public_key: m.wg_public_key.to_string(),

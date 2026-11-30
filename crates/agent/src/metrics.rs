@@ -62,6 +62,7 @@ impl Source for Fake {
             mem_used_bytes: Some(512 << 20),
             disk_used_bytes: Some(8 << 30),
             temp_c: Some(48.0),
+            swap_used_bytes: Some(0),
         }
     }
 
@@ -73,6 +74,7 @@ impl Source for Fake {
             cpu_cores: Some(4),
             memory_bytes: Some(4 << 30),
             disk_bytes: Some(64 << 30),
+            booted_at: Some(1_700_000_000),
         }
     }
 }
@@ -107,10 +109,12 @@ impl Source for Proc {
             _ => None,
         };
         self.prev_cpu = cpu;
+        let meminfo = read("/proc/meminfo");
         proto::Metrics {
             cpu_pct,
             load_1m: read("/proc/loadavg").and_then(|l| l.split_whitespace().next()?.parse().ok()),
-            mem_used_bytes: read("/proc/meminfo").and_then(|m| mem_used(&m)),
+            mem_used_bytes: meminfo.as_deref().and_then(mem_used),
+            swap_used_bytes: meminfo.as_deref().and_then(swap_used),
             disk_used_bytes: disk("/").map(|d| d.used),
             temp_c: read("/sys/class/thermal/thermal_zone0/temp")
                 .and_then(|t| t.trim().parse::<f64>().ok())
@@ -126,6 +130,7 @@ impl Source for Proc {
             cpu_cores: cores(),
             memory_bytes: read("/proc/meminfo").and_then(|m| meminfo_kb(&m, "MemTotal:")).map(|kb| kb * 1024),
             disk_bytes: disk("/").map(|d| d.total),
+            booted_at: read("/proc/stat").and_then(|s| btime(&s)),
         }
     }
 }
@@ -147,6 +152,7 @@ impl Source for Darwin {
             mem_used_bytes: run("vm_stat", &[]).and_then(|o| vm_used(&o)),
             disk_used_bytes: disk(DARWIN_DATA).map(|d| d.used),
             temp_c: None,
+            swap_used_bytes: run("sysctl", &["-n", "vm.swapusage"]).and_then(|o| swapusage(&o)),
         }
     }
 
@@ -159,6 +165,7 @@ impl Source for Darwin {
             cpu_cores: cores(),
             memory_bytes: sysctl("hw.memsize").and_then(|m| m.parse().ok()),
             disk_bytes: disk(DARWIN_DATA).map(|d| d.total),
+            booted_at: sysctl("kern.boottime").and_then(|b| boottime(&b)),
         }
     }
 }
@@ -193,6 +200,35 @@ fn meminfo_kb(meminfo: &str, key: &str) -> Option<u64> {
 /// `MemTotal - MemAvailable`, in bytes.
 fn mem_used(meminfo: &str) -> Option<u64> {
     Some(meminfo_kb(meminfo, "MemTotal:")?.saturating_sub(meminfo_kb(meminfo, "MemAvailable:")?) * 1024)
+}
+
+/// `SwapTotal - SwapFree`, in bytes.
+fn swap_used(meminfo: &str) -> Option<u64> {
+    Some(meminfo_kb(meminfo, "SwapTotal:")?.saturating_sub(meminfo_kb(meminfo, "SwapFree:")?) * 1024)
+}
+
+/// Boot time from the `btime` line of `/proc/stat`.
+fn btime(stat: &str) -> Option<i64> {
+    stat.lines().find_map(|l| l.strip_prefix("btime "))?.trim().parse().ok()
+}
+
+/// `total = 2048.00M  used = 1234.50M  free = 813.50M  (encrypted)` → used bytes.
+fn swapusage(out: &str) -> Option<u64> {
+    let used = out.split("used = ").nth(1)?.split_whitespace().next()?;
+    let (n, unit) = used.split_at(used.len().checked_sub(1)?);
+    let scale: f64 = match unit {
+        "K" => 1024.0,
+        "M" => 1024.0 * 1024.0,
+        "G" => 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // non-negative, far below u64::MAX
+    Some((n.parse::<f64>().ok()? * scale) as u64)
+}
+
+/// `{ sec = 1700000000, usec = 12345 } Thu Nov 30 …` → the seconds.
+fn boottime(out: &str) -> Option<i64> {
+    out.split("sec = ").nth(1)?.split(',').next()?.trim().parse().ok()
 }
 
 /// `PRETTY_NAME` from `/etc/os-release`.
@@ -248,6 +284,8 @@ mod tests {
         assert_eq!(cpu_times("cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 1"), Some((850, 1000)));
         assert_eq!(mem_used("MemTotal: 1000 kB\nMemAvailable: 400 kB\n"), Some(600 * 1024));
         assert_eq!(meminfo_kb("MemTotal:        8045016 kB\nMemFree: 1 kB", "MemTotal:"), Some(8_045_016));
+        assert_eq!(swap_used("SwapTotal: 1000 kB\nSwapFree: 900 kB\n"), Some(100 * 1024));
+        assert_eq!(btime("cpu 1 2\nbtime 1700000000\nprocesses 5\n"), Some(1_700_000_000));
         assert_eq!(
             pretty_name("ID=debian\nPRETTY_NAME=\"Debian GNU/Linux 12\"\n").as_deref(),
             Some("Debian GNU/Linux 12")
@@ -261,6 +299,8 @@ mod tests {
         let vm = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 7354.\n\
                   Pages active: 100.\nPages wired down: 50.\nPages occupied by compressor: 10.\n";
         assert_eq!(vm_used(vm), Some(160 * 16384));
+        assert_eq!(swapusage("total = 2048.00M  used = 1.50M  free = 2046.50M  (encrypted)"), Some(1_572_864));
+        assert_eq!(boottime("{ sec = 1700000000, usec = 12345 } Thu Nov 30 10:00:00 2026"), Some(1_700_000_000));
         let d = df("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 2000 500 1500 25% /\n");
         assert!(d.is_some_and(|d| d.total == 2000 * 1024 && d.used == 500 * 1024));
     }

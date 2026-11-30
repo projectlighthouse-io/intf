@@ -42,6 +42,7 @@ async fn metrics_series_and_retention() {
             mem_used_bytes: Some(Bytes(1)),
             disk_used_bytes: None,
             temp_c: None,
+            swap_used_bytes: Some(Bytes(2)),
         };
         db.store.record_metric(sample.clone()).await.expect("record");
         db.store.record_metric(sample).await.expect("same second ignored");

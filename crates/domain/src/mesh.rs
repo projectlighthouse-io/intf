@@ -97,6 +97,8 @@ pub struct MachineMetric {
     pub disk_used_bytes: Option<Bytes>,
     /// CPU temperature.
     pub temp_c: Option<f64>,
+    /// Swap in use.
+    pub swap_used_bytes: Option<Bytes>,
 }
 
 /// Why an agent's connection ended.

@@ -50,6 +50,9 @@ pub struct Facts {
     pub memory_bytes: Option<u64>,
     /// Total disk of the root filesystem.
     pub disk_bytes: Option<u64>,
+    /// When the machine booted, unix seconds.
+    #[serde(default)]
+    pub booted_at: Option<i64>,
 }
 
 /// The first and only message on `/agent/join`.
@@ -187,6 +190,9 @@ pub struct Metrics {
     pub disk_used_bytes: Option<u64>,
     /// CPU temperature.
     pub temp_c: Option<f64>,
+    /// Swap in use.
+    #[serde(default)]
+    pub swap_used_bytes: Option<u64>,
 }
 
 /// What WireGuard knows about one peer.

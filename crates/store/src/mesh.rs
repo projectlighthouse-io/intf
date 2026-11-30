@@ -14,7 +14,8 @@ const LINK: &str =
     "id, pool_id, machine_a_id, machine_b_id, path, last_handshake_at, latency_ms, rx_bytes, tx_bytes, updated_at";
 
 /// Every column `MachineMetric` reads.
-const METRIC: &str = "machine_id, recorded_at, cpu_pct, load_1m, mem_used_bytes, disk_used_bytes, temp_c";
+const METRIC: &str =
+    "machine_id, recorded_at, cpu_pct, load_1m, mem_used_bytes, disk_used_bytes, temp_c, swap_used_bytes";
 
 /// Every column `PingRun` reads.
 const PING: &str =
@@ -84,7 +85,7 @@ impl MeshLinkStore for SqliteStore {
 
 impl MetricsStore for SqliteStore {
     async fn record_metric(&self, m: MachineMetric) -> StoreResult<()> {
-        sqlx::query(&format!("insert or ignore into machine_metrics ({METRIC}) values (?, ?, ?, ?, ?, ?, ?)"))
+        sqlx::query(&format!("INSERT OR IGNORE INTO machine_metrics ({METRIC}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"))
             .bind(m.machine_id)
             .bind(m.recorded_at)
             .bind(m.cpu_pct)
@@ -92,6 +93,7 @@ impl MetricsStore for SqliteStore {
             .bind(m.mem_used_bytes)
             .bind(m.disk_used_bytes)
             .bind(m.temp_c)
+            .bind(m.swap_used_bytes)
             .execute(&self.pool)
             .await
             .map_err(db)?;

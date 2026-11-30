@@ -148,6 +148,8 @@ pub struct MachineFacts {
     pub memory_bytes: Option<Bytes>,
     /// Total disk.
     pub disk_bytes: Option<Bytes>,
+    /// When it last booted.
+    pub booted_at: Option<Timestamp>,
     /// Unix users the agent allows terminals for. Empty: terminals are off.
     pub terminal_users: sqlx::types::Json<Vec<String>>,
     /// When the agent sent these.

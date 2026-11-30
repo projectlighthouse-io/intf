@@ -40,6 +40,10 @@ const props = defineProps<{
 }>()
 
 const features = useFeatures()
+
+// An idle server sits under 1% CPU: on a 0..100 scale that's a flat line on the floor. Scale
+// to the busiest sample instead (at least 0..5%), so changes show; the big number says the level.
+const cpuScale = computed(() => Math.max(5, Math.ceil(Math.max(0, ...props.resources.cpu.series) * 1.25)))
 const shared = useShared()
 const dialog = ref<Dialog | null>(props.open)
 const base = computed(() => `/pools/${props.pool.uuid}`)
@@ -111,7 +115,7 @@ function peerNote(p: PeerRow): string {
             <div class="res">
               <div class="lbl">CPU</div>
               <div class="big">{{ orDash(r.cpu.pct, '%') }}</div>
-              <Sparkline :values="r.cpu.series" class="spark" />
+              <Sparkline :values="r.cpu.series" :max="cpuScale" class="spark" />
               <div class="note">{{ r.cpu.cores }} {{ r.cpu.cores === 1 ? 'core' : 'cores' }} · load {{ r.cpu.load_1m === null ? '—' : r.cpu.load_1m.toFixed(2) }}</div>
             </div>
             <div class="res">

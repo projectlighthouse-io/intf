@@ -117,7 +117,7 @@ async fn check(app: &App, ip: ClientIp, join: &proto::Join, now: Timestamp) -> R
     })?;
     let key: WgPublicKey =
         join.public_key.parse().map_err(|_| refused("bad_key", "That isn't a WireGuard public key.", None))?;
-    let hash = secrets::hash(join.token.trim());
+    let hash = secrets::hash(join.token.0.trim());
     let token = match app.store.find_join_token(&hash).await {
         Ok(Some(t)) => t,
         Ok(None) => return Err(refused_with(&JoinErrorKind::TokenInvalid)),
@@ -195,7 +195,7 @@ pub async fn join_machine(app: &App, ip: ClientIp, join: proto::Join) -> proto::
             }
             let config = config(app, machine.pool_id, &machine).await;
             super::push_pool(app, machine.pool_id).await;
-            proto::JoinReply::Joined { machine: machine.uuid.0, credential, config }
+            proto::JoinReply::Joined { machine: machine.uuid.0, credential: credential.into(), config }
         }
         Err(e) => server_error(e),
     }

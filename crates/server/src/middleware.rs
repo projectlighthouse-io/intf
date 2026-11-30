@@ -110,6 +110,8 @@ pub fn csp(app_url: &str, dev_origin: Option<&str>) -> String {
         None => (String::new(), String::new()),
     };
     format!(
+        // ponytail: 'unsafe-inline' styles because Inertia's progress bar injects a <style>
+        // tag; scripts stay strict. Drop it if that bar goes or takes a nonce.
         "default-src 'self'; script-src 'self'{dev}; style-src 'self' 'unsafe-inline'{dev}; img-src 'self' data:; \
          font-src 'self'{dev}; connect-src 'self' {ws}{dev}{dev_ws}; object-src 'none'; base-uri 'self'; \
          form-action 'self'; frame-ancestors 'none'"

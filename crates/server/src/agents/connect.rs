@@ -121,9 +121,10 @@ async fn send(socket: &mut WebSocket, msg: &proto::ServerMessage) -> Result<(), 
 
 async fn handle(app: &App, ip: ClientIp, machine: &Machine, msg: proto::AgentMessage) {
     let now = Timestamp::now();
+    tracing::debug!(kind = msg.kind(), "agent message");
     match msg {
         proto::AgentMessage::PingResult { id, replies } => ping_result(app, id, &replies).await,
-        proto::AgentMessage::TerminalOutput { session, data } => match STANDARD.decode(data) {
+        proto::AgentMessage::TerminalOutput { session, data } => match STANDARD.decode(data.0) {
             Ok(bytes) => app.agents.terminal_event(session, super::TerminalEvent::Output(bytes)),
             Err(_) => tracing::warn!(%session, "terminal output isn't base64"),
         },

@@ -59,7 +59,7 @@ pub fn open(
 }
 
 async fn output(out: &mpsc::Sender<proto::AgentMessage>, session: Uuid, bytes: &[u8]) -> bool {
-    out.send(proto::AgentMessage::TerminalOutput { session, data: STANDARD.encode(bytes) }).await.is_ok()
+    out.send(proto::AgentMessage::TerminalOutput { session, data: STANDARD.encode(bytes).into() }).await.is_ok()
 }
 
 /// `su - <user>` in a pty: a login shell, as that user (the agent runs as root).

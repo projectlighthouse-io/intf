@@ -275,7 +275,7 @@ async fn bridge(app: App, access: MachineAccess, s: TerminalSession, mut socket:
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<FromBrowser>(&text) {
                     Ok(FromBrowser::Input { data }) => {
                         deadline = tokio::time::Instant::now() + idle;
-                        app.agents.send(machine, proto::ServerMessage::TerminalInput { session: s.uuid.0, data: STANDARD.encode(data.as_bytes()) });
+                        app.agents.send(machine, proto::ServerMessage::TerminalInput { session: s.uuid.0, data: STANDARD.encode(data.as_bytes()).into() });
                     }
                     Ok(FromBrowser::Resize { cols, rows }) => {
                         app.agents.send(machine, proto::ServerMessage::TerminalResize { session: s.uuid.0, cols: cols.clamp(10, 500), rows: rows.clamp(5, 200) });

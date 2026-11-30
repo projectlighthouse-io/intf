@@ -84,6 +84,7 @@ impl Agents {
     /// Queue a message for `machine`, if connected. A full queue drops the connection:
     /// the agent gets the whole config again when it reconnects.
     pub fn send(&self, machine: MachineId, msg: proto::ServerMessage) {
+        tracing::debug!(machine = machine.0, kind = msg.kind(), "to agent");
         let mut conns = self.conns();
         if let Some(conn) = conns.get(&machine)
             && conn.tx.try_send(msg).is_err()

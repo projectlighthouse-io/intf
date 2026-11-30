@@ -60,7 +60,7 @@ pub struct Join {
     /// The agent's release, e.g. `0.1.0`.
     pub agent_version: String,
     /// The join token, `join_…`.
-    pub token: String,
+    pub token: Secret,
     /// Machine name; also its mesh hostname.
     pub name: String,
     /// What it is.
@@ -83,7 +83,7 @@ pub enum JoinReply {
         /// The machine's public id.
         machine: Uuid,
         /// For `Authorization: Bearer` on `/agent/connect`. Shown once.
-        credential: String,
+        credential: Secret,
         /// The WireGuard config to apply now.
         config: Config,
     },
@@ -162,7 +162,7 @@ pub enum AgentMessage {
         /// The session.
         session: Uuid,
         /// Raw bytes, base64 (JSON can't carry them).
-        data: String,
+        data: Secret,
     },
     /// The shell ended, or couldn't start.
     TerminalClosed {
@@ -240,7 +240,7 @@ pub enum ServerMessage {
         /// The session.
         session: Uuid,
         /// Raw bytes, base64.
-        data: String,
+        data: Secret,
     },
     /// The browser window changed size.
     TerminalResize {
@@ -281,5 +281,61 @@ mod tests {
         });
         let json = serde_json::to_string(&cfg).expect("json");
         assert!(json.contains(r#""type":"config""#) && json.contains(r#""address":"10.80.1.3/24""#), "{json}");
+    }
+}
+
+impl AgentMessage {
+    /// The message's `type`, for traces.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Hello { .. } => "hello",
+            Self::Heartbeat { .. } => "heartbeat",
+            Self::PingResult { .. } => "ping_result",
+            Self::TerminalOutput { .. } => "terminal_output",
+            Self::TerminalClosed { .. } => "terminal_closed",
+        }
+    }
+}
+
+impl ServerMessage {
+    /// The message's `type`, for traces.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Config(_) => "config",
+            Self::Goodbye { .. } => "goodbye",
+            Self::Ping { .. } => "ping",
+            Self::TerminalOpen { .. } => "terminal_open",
+            Self::TerminalInput { .. } => "terminal_input",
+            Self::TerminalResize { .. } => "terminal_resize",
+            Self::TerminalClose { .. } => "terminal_close",
+        }
+    }
+}
+
+/// A value that must never reach a log: join tokens, agent credentials, terminal keystrokes
+/// and output. Serializes as the plain string; `Debug` prints `[redacted]`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+
+impl From<String> for Secret {
+    fn from(s: String) -> Self {
+        Self(s)
+    }
+}
+
+#[cfg(test)]
+mod secret_tests {
+    #[test]
+    fn debug_hides_the_value_and_serde_keeps_it() {
+        let s = super::Secret("join_abc".into());
+        assert_eq!(format!("{s:?}"), "[redacted]");
+        assert_eq!(serde_json::to_string(&s).expect("json"), "\"join_abc\"");
     }
 }

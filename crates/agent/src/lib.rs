@@ -108,7 +108,7 @@ pub async fn join(opts: &JoinOptions, host: &Host) -> Result<State, Error> {
     let request = proto::Join {
         protocol: proto::VERSION,
         agent_version: env!("CARGO_PKG_VERSION").to_owned(),
-        token: opts.token.clone(),
+        token: opts.token.clone().into(),
         name: opts.name.clone(),
         kind: opts.kind,
         public_key: key.public().to_base64(),
@@ -130,7 +130,7 @@ pub async fn join(opts: &JoinOptions, host: &Host) -> Result<State, Error> {
         proto::JoinReply::Refused { code, message, hint } => Err(Error::Refused { code, message, hint }),
         proto::JoinReply::Joined { machine, credential, config } => {
             host.wg.apply(&key, &config).await?;
-            Ok(State { server: opts.server.clone(), machine, credential, private_key: key.to_base64() })
+            Ok(State { server: opts.server.clone(), machine, credential: credential.0, private_key: key.to_base64() })
         }
     }
 }
@@ -236,6 +236,7 @@ async fn handle(
     out: &mpsc::Sender<proto::AgentMessage>,
     terminals: &mut HashMap<uuid::Uuid, terminal::Handle>,
 ) -> Result<Option<String>, Error> {
+    tracing::debug!(kind = msg.kind(), "server message");
     match msg {
         proto::ServerMessage::Config(config) => {
             host.wg.apply(key, &config).await?;
@@ -263,7 +264,7 @@ async fn handle(
             }
         }
         proto::ServerMessage::TerminalInput { session, data } => {
-            if let (Some(t), Ok(bytes)) = (terminals.get(&session), STANDARD.decode(data)) {
+            if let (Some(t), Ok(bytes)) = (terminals.get(&session), STANDARD.decode(data.0)) {
                 let _ = t.tx.send(terminal::Command::Input(bytes)).await;
             }
         }

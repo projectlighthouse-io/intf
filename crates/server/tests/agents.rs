@@ -296,7 +296,7 @@ async fn ping_from_the_hub() {
     })
     .await;
     let ping = m.s.t.visit(&m.path(&m.pi)).await.json()["props"]["ping"].clone();
-    assert_eq!(ping["from"], "droplet");
+    assert_eq!(ping["from"], m.hub.uuid.to_string(), "the select's value, so the dropdown keeps it selected");
     assert_eq!(ping["replies"].as_array().map(Vec::len), Some(4));
     eventually("the ping measured the link", async || {
         m.s.t.app.store.links(m.s.pool.id).await.expect("links").first().is_some_and(|l| l.latency_ms.is_some())

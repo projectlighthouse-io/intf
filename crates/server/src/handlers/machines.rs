@@ -167,7 +167,8 @@ pub struct Reply {
 /// The latest ping to this machine.
 #[derive(Serialize)]
 pub struct PingView {
-    from: String,
+    /// The machine it was sent from (a `ping_sources` value); `None` from the control plane.
+    from: Option<MachineUuid>,
     replies: Vec<Reply>,
     count: i64,
     running: bool,
@@ -270,10 +271,8 @@ async fn show_page(cx: &App, access: &MachineAccess, open: Option<&'static str>)
     let ping = match cx.store.latest_ping(m.id).await.map_err(store_error)? {
         None => None,
         Some(run) => {
-            let from = run
-                .from_machine_id
-                .and_then(|id| machines.iter().find(|x| x.machine.id == id))
-                .map_or_else(|| "control plane".to_owned(), |x| x.machine.name.to_string());
+            let from =
+                run.from_machine_id.and_then(|id| machines.iter().find(|x| x.machine.id == id)).map(|x| x.machine.uuid);
             let replies = run
                 .replies
                 .as_ref()

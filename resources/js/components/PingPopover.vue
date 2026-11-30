@@ -3,13 +3,14 @@
  * Ping a machine over the mesh from another machine (or the control plane) and show each reply.
  * The server streams replies into `run`; this component only renders and restarts.
  */
-import { router } from '@inertiajs/vue3'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { router, usePoll } from '@inertiajs/vue3'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Button from './Button.vue'
 import StatusDot from './StatusDot.vue'
 
 export interface PingRun {
-  from: string
+  /** A `sources` value; null when sent from the control plane. */
+  from: string | null
   replies: Array<{ seq: number; ms: number | null }>
   count: number
   running: boolean
@@ -23,7 +24,18 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ close: [] }>()
 
-const from = ref(props.run?.from ?? props.sources[0]?.value ?? '')
+// The last run's source if it's still a choice, else the first machine: never an empty select.
+const values = props.sources.map((s) => s.value)
+const from = ref(props.run?.from && values.includes(props.run.from) ? props.run.from : (props.sources[0]?.value ?? ''))
+
+// While a ping runs, fetch only `ping` once a second (a partial reload): replies appear as
+// they come, and nothing else on the page reloads.
+const poll = usePoll(1000, { only: ['ping'] }, { autoStart: false })
+watch(
+  () => props.run?.running,
+  (running) => (running ? poll.start() : poll.stop()),
+  { immediate: true },
+)
 const replies = computed(() => props.run?.replies ?? [])
 const received = computed(() => replies.value.filter((r) => r.ms !== null))
 const loss = computed(() => (replies.value.length ? Math.round((1 - received.value.length / replies.value.length) * 100) : 0))

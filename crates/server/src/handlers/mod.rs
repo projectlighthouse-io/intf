@@ -1,7 +1,12 @@
 //! HTTP handlers, and the small helpers they share.
 
+// Handlers return a ready response as their error (a 422 with field errors, a 404).
+// It is large, and that is fine: it is built once, on the way out.
+#![allow(clippy::result_large_err)]
+
 pub mod account;
 pub mod accounts;
+pub mod two_factor;
 
 use auth::Auth;
 use route::{

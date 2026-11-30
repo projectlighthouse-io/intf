@@ -23,7 +23,7 @@ use crate::{
 
 /// Every route in one place.
 pub fn register(r: &mut Router<App>) {
-    use handlers::{account, accounts};
+    use handlers::{account, accounts, two_factor};
 
     r.get("/up", handlers::up).name("up");
     r.get("/", handlers::home).name("home");
@@ -32,7 +32,11 @@ pub fn register(r: &mut Router<App>) {
     r.group("", |r| {
         r.layer(auth::guest::<User>());
         r.get("/login", accounts::login_page).name("login");
-        r.post("/login", accounts::login).name("login.store");
+        r.post("/login", two_factor::login).name("login.store");
+        r.get("/two-factor", two_factor::challenge_page)
+            .name("two-factor.login");
+        r.post("/two-factor/challenge", two_factor::challenge)
+            .name("two-factor.challenge");
         r.get("/register", accounts::register_page).name("register");
         r.post("/register", accounts::register).name("register.store");
         r.get("/forgot-password", accounts::forgot_page)
@@ -67,6 +71,17 @@ pub fn register(r: &mut Router<App>) {
             .name("sessions.destroy-others");
         r.delete("/account/sessions/{session}", account::end_session)
             .name("sessions.destroy");
+        r.get("/account/two-factor", two_factor::show).name("two-factor.show");
+        r.post("/account/two-factor", two_factor::enable)
+            .name("two-factor.enable");
+        r.post("/account/two-factor/confirm", two_factor::confirm)
+            .name("two-factor.confirm");
+        r.delete("/account/two-factor", two_factor::disable)
+            .name("two-factor.disable");
+        r.post("/account/two-factor/backup-codes", two_factor::regenerate)
+            .name("two-factor.backup-codes");
+        r.delete("/account/two-factor/devices/{device}", two_factor::forget_device)
+            .name("two-factor.devices.destroy");
     });
 }
 

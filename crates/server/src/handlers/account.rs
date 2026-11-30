@@ -105,6 +105,11 @@ pub async fn show(cx: Cx<App>, user: Authed<User>, session: Session) -> Result<i
             current: Some(d.public_id) == current,
         })
         .collect();
+    let status = cx.two_factor.status(user.id).await.map_err(server_error)?;
+    let two_factor = TwoFactorState {
+        enabled: status.enabled,
+        backup_codes_left: u32::try_from(status.backup_codes_left).unwrap_or(u32::MAX),
+    };
     Ok(inertia::render(
         "account/show",
         AccountPage {
@@ -114,10 +119,7 @@ pub async fn show(cx: Cx<App>, user: Authed<User>, session: Session) -> Result<i
                 email: user.email.clone(),
             },
             password_changed_at: user.password_changed_at.map(|t| Rfc3339(Timestamp(t))),
-            two_factor: TwoFactorState {
-                enabled: false,
-                backup_codes_left: 0,
-            },
+            two_factor,
             passkeys: vec![],
             sessions,
             api_tokens: vec![],

@@ -19,6 +19,7 @@ crypt = { workspace = true }
 csrf = { workspace = true, features = ["route"] }
 db = { workspace = true, features = ["sqlite", "configured", "uuid"] }
 domain = { path = "../domain" }
+factor2 = { workspace = true, features = ["sqlite", "throttle"] }
 inertia = { workspace = true, features = ["validate"] }
 mail = { workspace = true, features = ["configured"] }
 route = { workspace = true, features = ["server", "command"] }
@@ -44,3 +45,4 @@ workspace = true
 [dev-dependencies]
 http-body-util = "0.1"
 serde_json = { workspace = true }
+totp-rs = { version = "5.7", default-features = false }

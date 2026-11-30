@@ -1,7 +1,7 @@
 //! Signing up, in and out; forgotten passwords; email verification.
 //! Adapted from the toolkit's `auth` stubs; page names and props follow the UI.
 
-use auth::{AttemptError, Auth, Authed, Remember, ResetError, VerifyError};
+use auth::{Auth, Authed, Remember, ResetError, VerifyError};
 use domain::time::Timestamp;
 use route::{Body, Cx, Json, Path, Query, Redirect, http::Response};
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use crate::{
     client_ip::ClientIp,
     mailer::deliver,
     rate_limit::{Feature, Subject},
-    requests::accounts::{ForgotPassword, Login, MIN_PASSWORD, Register, ResetPassword},
+    requests::accounts::{ForgotPassword, MIN_PASSWORD, Register, ResetPassword},
     state::App,
     users::{User, UserStore},
 };
@@ -51,23 +51,6 @@ pub async fn login_page(cx: Cx<App>) -> Result<inertia::Page<LoginPage>> {
             can_register: can_register(&cx).await?,
         },
     ))
-}
-
-/// `POST /login`. The auth layer throttles failures per email and IP (`[rate_limits]
-/// login`), checks the password off the async runtime and upgrades old hashes.
-pub async fn login(cx: Cx<App>, auth: Auth<User>, input: Valid<Json<Login>>) -> Result<Redirect> {
-    match auth
-        .attempt(&users(&cx), input.email.trim(), &input.password, input.remember)
-        .await
-    {
-        Ok(_) => Ok(Redirect::to(auth.intended("/"))),
-        Err(AttemptError::Failed) => Err(invalid("email", "These credentials don't match an account.")),
-        Err(AttemptError::Throttled(wait)) => Err(invalid(
-            "email",
-            format!("Too many attempts. Try again in {} seconds.", wait.as_secs().max(1)),
-        )),
-        Err(AttemptError::Other(e)) => Err(server_error(e)),
-    }
 }
 
 /// `POST /logout`.

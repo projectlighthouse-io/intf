@@ -24,3 +24,23 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tower = "0.5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+# Pedantic picked lint by lint: the ones that make code clearer, not noisier.
+[workspace.lints.clippy]
+cloned_instead_of_copied = "warn"
+explicit_iter_loop = "warn"
+implicit_clone = "warn"
+inefficient_to_string = "warn"
+manual_let_else = "warn"
+needless_pass_by_value = "warn"
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+uninlined_format_args = "warn"
+unnested_or_patterns = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"

@@ -1,6 +1,9 @@
 use std::fmt;
 
-use route::{Body, IntoResponse, http::{Response, StatusCode}};
+use route::{
+    Body, IntoResponse,
+    http::{Response, StatusCode},
+};
 
 #[derive(Debug)]
 pub enum AppError {

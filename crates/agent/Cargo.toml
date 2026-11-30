@@ -8,3 +8,6 @@ publish.workspace = true
 [[bin]]
 name = "intf-agent"
 path = "src/main.rs"
+
+[lints]
+workspace = true

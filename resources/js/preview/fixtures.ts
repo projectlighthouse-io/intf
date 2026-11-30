@@ -217,7 +217,7 @@ export const piDetail = {
     uptime_seconds: 6 * 86400 + 3600,
     seen_from: '81.2.3.4',
     behind_nat: true,
-    public_key: 'hR4t…Qw=',
+    public_key: 'hR4tk11mGUZhvExKvniZpCPhXdYdPwq8sLm3nB2vQw=',
     arch: 'arm64',
     os: 'Debian 12',
     kernel: '6.6.51',

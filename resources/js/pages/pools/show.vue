@@ -93,7 +93,7 @@ function pathPrefix(link: MeshLinkRow): string {
       <div v-else class="totals">
         <div class="total">
           <div class="lbl">CPU</div>
-          <div class="big">{{ cpu.cores }} <span class="unit">cores</span></div>
+          <div class="big">{{ cpu.cores }} <span class="unit">{{ cpu.cores === 1 ? 'core' : 'cores' }}</span></div>
           <Meter :value="cpuPct" class="meter" />
           <div class="note">{{ cpu.in_use }} in use · {{ cpuPct }}%</div>
         </div>

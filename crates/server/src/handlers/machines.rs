@@ -147,6 +147,8 @@ pub struct PeerRow {
 pub enum PeerRelation {
     /// It dials the peer (the hub).
     ConnectsOut,
+    /// The peer dials it (seen from the hub).
+    ConnectsIn,
     /// Both on one LAN.
     SameNetwork,
     /// Through the hub.
@@ -343,7 +345,16 @@ fn peer_row(
     let link = MachinePair::new(me, other.machine.id)
         .and_then(|p| links.iter().find(|l| l.machine_a_id == p.a() && l.machine_b_id == p.b()));
     // Spokes connect out to the hub; every other pair talks through it.
-    let relation = if hub == Some(other.machine.id) { PeerRelation::ConnectsOut } else { PeerRelation::ViaHub };
+    let relation = if hub == Some(other.machine.id) {
+        PeerRelation::ConnectsOut
+    } else if hub == Some(me) {
+        PeerRelation::ConnectsIn
+    } else {
+        PeerRelation::ViaHub
+    };
+    // Link bytes are counted on the hub: from a spoke's side, sent and received swap.
+    let (tx, rx) = link.map_or((0, 0), |l| (l.tx_bytes.0, l.rx_bytes.0));
+    let (tx_bytes, rx_bytes) = if hub == Some(me) { (tx, rx) } else { (rx, tx) };
     PeerRow {
         name: other.machine.name.to_string(),
         mesh_ip: other.machine.mesh_ip.to_string(),
@@ -356,8 +367,8 @@ fn peer_row(
             .filter(|_| hub == Some(other.machine.id))
             .map(|ip| format!("{ip}:{}", pool.wg_port.0)),
         keepalive_secs: (hub == Some(other.machine.id)).then_some(pool.keepalive_secs.0),
-        tx_bytes: link.map_or(0, |l| l.tx_bytes.0),
-        rx_bytes: link.map_or(0, |l| l.rx_bytes.0),
+        tx_bytes,
+        rx_bytes,
         last_handshake_at: link.and_then(|l| l.last_handshake_at).map(Rfc3339),
     }
 }

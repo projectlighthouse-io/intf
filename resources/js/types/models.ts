@@ -78,7 +78,7 @@ alert: OfflineAlert | null, };
 /**
  * How this machine reaches a peer.
  */
-export type PeerRelation = "connects_out" | "same_network" | "via_hub" | "relayed";
+export type PeerRelation = "connects_out" | "connects_in" | "same_network" | "via_hub" | "relayed";
 
 /**
  * Another machine this one talks to.

@@ -53,10 +53,17 @@ function close() {
   if (props.open) router.replace({ url: url.value, preserveState: true, preserveScroll: true })
 }
 
+/** A WireGuard key the way the design writes it: `hR4t…Qw=`. The full key is in the title. */
+function shortKey(key: string): string {
+  return key.length > 12 ? `${key.slice(0, 4)}…${key.slice(-3)}` : key
+}
+
 function peerNote(p: PeerRow): string {
   switch (p.relation) {
     case 'connects_out':
       return `${kindNoun(m.value.kind)} connects out${p.keepalive_secs ? ` · keepalive ${p.keepalive_secs}s` : ''}`
+    case 'connects_in':
+      return 'Connects in to this hub'
     case 'same_network':
       return 'Same home network'
     case 'via_hub':
@@ -105,7 +112,7 @@ function peerNote(p: PeerRow): string {
               <div class="lbl">CPU</div>
               <div class="big">{{ orDash(r.cpu.pct, '%') }}</div>
               <Sparkline :values="r.cpu.series" class="spark" />
-              <div class="note">{{ r.cpu.cores }} cores · load {{ r.cpu.load_1m === null ? '—' : r.cpu.load_1m.toFixed(2) }}</div>
+              <div class="note">{{ r.cpu.cores }} {{ r.cpu.cores === 1 ? 'core' : 'cores' }} · load {{ r.cpu.load_1m === null ? '—' : r.cpu.load_1m.toFixed(2) }}</div>
             </div>
             <div class="res">
               <div class="lbl">Memory</div>
@@ -160,7 +167,7 @@ function peerNote(p: PeerRow): string {
           </div>
         </section>
 
-        <section class="card">
+        <section v-if="log.lines.length" class="card">
           <div class="section-head">
             <h2>Agent log</h2>
             <a :href="`${url}/log`" class="muted small">Open full log</a>
@@ -178,7 +185,7 @@ function peerNote(p: PeerRow): string {
           <dt>Mesh IP</dt><dd class="mono">{{ m.mesh_ip }}</dd>
           <dt>Hostname</dt><dd class="mono">{{ m.hostname }}</dd>
           <template v-if="m.seen_from"><dt>Seen from</dt><dd class="mono">{{ m.seen_from }}<template v-if="m.behind_nat"> · NAT</template></dd></template>
-          <dt>Public key</dt><dd class="mono">{{ m.public_key }}</dd>
+          <dt>Public key</dt><dd class="mono" :title="m.public_key">{{ shortKey(m.public_key) }}</dd>
           <dt>Arch</dt><dd>{{ m.arch }}</dd>
           <dt>OS</dt><dd>{{ m.os }} · <span class="mono">{{ m.kernel }}</span></dd>
           <template v-if="features.updates && updates"><dt>Updates</dt><dd>{{ updates.security }} security · {{ updates.window }}</dd></template>
@@ -439,12 +446,15 @@ dl {
 
 dt {
   padding: 8px 0;
+  white-space: nowrap;
   color: var(--muted);
   border-bottom: 1px solid var(--line);
 }
 
 dd {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 8px 0 8px 16px;
   border-bottom: 1px solid var(--line);
   text-align: right;

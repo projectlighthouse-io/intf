@@ -556,7 +556,7 @@ pub struct ActivityPage {
 }
 
 /// Events per page.
-const PAGE: u32 = 50;
+const PAGE: u32 = 25;
 
 /// `GET /pools/{pool}/activity`.
 pub async fn activity(

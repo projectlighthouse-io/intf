@@ -2,14 +2,14 @@
 
 use std::process::ExitCode;
 
-use db::Db;
 use route::Router;
 use server::{
     commands,
     config::{self, Config},
+    database,
     error::AppError,
     routes,
-    state::{App, Primary},
+    state::App,
     telemetry,
 };
 
@@ -28,7 +28,7 @@ async fn run() -> Result<(), AppError> {
     let cfg = Config::load(config::DIR)?.value;
     telemetry::init(&cfg.logging)?;
 
-    let db: Db<Primary> = Db::connect(&cfg.database.url).await?;
+    let db = database::connect(&cfg.database).await?;
     let app = App::new(cfg, db);
 
     let router = routes::register(Router::new()).build(app.clone())?;

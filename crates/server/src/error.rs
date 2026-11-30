@@ -18,6 +18,9 @@ pub enum AppError {
     /// A database call failed.
     #[error("database: {0}")]
     Db(#[from] sqlx::Error),
+    /// A migration failed or the migrations folder does not match the database.
+    #[error("migrations: {0}")]
+    Migrate(#[from] sqlx::migrate::MigrateError),
     /// The route table is invalid. Startup only.
     #[error("routes: {0}")]
     Routes(#[from] route::BuildError),

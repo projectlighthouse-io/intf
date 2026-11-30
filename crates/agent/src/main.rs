@@ -42,6 +42,9 @@ enum Command {
         /// What this machine is.
         #[arg(long, value_enum, default_value_t = Kind::Linux)]
         kind: Kind,
+        /// Join, save the state and stop (an installer then starts `run` as a service).
+        #[arg(long)]
+        exit: bool,
     },
     /// Stay connected (after `join`).
     Run,
@@ -86,7 +89,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!("driver `fake`: the agent touches nothing on this machine. Never use this in production.");
     }
     let state = match cli.command {
-        Command::Join { server, token, name, kind } => {
+        Command::Join { server, token, name, kind, exit } => {
             if agent::state::load(&cli.state_dir)?.is_some() {
                 return Err(format!(
                     "already joined; remove {} to join again",
@@ -100,6 +103,9 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let state = agent::join(&opts, &host).await?;
             agent::state::save(&cli.state_dir, &state)?;
             tracing::info!(machine = %state.machine, "joined");
+            if exit {
+                return Ok(());
+            }
             state
         }
         Command::Run => agent::state::load(&cli.state_dir)?.ok_or("not joined yet: run `intf-agent join` first")?,

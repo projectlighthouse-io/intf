@@ -169,6 +169,13 @@ pub trait JoinTokenStore {
         uuid: JoinTokenUuid,
     ) -> impl Future<Output = StoreResult<Option<JoinToken>>> + Send;
 
+    /// Replace the labels a token gives the machines that join with it.
+    fn set_token_labels(
+        &self,
+        token: crate::ids::JoinTokenId,
+        labels: &[Label],
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+
     /// The pool's tokens, newest first.
     fn join_tokens(&self, pool: PoolId) -> impl Future<Output = StoreResult<Vec<JoinToken>>> + Send;
 
@@ -197,6 +204,18 @@ pub trait JoinTokenStore {
 
 /// Join attempts.
 pub trait JoinAttemptStore {
+    /// The token's most recent attempt.
+    fn token_attempt(
+        &self,
+        token: crate::ids::JoinTokenId,
+    ) -> impl Future<Output = StoreResult<Option<JoinAttempt>>> + Send;
+
+    /// An attempt by public id.
+    fn attempt(
+        &self,
+        uuid: crate::ids::JoinAttemptUuid,
+    ) -> impl Future<Output = StoreResult<Option<JoinAttempt>>> + Send;
+
     /// Start an attempt with all steps pending.
     fn start_attempt(
         &self,

@@ -3,7 +3,7 @@ use domain::{
     join::{JoinAttempt, JoinError, JoinErrorKind, JoinToken, JoinTokenKind, NewJoinToken, StepState},
     store::{JoinAttemptStore, JoinTokenStore, StoreResult},
     time::Timestamp,
-    types::{IpAddress, MachineName, TokenHash},
+    types::{IpAddress, Label, MachineName, TokenHash},
 };
 use sqlx::types::Json;
 
@@ -60,6 +60,16 @@ impl JoinTokenStore for SqliteStore {
             .fetch_optional(&self.pool)
             .await
             .map_err(db)
+    }
+
+    async fn set_token_labels(&self, token: JoinTokenId, labels: &[Label]) -> StoreResult<()> {
+        let done = sqlx::query("update join_tokens set default_labels = ? where id = ?")
+            .bind(Json(labels))
+            .bind(token)
+            .execute(&self.pool)
+            .await
+            .map_err(db)?;
+        one_row(done.rows_affected())
     }
 
     async fn join_tokens(&self, pool: PoolId) -> StoreResult<Vec<JoinToken>> {
@@ -155,6 +165,22 @@ impl JoinAttemptStore for SqliteStore {
         .fetch_one(&self.pool)
         .await
         .map_err(db)
+    }
+
+    async fn token_attempt(&self, token: JoinTokenId) -> StoreResult<Option<JoinAttempt>> {
+        sqlx::query_as(&format!("select {ATTEMPT} from join_attempts where join_token_id = ? order by id desc limit 1"))
+            .bind(token)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db)
+    }
+
+    async fn attempt(&self, uuid: JoinAttemptUuid) -> StoreResult<Option<JoinAttempt>> {
+        sqlx::query_as(&format!("select {ATTEMPT} from join_attempts where uuid = ?"))
+            .bind(uuid)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db)
     }
 
     async fn latest_attempt(&self, machine: MachineId) -> StoreResult<Option<JoinAttempt>> {

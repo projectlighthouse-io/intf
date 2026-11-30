@@ -65,7 +65,7 @@ const others = computed(() => {
       </ol>
 
       <div class="actions">
-        <Button variant="secondary" :href="`${base}/machines/create`">Add another machine</Button>
+        <Button variant="secondary" :href="`${base}/machines/create?fresh=1`">Add another machine</Button>
         <Button :href="`${base}/machines/${attempt.machine_uuid}`">Open {{ attempt.machine_name }}<Icon name="arrowRight" :size="14" :stroke="1.6" /></Button>
       </div>
     </section>

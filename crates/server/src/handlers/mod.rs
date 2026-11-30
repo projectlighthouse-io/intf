@@ -6,6 +6,7 @@
 
 pub mod account;
 pub mod accounts;
+pub mod add_machine;
 pub mod api_tokens;
 pub mod join_tokens;
 pub mod machines;

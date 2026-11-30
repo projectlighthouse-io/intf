@@ -25,11 +25,13 @@ use crate::{
 /// Every route in one place.
 pub fn register(r: &mut Router<App>) {
     use handlers::{
-        account, accounts, join_tokens, machines, passkeys, pool_pages, pools, teams, terminals, two_factor,
+        account, accounts, add_machine, join_tokens, machines, passkeys, pool_pages, pools, teams, terminals,
+        two_factor,
     };
 
     r.get("/up", handlers::up).name("up");
     r.get("/", handlers::home).name("home");
+    r.get("/install.sh", handlers::add_machine::install_script).name("install");
     r.get(proto::JOIN_PATH, crate::agents::join::join).name("agent.join");
     r.get(proto::CONNECT_PATH, crate::agents::connect::connect).name("agent.connect");
 
@@ -88,6 +90,11 @@ pub fn register(r: &mut Router<App>) {
         r.get("/pools/{pool}/settings/tokens", join_tokens::index).name("tokens.index");
         r.post("/pools/{pool}/tokens", join_tokens::store).name("join-tokens.store");
         r.delete("/pools/{pool}/tokens/{token}", join_tokens::destroy).name("join-tokens.destroy");
+        r.get("/pools/{pool}/machines/create", add_machine::create).name("machines.create");
+        r.patch("/pools/{pool}/join-tokens/current", add_machine::update_draft).name("machines.create.draft");
+        r.get("/pools/{pool}/join-attempts/{attempt}", add_machine::show).name("join-attempts.show");
+        r.post("/pools/{pool}/join-attempts/{attempt}/retry", add_machine::retry).name("join-attempts.retry");
+        r.delete("/pools/{pool}/join-attempts/{attempt}", add_machine::dismiss).name("join-attempts.destroy");
         let m = "/pools/{pool}/machines/{machine}";
         r.get(m, machines::show).name("machines.show");
         r.get(&format!("{m}/edit"), machines::show_edit).name("machines.edit");

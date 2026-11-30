@@ -398,3 +398,53 @@ async fn pool_overview_network_and_activity() {
         machines_only["props"]["events"].as_array().expect("events").iter().all(|e| e["kind"] != "join_token_created")
     );
 }
+
+#[tokio::test]
+async fn add_machine_page_runs_a_join_live() {
+    let s = Setup::new().await;
+    let create = format!("/pools/{}/machines/create", s.pool.uuid);
+    let page = s.t.visit(&create).await.json();
+    assert_eq!(page["component"], "machines/create");
+    let token = page["props"]["token"]["value"].as_str().expect("token").to_owned();
+    assert!(page["props"]["attempt"].is_null());
+    assert_eq!(page["props"]["install_url"], "http://localhost:3000/install.sh");
+    let again = s.t.visit(&create).await.json();
+    assert_eq!(again["props"]["token"]["value"], token.as_str(), "same command on reload");
+
+    // The page's choices reach the token.
+    let res =
+        s.t.request(
+            "PATCH",
+            &format!("/pools/{}/join-tokens/current", s.pool.uuid),
+            Some(json!({ "kind": "linux", "name": "droplet", "labels": ["cloud"] })),
+        )
+        .await;
+    assert!(res.status.is_redirection(), "{}", res.text());
+
+    let (host, _) = fake();
+    let state = agent::join(&s.opts(&token, "droplet", public()), &host).await.expect("joins with the page's token");
+    let _run = s.run(state, host, public());
+    eventually("the page sees it join", async || {
+        let p = s.t.visit_partial(&create, "machines/create", "attempt").await.json();
+        p["props"]["attempt"]["steps"].as_array().is_some_and(|st| st.iter().all(|x| x["status"] == "done"))
+    })
+    .await;
+    let fresh = s.t.visit(&format!("{create}?fresh=1")).await.json();
+    assert_ne!(fresh["props"]["token"]["value"], token.as_str(), "a new command for the next machine");
+    assert!(fresh["props"]["attempt"].is_null());
+    let labels: Vec<String> = sqlx::query_scalar(
+        "select l.label from machine_labels l join machines m on m.id = l.machine_id where m.name = 'droplet'",
+    )
+    .fetch_all(s.t.app.db.pool())
+    .await
+    .expect("labels");
+    assert_eq!(labels, ["cloud"]);
+
+    let a = s.t.app.store.latest_attempt(s.machine("droplet").await.machine.id).await.expect("db").expect("attempt");
+    let joined = s.t.visit(&format!("/pools/{}/join-attempts/{}", s.pool.uuid, a.uuid)).await.json();
+    assert_eq!(joined["component"], "machines/joined");
+    assert_eq!(joined["props"]["attempt"]["machine_name"], "droplet");
+
+    let script = s.t.get("/install.sh").await.text();
+    assert!(script.starts_with("#!/bin/sh") && script.contains("SERVER=\"http://localhost:3000\""));
+}

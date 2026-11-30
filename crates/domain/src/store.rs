@@ -245,7 +245,6 @@ pub trait JoinAttemptStore {
     /// Attempts still waiting for their handshake that started before `cutoff`.
     fn stalled_attempts(&self, cutoff: Timestamp) -> impl Future<Output = StoreResult<Vec<JoinAttempt>>> + Send;
 
-    /// Save the attempt's progress.
     /// Fail a stalled attempt, once: `false` when it already has an error (another
     /// instance, during a rolling deploy, got there first). Only the caller that gets
     /// `true` records the failure.
@@ -256,6 +255,7 @@ pub trait JoinAttemptStore {
         error: &JoinError,
     ) -> impl Future<Output = StoreResult<bool>> + Send;
 
+    /// Save the attempt's progress.
     fn update_attempt(
         &self,
         attempt: JoinAttemptId,

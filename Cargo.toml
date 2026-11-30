@@ -11,24 +11,24 @@ license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 # Toolkit, pinned to one commit so builds are reproducible. Bump deliberately.
-auth = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-command = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-crypt = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-configured = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-mail = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-db = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-passkeys = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-route = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-csrf = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-factor2 = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-inertia = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-securecookie = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-session = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-validate = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-socialite = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-teams = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-vite = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
-throttle = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "90abce6" }
+auth = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+command = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+crypt = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+configured = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+mail = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+db = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+passkeys = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+route = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+csrf = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+factor2 = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+inertia = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+securecookie = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+session = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+validate = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+socialite = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+teams = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+vite = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+throttle = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
 
 clap = { version = "4", features = ["derive"] }
 ipnet = { version = "2", features = ["serde"] }

@@ -54,7 +54,7 @@ impl UserStore {
     /// The user's tokens, newest first.
     pub async fn api_tokens(&self, user: i64) -> Result<Vec<ApiToken>, sqlx::Error> {
         sqlx::query_as(
-            "select uuid, name, scopes, last_used_at, expires_at from api_tokens where user_id = ? order by id desc",
+            "SELECT uuid, name, scopes, last_used_at, expires_at FROM api_tokens WHERE user_id = ? ORDER BY id DESC",
         )
         .bind(user)
         .fetch_all(self.db.pool())
@@ -73,7 +73,7 @@ impl UserStore {
         // `issue_token` stored the hash of its token; ours carries a prefix, so store the
         // hash of what the person will actually send, and the scopes.
         let issued = secret.trim_start_matches("intf_");
-        sqlx::query("update api_tokens set token_hash = ?, scopes = ? where token_hash = ?")
+        sqlx::query("UPDATE api_tokens SET token_hash = ?, scopes = ? WHERE token_hash = ?")
             .bind(auth::hash_token(&secret))
             .bind(Json(scopes))
             .bind(auth::hash_token(issued))
@@ -84,7 +84,7 @@ impl UserStore {
 
     /// Revoke one of the user's tokens. `false` if it isn't theirs.
     pub async fn revoke_api_token(&self, user: i64, token: Uuid<ApiToken>) -> Result<bool, sqlx::Error> {
-        let done = sqlx::query("delete from api_tokens where user_id = ? and uuid = ?")
+        let done = sqlx::query("DELETE FROM api_tokens WHERE user_id = ? AND uuid = ?")
             .bind(user)
             .bind(token)
             .execute(self.db.pool())
@@ -97,7 +97,7 @@ impl UserStore {
 impl auth::Tokens for UserStore {
     async fn by_token_hash(&self, hash: &str) -> Result<Option<auth::TokenOwner<User>>, auth::Error> {
         let row: Option<(i64, Option<i64>)> =
-            sqlx::query_as("select user_id, expires_at from api_tokens where token_hash = ?")
+            sqlx::query_as("SELECT user_id, expires_at FROM api_tokens WHERE token_hash = ?")
                 .bind(hash)
                 .fetch_optional(self.db.pool())
                 .await?;
@@ -106,7 +106,7 @@ impl auth::Tokens for UserStore {
     }
 
     async fn store_token(&self, id: i64, token: auth::NewToken) -> Result<(), auth::Error> {
-        sqlx::query("insert into api_tokens (uuid, user_id, name, token_hash, expires_at) values (?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO api_tokens (uuid, user_id, name, token_hash, expires_at) VALUES (?, ?, ?, ?, ?)")
             .bind(Uuid::<ApiToken>::new())
             .bind(id)
             .bind(token.name)
@@ -118,7 +118,7 @@ impl auth::Tokens for UserStore {
     }
 
     async fn delete_token(&self, hash: &str) -> Result<(), auth::Error> {
-        sqlx::query("delete from api_tokens where token_hash = ?").bind(hash).execute(self.db.pool()).await?;
+        sqlx::query("DELETE FROM api_tokens WHERE token_hash = ?").bind(hash).execute(self.db.pool()).await?;
         Ok(())
     }
 }

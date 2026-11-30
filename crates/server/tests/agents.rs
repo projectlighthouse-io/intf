@@ -464,7 +464,7 @@ async fn add_machine_page_runs_a_join_live() {
     assert_ne!(next["props"]["name"], "droplet", "the form starts empty");
     assert_eq!(next["props"]["labels"], json!([]));
     let labels: Vec<String> = sqlx::query_scalar(
-        "select l.label from machine_labels l join machines m on m.id = l.machine_id where m.name = 'droplet'",
+        "SELECT l.label FROM machine_labels l JOIN machines m ON m.id = l.machine_id WHERE m.name = 'droplet'",
     )
     .fetch_all(s.t.app.db.pool())
     .await

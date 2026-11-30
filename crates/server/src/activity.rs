@@ -55,7 +55,7 @@ async fn write(cx: &App, team: TeamId, pool: Option<PoolId>, user: i64, ip: Opti
 /// team. Skipped while they have none: there's no log to put it in yet.
 pub async fn account(cx: &App, user: i64, ip: Option<ClientIp>, activity: Activity) {
     let team: Result<Option<i64>, _> =
-        sqlx::query_scalar("select current_team_id from users where id = ?").bind(user).fetch_one(cx.db.pool()).await;
+        sqlx::query_scalar("SELECT current_team_id FROM users WHERE id = ?").bind(user).fetch_one(cx.db.pool()).await;
     match team {
         Ok(Some(team)) => record(cx, team, user, ip, activity).await,
         Ok(None) => {}

@@ -57,8 +57,10 @@ impl UserStore {
     /// The user linked to this provider account.
     pub async fn by_social(&self, provider: &str, provider_id: &str) -> Result<Option<User>, sqlx::Error> {
         sqlx::query_as(&format!(
-            "select {USER} from users u join social_accounts s on s.user_id = u.id \
-             where s.provider = ? and s.provider_id = ?"
+            "SELECT {USER} \
+             FROM users u \
+             JOIN social_accounts s ON s.user_id = u.id \
+             WHERE s.provider = ? AND s.provider_id = ?"
         ))
         .bind(provider)
         .bind(provider_id)
@@ -68,8 +70,8 @@ impl UserStore {
 
     async fn link_social(&self, user_id: i64, social: &SocialUser) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "insert into social_accounts (user_id, provider, provider_id, email, username, avatar_url, last_used_at) \
-             values (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO social_accounts (user_id, provider, provider_id, email, username, avatar_url, last_used_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(user_id)
         .bind(social.provider)
@@ -86,8 +88,9 @@ impl UserStore {
     /// Each sign-in refreshes what the provider reports.
     async fn touch_social(&self, social: &SocialUser) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "update social_accounts set email = ?, username = ?, avatar_url = ?, last_used_at = ? \
-             where provider = ? and provider_id = ?",
+            "UPDATE social_accounts \
+             SET email = ?, username = ?, avatar_url = ?, last_used_at = ? \
+             WHERE provider = ? AND provider_id = ?",
         )
         .bind(social.email.as_deref())
         .bind(social.username.as_deref())
@@ -102,7 +105,7 @@ impl UserStore {
 
     /// The providers linked to a user.
     pub async fn social_providers(&self, user_id: i64) -> Result<Vec<String>, sqlx::Error> {
-        sqlx::query_scalar("select provider from social_accounts where user_id = ? order by provider")
+        sqlx::query_scalar("SELECT provider FROM social_accounts WHERE user_id = ? ORDER BY provider")
             .bind(user_id)
             .fetch_all(self.db.pool())
             .await
@@ -118,7 +121,7 @@ impl UserStore {
         if user.password_hash.is_none() && passkeys == 0 && linked.len() == 1 {
             return Err(UnlinkError::LastSignIn);
         }
-        sqlx::query("delete from social_accounts where user_id = ? and provider = ?")
+        sqlx::query("DELETE FROM social_accounts WHERE user_id = ? AND provider = ?")
             .bind(user.id)
             .bind(provider)
             .execute(self.db.pool())
@@ -163,9 +166,9 @@ impl UserStore {
     /// sign-up: only while open or before the first account.
     async fn create_social_if(&self, name: &str, email: &str, open: bool) -> Result<Option<User>, sqlx::Error> {
         sqlx::query_as(
-            "insert into users (uuid, name, email, email_verified_at) \
-             select ?, ?, ?, ? where ? or not exists (select 1 from users) \
-             returning id, uuid, name, email, password_hash, remember_token, email_verified_at, password_changed_at",
+            "INSERT INTO users (uuid, name, email, email_verified_at) SELECT ?, ?, ?, ? \
+             WHERE ? OR NOT EXISTS (SELECT 1 FROM users) \
+             RETURNING id, uuid, name, email, password_hash, remember_token, email_verified_at, password_changed_at",
         )
         .bind(Uuid::<User>::new())
         .bind(name)

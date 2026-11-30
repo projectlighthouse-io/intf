@@ -29,7 +29,7 @@ async fn make_list_and_revoke_a_token() {
 
     // Only the hash of what the person will send is stored.
     let hashes: Vec<String> =
-        sqlx::query_scalar("select token_hash from api_tokens").fetch_all(t.app.db.pool()).await.expect("rows");
+        sqlx::query_scalar("SELECT token_hash FROM api_tokens").fetch_all(t.app.db.pool()).await.expect("rows");
     assert_eq!(hashes, [auth::hash_token(&secret)]);
 
     let uuid = token["uuid"].as_str().expect("uuid").to_owned();

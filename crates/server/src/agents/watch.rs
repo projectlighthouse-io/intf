@@ -68,7 +68,7 @@ pub async fn tick(app: &App, now: Timestamp, started: Timestamp) -> Result<(), S
         if stalled_before.0 >= started.0 { app.store.stalled_attempts(stalled_before).await? } else { Vec::new() };
     for attempt in stalled {
         let Some(machine_id) = attempt.machine_id else { continue };
-        let machines = sqlx::query_as::<_, (i64,)>("select pool_id from machines where id = ?")
+        let machines = sqlx::query_as::<_, (i64,)>("SELECT pool_id FROM machines WHERE id = ?")
             .bind(machine_id)
             .fetch_optional(app.db.pool())
             .await

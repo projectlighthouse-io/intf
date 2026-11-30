@@ -281,7 +281,7 @@ async fn finish_join(
         last.finished_at = Some(now);
         app.store.update_attempt(attempt.id, None, &steps, None).await?;
     }
-    let token = sqlx::query_scalar("select t.uuid from join_tokens t where t.id = ?")
+    let token = sqlx::query_scalar("SELECT t.uuid FROM join_tokens t WHERE t.id = ?")
         .bind(attempt.join_token_id)
         .fetch_optional(app.db.pool())
         .await

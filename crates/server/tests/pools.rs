@@ -165,7 +165,7 @@ async fn outsiders_get_404_and_members_cannot_manage() {
     assert_eq!(t.request("DELETE", &format!("/pools/{uuid}"), None).await.status, StatusCode::NOT_FOUND);
 
     // Make Eve a plain member: she can look, not change.
-    let eve: i64 = sqlx::query_scalar("select id from users where email = 'eve@example.com'")
+    let eve: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = 'eve@example.com'")
         .fetch_one(t.app.db.pool())
         .await
         .expect("eve");

@@ -78,9 +78,9 @@ mod tests {
 
         // `pragma_<name>` table-valued functions; busy_timeout's column is `timeout`.
         let row: (String, i64, i64) = sqlx::query_as(
-            "select (select journal_mode from pragma_journal_mode), \
-                    (select foreign_keys from pragma_foreign_keys), \
-                    (select timeout from pragma_busy_timeout)",
+            "SELECT (SELECT journal_mode FROM pragma_journal_mode), \
+                    (SELECT foreign_keys FROM pragma_foreign_keys), \
+                    (SELECT timeout FROM pragma_busy_timeout)",
         )
         .fetch_one(db.pool())
         .await

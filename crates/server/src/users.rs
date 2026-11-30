@@ -70,9 +70,9 @@ impl UserStore {
         open: bool,
     ) -> Result<Option<User>, sqlx::Error> {
         sqlx::query_as(&format!(
-            "insert into users (uuid, name, email, password_hash) \
-             select ?, ?, ?, ? where ? or not exists (select 1 from users) \
-             returning {USER}"
+            "INSERT INTO users (uuid, name, email, password_hash) SELECT ?, ?, ?, ? \
+             WHERE ? OR NOT EXISTS (SELECT 1 FROM users) \
+             RETURNING {USER}"
         ))
         .bind(Uuid::<User>::new())
         .bind(name)
@@ -85,7 +85,7 @@ impl UserStore {
 
     /// The user with this address, ignoring case.
     pub async fn by_email(&self, email: &str) -> Result<Option<User>, sqlx::Error> {
-        sqlx::query_as(&format!("select {USER} from users where email = ?"))
+        sqlx::query_as(&format!("SELECT {USER} FROM users WHERE email = ?"))
             .bind(email)
             .fetch_optional(self.db.pool())
             .await
@@ -93,18 +93,18 @@ impl UserStore {
 
     /// Whether any account exists. Before the first one, sign-up is open.
     pub async fn any(&self) -> Result<bool, sqlx::Error> {
-        sqlx::query_scalar("select exists (select 1 from users)").fetch_one(self.db.pool()).await
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users)").fetch_one(self.db.pool()).await
     }
 
     /// Change the display name.
     pub async fn set_name(&self, id: i64, name: &str) -> Result<(), sqlx::Error> {
-        sqlx::query("update users set name = ? where id = ?").bind(name).bind(id).execute(self.db.pool()).await?;
+        sqlx::query("UPDATE users SET name = ? WHERE id = ?").bind(name).bind(id).execute(self.db.pool()).await?;
         Ok(())
     }
 
     /// Record that the password just changed.
     pub async fn password_changed(&self, id: i64, at: i64) -> Result<(), sqlx::Error> {
-        sqlx::query("update users set password_changed_at = ? where id = ?")
+        sqlx::query("UPDATE users SET password_changed_at = ? WHERE id = ?")
             .bind(at)
             .bind(id)
             .execute(self.db.pool())
@@ -118,7 +118,7 @@ impl auth::Provider for UserStore {
     type Id = i64;
 
     async fn find(&self, id: i64) -> Result<Option<User>, auth::Error> {
-        Ok(sqlx::query_as(&format!("select {USER} from users where id = ?"))
+        Ok(sqlx::query_as(&format!("SELECT {USER} FROM users WHERE id = ?"))
             .bind(id)
             .fetch_optional(self.db.pool())
             .await?)
@@ -140,7 +140,7 @@ impl auth::Credentials for UserStore {
     }
 
     async fn set_password_hash(&self, id: i64, hash: String) -> Result<(), auth::Error> {
-        sqlx::query("update users set password_hash = ? where id = ?")
+        sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
             .bind(hash)
             .bind(id)
             .execute(self.db.pool())
@@ -156,7 +156,7 @@ impl auth::Remember for UserStore {
     }
 
     async fn set_remember_token(&self, id: i64, token: Option<String>) -> Result<(), auth::Error> {
-        sqlx::query("update users set remember_token = ? where id = ?")
+        sqlx::query("UPDATE users SET remember_token = ? WHERE id = ?")
             .bind(token)
             .bind(id)
             .execute(self.db.pool())
@@ -169,8 +169,8 @@ impl auth::Remember for UserStore {
 impl auth::Resets for UserStore {
     async fn store_reset(&self, id: i64, hash: String, created_at: i64) -> Result<(), auth::Error> {
         let mut tx = self.db.pool().begin().await?;
-        sqlx::query("delete from password_resets where user_id = ?").bind(id).execute(&mut *tx).await?;
-        sqlx::query("insert into password_resets (user_id, token_hash, created_at) values (?, ?, ?)")
+        sqlx::query("DELETE FROM password_resets WHERE user_id = ?").bind(id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO password_resets (user_id, token_hash, created_at) VALUES (?, ?, ?)")
             .bind(id)
             .bind(hash)
             .bind(created_at)
@@ -181,14 +181,14 @@ impl auth::Resets for UserStore {
     }
 
     async fn find_reset(&self, id: i64) -> Result<Option<(String, i64)>, auth::Error> {
-        Ok(sqlx::query_as("select token_hash, created_at from password_resets where user_id = ?")
+        Ok(sqlx::query_as("SELECT token_hash, created_at FROM password_resets WHERE user_id = ?")
             .bind(id)
             .fetch_optional(self.db.pool())
             .await?)
     }
 
     async fn delete_reset(&self, id: i64) -> Result<(), auth::Error> {
-        sqlx::query("delete from password_resets where user_id = ?").bind(id).execute(self.db.pool()).await?;
+        sqlx::query("DELETE FROM password_resets WHERE user_id = ?").bind(id).execute(self.db.pool()).await?;
         Ok(())
     }
 }
@@ -206,12 +206,12 @@ impl auth::Verifications for UserStore {
     async fn store_verification(&self, link: auth::NewVerification<i64>) -> Result<(), auth::Error> {
         let mut tx = self.db.pool().begin().await?;
         // One open link per user: a new one replaces any older one.
-        sqlx::query("delete from email_verifications where user_id = ? and verified_at is null")
+        sqlx::query("DELETE FROM email_verifications WHERE user_id = ? AND verified_at IS NULL")
             .bind(link.user)
             .execute(&mut *tx)
             .await?;
         sqlx::query(
-            "insert into email_verifications (user_id, email, token_hash, expires_at, created_at) values (?, ?, ?, ?, ?)",
+            "INSERT INTO email_verifications (user_id, email, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
         )
         .bind(link.user)
         .bind(link.email)
@@ -225,7 +225,7 @@ impl auth::Verifications for UserStore {
     }
 
     async fn last_verification_at(&self, id: i64) -> Result<Option<i64>, auth::Error> {
-        Ok(sqlx::query_scalar("select max(created_at) from email_verifications where user_id = ?")
+        Ok(sqlx::query_scalar("SELECT MAX(created_at) FROM email_verifications WHERE user_id = ?")
             .bind(id)
             .fetch_one(self.db.pool())
             .await?)
@@ -233,7 +233,7 @@ impl auth::Verifications for UserStore {
 
     async fn verification_by_token(&self, hash: &[u8]) -> Result<Option<auth::Verification<i64>>, auth::Error> {
         let row: Option<(i64, i64, String, i64, Option<i64>)> = sqlx::query_as(
-            "select id, user_id, email, expires_at, verified_at from email_verifications where token_hash = ?",
+            "SELECT id, user_id, email, expires_at, verified_at FROM email_verifications WHERE token_hash = ?",
         )
         .bind(hash)
         .fetch_optional(self.db.pool())
@@ -249,7 +249,7 @@ impl auth::Verifications for UserStore {
 
     async fn complete_verification(&self, link: i64, user: i64, email: &str, now: i64) -> Result<bool, auth::Error> {
         let mut tx = self.db.pool().begin().await?;
-        let used = sqlx::query("update email_verifications set verified_at = ? where id = ? and verified_at is null")
+        let used = sqlx::query("UPDATE email_verifications SET verified_at = ? WHERE id = ? AND verified_at IS NULL")
             .bind(now)
             .bind(link)
             .execute(&mut *tx)
@@ -257,7 +257,7 @@ impl auth::Verifications for UserStore {
         if used.rows_affected() == 0 {
             return Ok(false);
         }
-        sqlx::query("update users set email = ?, email_verified_at = ? where id = ?")
+        sqlx::query("UPDATE users SET email = ?, email_verified_at = ? WHERE id = ?")
             .bind(email)
             .bind(now)
             .bind(user)

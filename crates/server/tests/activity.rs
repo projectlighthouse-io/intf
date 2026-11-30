@@ -11,7 +11,7 @@ use domain::{
 use serde_json::json;
 
 async fn log(t: &TestApp) -> Vec<Activity> {
-    let team: i64 = sqlx::query_scalar("select id from teams").fetch_one(t.app.db.pool()).await.expect("team");
+    let team: i64 = sqlx::query_scalar("SELECT id FROM teams").fetch_one(t.app.db.pool()).await.expect("team");
     let events = t.app.store.activity(TeamId(team), None, 50).await.expect("activity");
     assert!(events.iter().all(|e| matches!(e.actor, Actor::User(_)) && e.ip.is_some()), "by a user, with the IP");
     events.into_iter().rev().map(|e| e.activity).collect()

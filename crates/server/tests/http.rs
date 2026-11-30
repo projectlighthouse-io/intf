@@ -113,6 +113,7 @@ async fn first_visit_gets_the_ui_shell() {
     let html = res.text();
     assert!(html.contains("<title>intf</title>"), "the UI's root template");
     assert!(html.contains(r#"data-page="app""#) && html.contains("auth/login"), "the page object");
+    assert_eq!(html.matches(r#"data-page="app""#).count(), 1, "filled once, not inside a comment");
     // With a build (make fe-build) the asset tags point into /build/, and the files are served.
     let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../public/build/.vite/manifest.json");
     if std::path::Path::new(manifest).exists() {

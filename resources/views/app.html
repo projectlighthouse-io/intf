@@ -5,12 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light" />
     <title>intf</title>
-    <!-- The server fills {{ head }} with the CSS/JS tags: the Vite dev server's while it runs,
-         else the build's from public/build/.vite/manifest.json. -->
+    <!-- Next line: the CSS/JS tags, from the Vite dev server while it runs, else the build. -->
     {{ head }}
   </head>
   <body>
-    <!-- The Inertia page object (component, props, url, version) and the mount point. -->
+    <!-- Next line: the Inertia page object (component, props, url, version) and the mount point. -->
     {{ inertia }}
   </body>
 </html>

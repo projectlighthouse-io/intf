@@ -6,7 +6,7 @@ use domain::{
     },
     store::{MachineStore, StoreError, StoreResult},
     time::Timestamp,
-    types::{Cidr, IpAddress},
+    types::{Cidr, IpAddress, TokenHash},
 };
 use sqlx::{FromRow, Row, sqlite::SqliteRow};
 
@@ -211,6 +211,26 @@ impl MachineStore for SqliteStore {
         .await
         .map_err(db)?;
         Ok(())
+    }
+
+    async fn set_agent_secret(&self, machine: MachineId, hash: &TokenHash) -> StoreResult<()> {
+        let done = sqlx::query("update machines set agent_secret_hash = ? where id = ? and removed_at is null")
+            .bind(hash)
+            .bind(machine)
+            .execute(&self.pool)
+            .await
+            .map_err(db)?;
+        one_row(done.rows_affected())
+    }
+
+    async fn machine_by_agent_secret(&self, hash: &TokenHash) -> StoreResult<Option<Machine>> {
+        sqlx::query_as(&format!(
+            "select {MACHINE} from machines m where m.agent_secret_hash = ? and m.removed_at is null"
+        ))
+        .bind(hash)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)
     }
 
     async fn facts(&self, machine: MachineId) -> StoreResult<Option<MachineFacts>> {

@@ -157,3 +157,30 @@ async fn concurrent_joins_get_distinct_addresses() {
     ips.dedup();
     assert_eq!(ips.len(), 20);
 }
+
+#[tokio::test]
+async fn agent_credentials_find_live_machines_only() {
+    use domain::types::TokenHash;
+    let db = memory().await;
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
+    let m = db.store.add_machine(new_machine(p.id, "pi", 1), NOW).await.expect("pi");
+    let hash = TokenHash(vec![7; 32]);
+    assert!(db.store.machine_by_agent_secret(&hash).await.expect("db").is_none());
+    db.store.set_agent_secret(m.id, &hash).await.expect("set");
+    assert_eq!(db.store.machine_by_agent_secret(&hash).await.expect("db").map(|m| m.id), Some(m.id));
+    db.store.remove_machine(m.id, NOW).await.expect("remove");
+    assert!(db.store.machine_by_agent_secret(&hash).await.expect("db").is_none(), "removed machines can't connect");
+}
+
+#[tokio::test]
+async fn agent_connections_open_and_close() {
+    use domain::{mesh::DisconnectReason, store::AgentConnectionStore};
+    let db = memory().await;
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
+    let m = db.store.add_machine(new_machine(p.id, "pi", 1), NOW).await.expect("pi");
+    let a = db.store.open_connection(m.id, Some("0.1.0".parse().expect("v")), None, NOW).await.expect("open");
+    db.store.open_connection(m.id, None, None, NOW).await.expect("open");
+    db.store.close_connection(a, DisconnectReason::NetworkLost, NOW).await.expect("close");
+    assert!(db.store.close_connection(a, DisconnectReason::NetworkLost, NOW).await.is_err(), "closed once");
+    assert_eq!(db.store.close_all_connections(NOW).await.expect("all"), 1);
+}

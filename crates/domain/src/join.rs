@@ -187,6 +187,8 @@ pub enum JoinErrorCode {
     AgentUnsupported,
     /// See [`JoinErrorKind::TimedOut`].
     TimedOut,
+    /// See [`JoinErrorKind::NoHub`].
+    NoHub,
 }
 
 /// `join_attempts.last_error`: which step failed, when, and why. People see text from
@@ -247,6 +249,8 @@ pub enum JoinErrorKind {
         /// How long we waited.
         after: Secs,
     },
+    /// The pool has no hub yet and this machine can't be one (no public IP).
+    NoHub,
 }
 
 impl JoinErrorKind {
@@ -261,6 +265,7 @@ impl JoinErrorKind {
             Self::HandshakeTimeout { .. } => JoinErrorCode::HandshakeTimeout,
             Self::AgentUnsupported { .. } => JoinErrorCode::AgentUnsupported,
             Self::TimedOut { .. } => JoinErrorCode::TimedOut,
+            Self::NoHub => JoinErrorCode::NoHub,
         }
     }
 
@@ -277,6 +282,7 @@ impl JoinErrorKind {
                 format!("Agent {version} is too old; {minimum} or newer is needed.")
             }
             Self::TimedOut { after } => format!("No answer from the agent after {}s.", after.0),
+            Self::NoHub => "The pool has no hub yet, and this machine is behind NAT.".into(),
         }
     }
 
@@ -292,6 +298,7 @@ impl JoinErrorKind {
             }
             Self::AgentUnsupported { .. } => Some("Update the agent and run the install command again.".into()),
             Self::TimedOut { .. } => None,
+            Self::NoHub => Some("Add a machine with a public IP first (a VPS works); it becomes the hub.".into()),
         }
     }
 }

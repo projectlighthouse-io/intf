@@ -9,13 +9,15 @@ use std::future::Future;
 use crate::{
     activity::{ActivityEvent, NewActivity},
     ids::{
-        ActivityEventId, JoinAttemptId, JoinTokenId, JoinTokenUuid, MachineId, MachineUuid, PoolId, PoolUuid, TeamId,
+        ActivityEventId, AgentConnectionId, JoinAttemptId, JoinTokenId, JoinTokenUuid, MachineId, MachineUuid, PoolId,
+        PoolUuid, TeamId,
     },
     join::{JoinAttempt, JoinError, JoinErrorKind, JoinToken, NewJoinToken, StepState},
     machines::{Machine, MachineFacts, MachineStatus, MachineWithPresence, NewMachine, PresenceUpdate},
+    mesh::DisconnectReason,
     pools::{NewPool, Pool, PoolSettings, PoolSummary},
     time::Timestamp,
-    types::{Cidr, IpAddress, MachineName, TokenHash},
+    types::{AgentVersion, Cidr, IpAddress, MachineName, TokenHash},
 };
 
 /// Why a store call failed.
@@ -123,6 +125,12 @@ pub trait MachineStore {
     /// Replace what the agent last reported.
     fn save_facts(&self, facts: MachineFacts) -> impl Future<Output = StoreResult<()>> + Send;
 
+    /// Store the hash of the machine's agent credential, replacing any older one.
+    fn set_agent_secret(&self, machine: MachineId, hash: &TokenHash) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// The machine (not removed) whose agent credential hashes to `hash`.
+    fn machine_by_agent_secret(&self, hash: &TokenHash) -> impl Future<Output = StoreResult<Option<Machine>>> + Send;
+
     /// What the agent last reported, if anything.
     fn facts(&self, machine: MachineId) -> impl Future<Output = StoreResult<Option<MachineFacts>>> + Send;
 }
@@ -180,6 +188,29 @@ pub trait JoinAttemptStore {
         steps: &[StepState],
         error: Option<&JoinError>,
     ) -> impl Future<Output = StoreResult<()>> + Send;
+}
+
+/// Agent connections: one row per long-lived connection, for history and diagnosis.
+pub trait AgentConnectionStore {
+    /// A connection opened.
+    fn open_connection(
+        &self,
+        machine: MachineId,
+        agent_version: Option<AgentVersion>,
+        remote_addr: Option<IpAddress>,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<AgentConnectionId>> + Send;
+
+    /// A connection closed.
+    fn close_connection(
+        &self,
+        connection: AgentConnectionId,
+        reason: DisconnectReason,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// Close every connection still open: at server start, they died with the old process.
+    fn close_all_connections(&self, now: Timestamp) -> impl Future<Output = StoreResult<u64>> + Send;
 }
 
 /// The activity log.

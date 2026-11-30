@@ -4,6 +4,7 @@
 //! `tests/`, which run them against the real migrations on an in-memory database.
 
 mod activity;
+mod connections;
 mod join;
 mod machines;
 mod pools;

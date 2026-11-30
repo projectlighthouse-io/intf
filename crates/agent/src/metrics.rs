@@ -1,29 +1,90 @@
-//! Load at each heartbeat. Linux reads `/proc`; elsewhere a value it can't read is `None`.
+//! Load and hardware facts, read from the machine through one [`Source`] per kind of host:
+//! [`Proc`] reads Linux `/proc`, [`Darwin`] asks macOS's own tools (`sysctl`, `vm_stat`,
+//! `iostat`, `df`), [`Fake`] returns fixed numbers. A value a source can't read is `None`,
+//! and the panel shows it as "—".
 
-use crate::host::Mode;
+use std::{
+    process::Command,
+    sync::{Arc, Mutex},
+};
 
-/// CPU use needs two samples; this keeps the previous one.
-pub struct Sampler {
-    mode: Mode,
-    prev_cpu: Option<(u64, u64)>,
+use wg::DriverName;
+
+/// Where metrics and facts come from. Calls may block (they read files or run commands), so
+/// [`Sampler`] runs them off the async runtime.
+pub trait Source: Send {
+    /// Load now. CPU use covers the time since the previous call where the source keeps state.
+    fn sample(&mut self) -> proto::Metrics;
+    /// Hardware and OS.
+    fn facts(&self) -> proto::Facts;
 }
 
+/// The source for a driver: the same config name that picks WireGuard.
+pub fn source(driver: DriverName) -> Box<dyn Source> {
+    match driver {
+        DriverName::Linux => Box::new(Proc::default()),
+        DriverName::MacOs => Box::new(Darwin),
+        DriverName::Fake => Box::new(Fake),
+    }
+}
+
+/// Samples a [`Source`] at each heartbeat.
+pub struct Sampler(Arc<Mutex<Box<dyn Source>>>);
+
 impl Sampler {
-    pub(crate) fn new(mode: Mode) -> Self {
-        Self { mode, prev_cpu: None }
+    pub(crate) fn new(source: Box<dyn Source>) -> Self {
+        Self(Arc::new(Mutex::new(source)))
     }
 
     /// A sample now.
     pub async fn sample(&mut self) -> proto::Metrics {
-        if self.mode == Mode::Fake {
-            return proto::Metrics {
-                cpu_pct: Some(12.5),
-                load_1m: Some(0.4),
-                mem_used_bytes: Some(512 << 20),
-                disk_used_bytes: Some(8 << 30),
-                temp_c: Some(48.0),
-            };
+        let source = Arc::clone(&self.0);
+        let sampled = tokio::task::spawn_blocking(move || source.lock().map(|mut s| s.sample()).unwrap_or_default());
+        sampled.await.unwrap_or_default()
+    }
+
+    /// Hardware and OS.
+    pub async fn facts(&self) -> proto::Facts {
+        let source = Arc::clone(&self.0);
+        let read = tokio::task::spawn_blocking(move || source.lock().map(|s| s.facts()).unwrap_or_default());
+        read.await.unwrap_or_default()
+    }
+}
+
+/// Fixed numbers, touching nothing.
+pub struct Fake;
+
+impl Source for Fake {
+    fn sample(&mut self) -> proto::Metrics {
+        proto::Metrics {
+            cpu_pct: Some(12.5),
+            load_1m: Some(0.4),
+            mem_used_bytes: Some(512 << 20),
+            disk_used_bytes: Some(8 << 30),
+            temp_c: Some(48.0),
         }
+    }
+
+    fn facts(&self) -> proto::Facts {
+        proto::Facts {
+            arch: Some(std::env::consts::ARCH.to_owned()),
+            os: Some("Fake OS".to_owned()),
+            kernel: None,
+            cpu_cores: Some(4),
+            memory_bytes: Some(4 << 30),
+            disk_bytes: Some(64 << 30),
+        }
+    }
+}
+
+/// Linux: `/proc`, `/sys` and `df`. CPU use needs two samples; this keeps the previous one.
+#[derive(Default)]
+pub struct Proc {
+    prev_cpu: Option<(u64, u64)>,
+}
+
+impl Source for Proc {
+    fn sample(&mut self) -> proto::Metrics {
         let cpu = read("/proc/stat").and_then(|s| cpu_times(&s));
         let cpu_pct = match (self.prev_cpu, cpu) {
             (Some((idle0, total0)), Some((idle1, total1))) if total1 > total0 => {
@@ -38,16 +99,70 @@ impl Sampler {
             cpu_pct,
             load_1m: read("/proc/loadavg").and_then(|l| l.split_whitespace().next()?.parse().ok()),
             mem_used_bytes: read("/proc/meminfo").and_then(|m| mem_used(&m)),
-            disk_used_bytes: disk_used().await,
+            disk_used_bytes: disk("/").map(|d| d.used),
             temp_c: read("/sys/class/thermal/thermal_zone0/temp")
-                .and_then(|t| t.parse::<f64>().ok())
+                .and_then(|t| t.trim().parse::<f64>().ok())
                 .map(|m| m / 1000.0),
+        }
+    }
+
+    fn facts(&self) -> proto::Facts {
+        proto::Facts {
+            arch: Some(std::env::consts::ARCH.to_owned()),
+            os: read("/etc/os-release").and_then(|r| pretty_name(&r)).or_else(|| Some("Linux".to_owned())),
+            kernel: read("/proc/sys/kernel/osrelease").map(|k| k.trim().to_owned()),
+            cpu_cores: cores(),
+            memory_bytes: read("/proc/meminfo").and_then(|m| meminfo_kb(&m, "MemTotal:")).map(|kb| kb * 1024),
+            disk_bytes: disk("/").map(|d| d.total),
+        }
+    }
+}
+
+/// macOS, through its command-line tools (no FFI: the workspace forbids `unsafe`).
+pub struct Darwin;
+
+/// The data volume: on macOS `/` is the small read-only system volume.
+const DARWIN_DATA: &str = "/System/Volumes/Data";
+
+impl Source for Darwin {
+    fn sample(&mut self) -> proto::Metrics {
+        // ponytail: iostat measures CPU over the last second, not since the previous heartbeat;
+        // host_statistics would need FFI.
+        let (cpu_pct, load_1m) = run("iostat", &["-n", "0", "-c", "2", "-w", "1"]).and_then(|o| iostat(&o)).unzip();
+        proto::Metrics {
+            cpu_pct,
+            load_1m,
+            mem_used_bytes: run("vm_stat", &[]).and_then(|o| vm_used(&o)),
+            disk_used_bytes: disk(DARWIN_DATA).map(|d| d.used),
+            temp_c: None,
+        }
+    }
+
+    fn facts(&self) -> proto::Facts {
+        let sysctl = |name: &str| run("sysctl", &["-n", name]).map(|v| v.trim().to_owned());
+        proto::Facts {
+            arch: Some(std::env::consts::ARCH.to_owned()),
+            os: Some(sysctl("kern.osproductversion").map_or_else(|| "macOS".to_owned(), |v| format!("macOS {v}"))),
+            kernel: sysctl("kern.osrelease"),
+            cpu_cores: cores(),
+            memory_bytes: sysctl("hw.memsize").and_then(|m| m.parse().ok()),
+            disk_bytes: disk(DARWIN_DATA).map(|d| d.total),
         }
     }
 }
 
 fn read(path: &str) -> Option<String> {
     std::fs::read_to_string(path).ok()
+}
+
+/// A command's stdout, if it ran and succeeded.
+fn run(program: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new(program).args(args).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn cores() -> Option<u32> {
+    std::thread::available_parallelism().ok().and_then(|n| u32::try_from(n.get()).ok())
 }
 
 /// `(idle, total)` jiffies from the `cpu` line of `/proc/stat`.
@@ -58,18 +173,58 @@ fn cpu_times(stat: &str) -> Option<(u64, u64)> {
     Some((idle, fields.iter().sum()))
 }
 
-/// `MemTotal - MemAvailable`, in bytes.
-fn mem_used(meminfo: &str) -> Option<u64> {
-    let kb = |key: &str| meminfo.lines().find(|l| l.starts_with(key))?.split_whitespace().nth(1)?.parse::<u64>().ok();
-    Some(kb("MemTotal:")?.saturating_sub(kb("MemAvailable:")?) * 1024)
+/// A `Key:   123 kB` value from `/proc/meminfo`, in kB.
+fn meminfo_kb(meminfo: &str, key: &str) -> Option<u64> {
+    meminfo.lines().find(|l| l.starts_with(key))?.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// Used bytes on `/`, from `df -kP /`.
-async fn disk_used() -> Option<u64> {
-    let out = tokio::process::Command::new("df").args(["-kP", "/"]).output().await.ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let used_kb: u64 = text.lines().nth(1)?.split_whitespace().nth(2)?.parse().ok()?;
-    Some(used_kb * 1024)
+/// `MemTotal - MemAvailable`, in bytes.
+fn mem_used(meminfo: &str) -> Option<u64> {
+    Some(meminfo_kb(meminfo, "MemTotal:")?.saturating_sub(meminfo_kb(meminfo, "MemAvailable:")?) * 1024)
+}
+
+/// `PRETTY_NAME` from `/etc/os-release`.
+fn pretty_name(release: &str) -> Option<String> {
+    release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_owned())
+}
+
+/// Size and use of one filesystem.
+struct Disk {
+    total: u64,
+    used: u64,
+}
+
+/// From `df -kP <path>`.
+fn disk(path: &str) -> Option<Disk> {
+    run("df", &["-kP", path]).and_then(|o| df(&o))
+}
+
+fn df(out: &str) -> Option<Disk> {
+    let mut cols = out.lines().nth(1)?.split_whitespace().skip(1);
+    let total: u64 = cols.next()?.parse().ok()?;
+    let used: u64 = cols.next()?.parse().ok()?;
+    Some(Disk { total: total * 1024, used: used * 1024 })
+}
+
+/// CPU busy % and the 1-minute load from the last line of `iostat -n 0 -c 2`
+/// (`us sy id 1m 5m 15m`; the first line averages since boot).
+fn iostat(out: &str) -> Option<(f64, f64)> {
+    let cols: Vec<f64> = out.lines().last()?.split_whitespace().filter_map(|c| c.parse().ok()).collect();
+    match cols[..] {
+        [_, _, idle, load, ..] => Some(((100.0 - idle).clamp(0.0, 100.0), load)),
+        _ => None,
+    }
+}
+
+/// Memory in use the way Activity Monitor counts it: active + wired + compressed pages.
+fn vm_used(out: &str) -> Option<u64> {
+    let page: u64 = out.lines().next()?.split("page size of ").nth(1)?.split_whitespace().next()?.parse().ok()?;
+    let pages = |key: &str| -> Option<u64> {
+        out.lines().find(|l| l.starts_with(key))?.split(':').nth(1)?.trim().trim_end_matches('.').parse().ok()
+    };
+    let used =
+        pages("Pages active:")? + pages("Pages wired down:")? + pages("Pages occupied by compressor:").unwrap_or(0);
+    Some(used * page)
 }
 
 #[cfg(test)]
@@ -80,11 +235,37 @@ mod tests {
     fn proc_parsing() {
         assert_eq!(cpu_times("cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 1"), Some((850, 1000)));
         assert_eq!(mem_used("MemTotal: 1000 kB\nMemAvailable: 400 kB\n"), Some(600 * 1024));
+        assert_eq!(meminfo_kb("MemTotal:        8045016 kB\nMemFree: 1 kB", "MemTotal:"), Some(8_045_016));
+        assert_eq!(
+            pretty_name("ID=debian\nPRETTY_NAME=\"Debian GNU/Linux 12\"\n").as_deref(),
+            Some("Debian GNU/Linux 12")
+        );
+    }
+
+    #[test]
+    fn darwin_parsing() {
+        let io = "      cpu    load average\n us sy id   1m   5m   15m\n 15  9 76  11.15 16.64 10.09\n 17  9 75  2.50 16.64 10.09\n";
+        assert_eq!(iostat(io), Some((25.0, 2.5)));
+        let vm = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 7354.\n\
+                  Pages active: 100.\nPages wired down: 50.\nPages occupied by compressor: 10.\n";
+        assert_eq!(vm_used(vm), Some(160 * 16384));
+        let d = df("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 2000 500 1500 25% /\n");
+        assert!(d.is_some_and(|d| d.total == 2000 * 1024 && d.used == 500 * 1024));
     }
 
     #[tokio::test]
     async fn fake_samples_are_fixed() {
-        let mut s = Sampler::new(Mode::Fake);
+        let mut s = Sampler::new(source(DriverName::Fake));
         assert_eq!(s.sample().await.cpu_pct, Some(12.5));
+        assert_eq!(s.facts().await.os.as_deref(), Some("Fake OS"));
+    }
+
+    /// The real source for this OS answers with numbers, not `None`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn darwin_reads_this_mac() {
+        let facts = Darwin.facts();
+        assert!(facts.memory_bytes.is_some() && facts.kernel.is_some() && facts.disk_bytes.is_some());
+        assert!(Darwin.sample().mem_used_bytes.is_some());
     }
 }

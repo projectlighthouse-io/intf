@@ -1,12 +1,15 @@
 //! Everything the agent does to its machine, chosen by one config name: `linux` acts for
-//! real; `fake` touches nothing (WireGuard in memory, pings that always answer, a terminal
+//! real on Linux, `macos` on a Mac; `fake` touches nothing (WireGuard in memory, pings that always answer, a terminal
 //! that echoes). Never `fake` in production.
 
 use std::net::IpAddr;
 
 use wg::{Driver, DriverName};
 
-use crate::{metrics::Sampler, ping, terminal};
+use crate::{
+    metrics::{self, Sampler},
+    ping, terminal,
+};
 
 /// The machine, as the agent acts on it.
 #[derive(Clone)]
@@ -17,6 +20,8 @@ pub struct Host {
     pub mode: Mode,
     /// Unix users terminals may run as (`INTF_TERMINAL_USERS`). Empty: terminals off.
     pub terminal_users: Vec<String>,
+    /// The config name it was made from; picks the metrics source too.
+    pub driver: DriverName,
 }
 
 /// Real or fake.
@@ -35,7 +40,7 @@ impl Host {
             DriverName::Linux | DriverName::MacOs => Mode::System,
             DriverName::Fake => Mode::Fake,
         };
-        Self { wg: Driver::new(driver), mode, terminal_users }
+        Self { wg: Driver::new(driver), mode, terminal_users, driver }
     }
 
     /// Ping `target` `count` times: round trip in ms per packet, `None` if lost.
@@ -48,7 +53,7 @@ impl Host {
 
     /// A new metrics sampler.
     pub fn sampler(&self) -> Sampler {
-        Sampler::new(self.mode)
+        Sampler::new(metrics::source(self.driver))
     }
 
     /// Whether a terminal may run as `user`: on the allowlist, and a plain Unix name

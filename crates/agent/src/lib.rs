@@ -113,7 +113,7 @@ pub async fn join(opts: &JoinOptions, host: &Host) -> Result<State, Error> {
         kind: opts.kind,
         public_key: key.public().to_base64(),
         addresses: opts.addresses.clone(),
-        facts: facts::collect(),
+        facts: host.sampler().facts().await,
     };
     let (mut socket, _) = connect_async(ws_url(&opts.server, proto::JOIN_PATH)?).await?;
     socket.send(Message::text(json(&request)?)).await?;
@@ -183,10 +183,11 @@ async fn session(
     let (mut socket, _) = connect_async(request).await?;
     tracing::info!("connected");
 
+    let mut sampler = host.sampler();
     let hello = proto::AgentMessage::Hello {
         protocol: proto::VERSION,
         agent_version: env!("CARGO_PKG_VERSION").to_owned(),
-        facts: facts::collect(),
+        facts: sampler.facts().await,
         terminal_users: host.terminal_users.clone(),
     };
     socket.send(Message::text(json(&hello)?)).await?;
@@ -194,7 +195,6 @@ async fn session(
     // Pings and terminals answer through here while the loop keeps running.
     let (out, mut outbox) = mpsc::channel::<proto::AgentMessage>(64);
     let mut terminals: HashMap<uuid::Uuid, terminal::Handle> = HashMap::new();
-    let mut sampler = host.sampler();
     let mut beat = tokio::time::interval(heartbeat);
     loop {
         tokio::select! {

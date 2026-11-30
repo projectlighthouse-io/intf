@@ -1,0 +1,246 @@
+//! SQL style: every keyword and function in our SQL is uppercase, identifiers lowercase.
+//! Scans the migrations and the SQL string literals in every crate, and reports each
+//! lowercase keyword as `file:line`. No dependencies: a small tokenizer over the text.
+
+use std::path::{Path, PathBuf};
+
+/// Words that must be uppercase wherever they appear as SQL (outside comments and quotes).
+const KEYWORDS: &[&str] = &[
+    "select",
+    "from",
+    "where",
+    "and",
+    "or",
+    "not",
+    "null",
+    "is",
+    "in",
+    "insert",
+    "into",
+    "values",
+    "update",
+    "set",
+    "delete",
+    "join",
+    "left",
+    "inner",
+    "outer",
+    "cross",
+    "on",
+    "as",
+    "order",
+    "by",
+    "group",
+    "having",
+    "limit",
+    "offset",
+    "returning",
+    "distinct",
+    "case",
+    "when",
+    "then",
+    "else",
+    "end",
+    "exists",
+    "between",
+    "like",
+    "glob",
+    "escape",
+    "asc",
+    "desc",
+    "union",
+    "all",
+    "conflict",
+    "do",
+    "nothing",
+    "ignore",
+    "replace",
+    "begin",
+    "immediate",
+    "commit",
+    "rollback",
+    "create",
+    "table",
+    "index",
+    "unique",
+    "primary",
+    "foreign",
+    "references",
+    "default",
+    "check",
+    "constraint",
+    "alter",
+    "add",
+    "column",
+    "drop",
+    "if",
+    "strict",
+    "without",
+    "autoincrement",
+    "collate",
+    "nocase",
+    "restrict",
+    "cascade",
+    "integer",
+    "text",
+    "blob",
+    "real",
+    "bigint",
+    "current_timestamp",
+];
+
+/// Functions: uppercase when called.
+const FUNCTIONS: &[&str] = &[
+    "count",
+    "coalesce",
+    "max",
+    "min",
+    "sum",
+    "avg",
+    "length",
+    "json_valid",
+    "json_type",
+    "json_extract",
+    "lower",
+    "upper",
+    "ifnull",
+    "strftime",
+    "abs",
+    "round",
+    "substr",
+    "trim",
+];
+
+/// Keywords that are also column names here (`instance_settings.key`): only checked right
+/// after the word that makes them a keyword.
+const AFTER: &[(&str, &str)] = &[("key", "primary"), ("key", "foreign"), ("rowid", "without")];
+
+/// Statements a Rust string literal must start with to count as SQL.
+const STATEMENTS: &[&str] = &["select", "insert", "update", "delete", "with", "create", "alter", "begin"];
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn files(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() && path.file_name().is_some_and(|n| n != "target") {
+            files(&path, ext, out);
+        } else if path.extension().is_some_and(|e| e == ext) {
+            out.push(path);
+        }
+    }
+}
+
+/// Lowercase keywords in `sql`, as offsets into it.
+fn lowercase_keywords(sql: &str) -> Vec<(usize, String)> {
+    let bytes = sql.as_bytes();
+    let (mut found, mut i, mut prev) = (Vec::new(), 0, String::new());
+    while i < bytes.len() {
+        let c = bytes[i];
+        if sql[i..].starts_with("--") {
+            i = sql[i..].find('\n').map_or(bytes.len(), |n| i + n);
+        } else if c == b'\'' || c == b'"' {
+            i = sql[i + 1..].find(c as char).map_or(bytes.len(), |n| i + n + 2);
+        } else if c == b'{' {
+            // A format!() placeholder like {MACHINE}.
+            i = sql[i..].find('}').map_or(bytes.len(), |n| i + n + 1);
+        } else if c.is_ascii_alphabetic() || c == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let word = &sql[start..i];
+            let member = start > 0 && bytes[start - 1] == b'.';
+            let called = sql[i..].trim_start().starts_with('(');
+            let lower = word.to_ascii_lowercase();
+            let is_keyword = match AFTER.iter().filter(|(w, _)| *w == lower).map(|(_, p)| *p).collect::<Vec<_>>() {
+                after if !after.is_empty() => after.contains(&prev.as_str()),
+                _ => KEYWORDS.contains(&lower.as_str()) || (called && FUNCTIONS.contains(&lower.as_str())),
+            };
+            if is_keyword && !member && word != word.to_ascii_uppercase() {
+                found.push((start, word.to_owned()));
+            }
+            prev = lower;
+        } else {
+            i += 1;
+        }
+    }
+    found
+}
+
+/// The SQL string literals in Rust source: `(offset of the body, body)`.
+fn rust_sql(src: &str) -> Vec<(usize, String)> {
+    let bytes = src.as_bytes();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'/' if src[i..].starts_with("//") => i = src[i..].find('\n').map_or(bytes.len(), |n| i + n),
+            b'\'' => {
+                // A char literal ('"', '\\'); lifetimes ('a) have no closing quote nearby.
+                let close = src[i + 1..].char_indices().take(4).find(|(_, c)| *c == '\'').map(|(n, _)| n);
+                i += close.map_or(1, |n| n + 2);
+            }
+            b'"' => {
+                let start = i + 1;
+                let mut j = start;
+                while j < bytes.len() && bytes[j] != b'"' {
+                    j += if bytes[j] == b'\\' { 2 } else { 1 };
+                }
+                let body = &src[start..j.min(bytes.len())];
+                let first = body.split_whitespace().next().unwrap_or_default();
+                if STATEMENTS.contains(&first.to_ascii_lowercase().as_str())
+                    && (first == first.to_ascii_lowercase() || first == first.to_ascii_uppercase())
+                {
+                    out.push((start, body.to_owned()));
+                }
+                i = j + 1;
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+fn line_of(src: &str, offset: usize) -> usize {
+    src[..offset].matches('\n').count() + 1
+}
+
+#[test]
+fn sql_keywords_are_uppercase() {
+    let root = root();
+    let mut problems = Vec::new();
+    let mut sql_files = Vec::new();
+    files(&root.join("migrations"), "sql", &mut sql_files);
+    for path in sql_files {
+        let src = std::fs::read_to_string(&path).expect("read");
+        for (at, word) in lowercase_keywords(&src) {
+            problems.push(format!("{}:{}: {word}", path.display(), line_of(&src, at)));
+        }
+    }
+    let mut rust_files = Vec::new();
+    files(&root.join("crates"), "rs", &mut rust_files);
+    // This file holds the keyword lists and lowercase examples on purpose.
+    for path in rust_files.into_iter().filter(|p| !p.ends_with("store/tests/sql_style.rs")) {
+        let src = std::fs::read_to_string(&path).expect("read");
+        for (start, body) in rust_sql(&src) {
+            for (at, word) in lowercase_keywords(&body) {
+                problems.push(format!("{}:{}: {word}", path.display(), line_of(&src, start + at)));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "lowercase SQL keywords:\n{}", problems.join("\n"));
+}
+
+#[test]
+fn the_checker_catches_and_spares() {
+    let words = |s: &str| lowercase_keywords(s).into_iter().map(|(_, w)| w).collect::<Vec<_>>();
+    assert_eq!(words("SELECT id from users where id > 20"), ["from", "where"]);
+    assert_eq!(words("SELECT COUNT(*) FROM t -- order by in a comment"), Vec::<String>::new());
+    assert_eq!(words("SELECT 'and or' FROM t WHERE excluded.set = 1"), Vec::<String>::new(), "quotes, members");
+    assert_eq!(words("CREATE TABLE s (key TEXT PRIMARY key)"), ["key"], "the column `key` is fine");
+    assert_eq!(words("SELECT count(*), max FROM t"), ["count"], "a column called max isn't a call");
+    assert_eq!(rust_sql(r#"query("select 1") ; msg("Delete the file")"#).len(), 1);
+}

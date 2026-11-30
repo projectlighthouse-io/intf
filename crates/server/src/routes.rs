@@ -139,9 +139,11 @@ pub fn build(app: App) -> Result<Routes, AppError> {
     r.layer(sessions);
     // Every POST/PUT/PATCH/DELETE needs the token Inertia sends from the XSRF-TOKEN cookie.
     r.layer(csrf::layer::<session::Session>().secure(secure));
+    r.layer(MapRequestLayer::new(crate::shared::slot));
     r.layer(pages(&app)?);
     r.layer(auth_layer(&app)?);
     r.layer(teams::layer(access::teams(&app.db), teams::auth_user(|u: &User| u.id)));
+    r.layer(crate::shared::FillLayer(app.clone()));
 
     register(&mut r);
     social_routes(&mut r, &app.cfg.socialite)?;
@@ -170,7 +172,8 @@ fn pages(app: &App) -> Result<inertia::InertiaLayer, AppError> {
         .root_template(&template.to_string_lossy())
         .pages_dir(&root.join("resources/js/pages").to_string_lossy())
         .version(&version)
-        .head(move || vite.tags()))
+        .head(move || vite.tags())
+        .share(crate::shared::read))
 }
 
 /// `GET /auth/{provider}` and its callback, for each provider in `[socialite]`. None

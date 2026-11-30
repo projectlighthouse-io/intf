@@ -18,6 +18,7 @@ pub mod requests;
 pub mod routes;
 pub mod secrets;
 pub mod serve;
+pub mod shared;
 pub mod social;
 pub mod state;
 pub mod telemetry;

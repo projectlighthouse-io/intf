@@ -180,6 +180,13 @@ impl TestApp {
         self.send("GET", path, None, true).await
     }
 
+    /// An Inertia partial reload asking only for `only` (comma-separated prop names).
+    pub async fn visit_partial(&self, path: &str, component: &str, only: &str) -> Res {
+        let extra =
+            [("x-inertia-partial-data", only.to_owned()), ("x-inertia-partial-component", component.to_owned())];
+        self.send_with("GET", path, None, true, &extra).await
+    }
+
     /// An Inertia form post with JSON, CSRF token included.
     pub async fn post(&self, path: &str, json: serde_json::Value) -> Res {
         self.send("POST", path, Some(json), true).await
@@ -201,6 +208,17 @@ impl TestApp {
     }
 
     async fn send(&self, method: &str, path: &str, json: Option<serde_json::Value>, inertia: bool) -> Res {
+        self.send_with(method, path, json, inertia, &[]).await
+    }
+
+    async fn send_with(
+        &self,
+        method: &str,
+        path: &str,
+        json: Option<serde_json::Value>,
+        inertia: bool,
+        extra: &[(&str, String)],
+    ) -> Res {
         // A first GET gets the XSRF-TOKEN cookie, as a page load would.
         if method != "GET" && self.cookie("XSRF-TOKEN").is_none() {
             Box::pin(self.send("GET", "/up", None, false)).await;
@@ -213,6 +231,9 @@ impl TestApp {
         }
         if let Some(token) = jar.get("XSRF-TOKEN") {
             req = req.header("x-xsrf-token", token);
+        }
+        for (name, value) in extra {
+            req = req.header(*name, value);
         }
         if inertia {
             req = req.header("x-inertia", "true").header("x-inertia-version", &self.version);

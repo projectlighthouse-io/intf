@@ -32,7 +32,7 @@ impl Host {
     /// The host `driver` names, allowing terminals for `terminal_users`.
     pub fn new(driver: DriverName, terminal_users: Vec<String>) -> Self {
         let mode = match driver {
-            DriverName::Linux => Mode::System,
+            DriverName::Linux | DriverName::MacOs => Mode::System,
             DriverName::Fake => Mode::Fake,
         };
         Self { wg: Driver::new(driver), mode, terminal_users }

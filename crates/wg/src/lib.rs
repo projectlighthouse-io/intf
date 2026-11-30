@@ -1,11 +1,12 @@
 //! The WireGuard seam. The agent codes to [`WireGuard`] and gets a [`Driver`] from its
-//! config: `linux` drives the kernel module with `ip` and `wg`; `fake` keeps state in
-//! memory (tests, never production).
+//! config: `linux` drives the kernel module with `ip` and `wg`; `macos` runs
+//! `wireguard-go`; `fake` keeps state in memory (tests, never production).
 
 mod driver;
 pub mod fake;
 mod keys;
 pub mod linux;
+pub mod macos;
 
 use std::future::Future;
 

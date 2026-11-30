@@ -39,6 +39,13 @@ fi
 
 if [ "$OS" = linux ]; then
   command -v wg >/dev/null 2>&1 || { echo "install WireGuard tools first: apt install wireguard-tools" >&2; exit 1; }
+  export INTF_DRIVER=linux
+else
+  PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+  for tool in wg wireguard-go; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "install WireGuard first: brew install wireguard-go wireguard-tools" >&2; exit 1; }
+  done
+  export INTF_DRIVER=macos
 fi
 
 echo "Downloading the agent ($OS/$ARCH)…"
@@ -60,6 +67,7 @@ Wants=network-online.target
 
 [Service]
 ExecStart=/usr/local/bin/intf-agent run
+Environment=INTF_DRIVER=linux
 Environment=INTF_TERMINAL_USERS=${INTF_TERMINAL_USERS:-}
 Restart=always
 RestartSec=5
@@ -70,6 +78,28 @@ UNIT
   systemctl daemon-reload
   systemctl enable --now intf-agent
   echo "Done: the agent runs as the intf-agent service."
+elif [ "$OS" = macos ]; then
+  PLIST=/Library/LaunchDaemons/dev.intf.agent.plist
+  cat > "$PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.intf.agent</string>
+  <key>ProgramArguments</key><array><string>/usr/local/bin/intf-agent</string><string>run</string></array>
+  <key>EnvironmentVariables</key><dict>
+    <key>INTF_DRIVER</key><string>macos</string>
+    <key>INTF_TERMINAL_USERS</key><string>${INTF_TERMINAL_USERS:-}</string>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+</dict>
+</plist>
+PLIST
+  launchctl bootout system "$PLIST" 2>/dev/null || true
+  launchctl bootstrap system "$PLIST"
+  echo "Done: the agent runs as the dev.intf.agent launch daemon."
 else
   echo "Joined. Start it with: sudo /usr/local/bin/intf-agent run"
 fi

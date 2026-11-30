@@ -16,7 +16,7 @@ struct Cli {
     /// Where the agent keeps its key and credential.
     #[arg(long, env = "INTF_STATE_DIR", default_value = "/var/lib/intf")]
     state_dir: PathBuf,
-    /// What the agent acts on: `linux`, or `fake` (touches nothing; never in production).
+    /// What the agent acts on: `linux`, `macos`, or `fake` (touches nothing; never in production).
     #[arg(long, env = "INTF_DRIVER", default_value = "linux")]
     driver: String,
     /// Unix users the web terminal may run as, e.g. `sam,root`. Empty: terminals off.

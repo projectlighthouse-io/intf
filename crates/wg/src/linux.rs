@@ -75,7 +75,7 @@ impl<R: Run> Linux<R> {
 }
 
 /// The `wg syncconf` input: `[Interface]` and one `[Peer]` per peer.
-fn wg_config(key: &PrivateKey, config: &proto::Config) -> String {
+pub(crate) fn wg_config(key: &PrivateKey, config: &proto::Config) -> String {
     let mut out = format!("[Interface]\nPrivateKey = {}\nListenPort = {}\n", key.to_base64(), config.listen_port);
     for p in &config.peers {
         // Writing to a String cannot fail.
@@ -126,7 +126,7 @@ impl<R: Run> WireGuard for Linux<R> {
 
 /// `wg show <if> dump`: one interface line, then per peer: public key, preshared key,
 /// endpoint, allowed IPs, latest handshake (unix, 0 = never), rx, tx, keepalive.
-fn parse_dump(dump: &str) -> Result<Vec<proto::PeerStatus>, Error> {
+pub(crate) fn parse_dump(dump: &str) -> Result<Vec<proto::PeerStatus>, Error> {
     dump.lines()
         .skip(1)
         .filter(|l| !l.trim().is_empty())

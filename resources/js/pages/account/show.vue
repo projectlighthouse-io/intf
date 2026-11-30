@@ -4,6 +4,7 @@
  * settings tab of the pool you came from, so `pool` is the last pool visited.
  */
 import { router, useForm } from '@inertiajs/vue3'
+import { computed } from 'vue'
 import SettingsLayout from '../../layouts/SettingsLayout.vue'
 import Button from '../../components/Button.vue'
 import CopyField from '../../components/CopyField.vue'
@@ -29,9 +30,17 @@ const props = defineProps<{
 
 const form = useForm({ name: props.profile.name, email: props.profile.email })
 const opts = { preserveScroll: true }
+const emailChanged = computed(() => form.email.trim() !== props.profile.email)
 
 function save() {
-  form.patch('/account', opts)
+  form.patch('/account', {
+    ...opts,
+    // A new email waits for its link, so the server still sends the old one: start over from it.
+    onSuccess: () => {
+      form.defaults({ name: props.profile.name, email: props.profile.email })
+      form.reset()
+    },
+  })
 }
 
 function active(s: AccountSession): string {
@@ -48,21 +57,23 @@ function active(s: AccountSession): string {
     </Notice>
     <section class="card">
       <div class="card-head"><h1>Your account</h1></div>
-      <form class="grid" @submit.prevent="save">
-        <div>
-          <label for="acc-name">Name</label>
-          <input id="acc-name" v-model="form.name" autocomplete="name" />
-          <p v-if="form.errors.name" class="error">{{ form.errors.name }}</p>
+      <form class="profile" @submit.prevent="save">
+        <div class="grid">
+          <div>
+            <label for="acc-name">Name</label>
+            <input id="acc-name" v-model="form.name" autocomplete="name" />
+            <p v-if="form.errors.name" class="error">{{ form.errors.name }}</p>
+          </div>
+          <div>
+            <label for="acc-email">Email</label>
+            <input id="acc-email" v-model="form.email" type="email" autocomplete="email" />
+            <p v-if="form.errors.email" class="error">{{ form.errors.email }}</p>
+          </div>
         </div>
-        <div>
-          <label for="acc-email">Email</label>
-          <input id="acc-email" v-model="form.email" type="email" autocomplete="email" />
-          <p v-if="form.errors.email" class="error">{{ form.errors.email }}</p>
-        </div>
-        <div v-if="form.isDirty" class="save">
-          <span class="muted small">Changing your email sends a link to the new address first.</span>
-          <Button variant="ghost" size="md" @click="form.reset()">Discard</Button>
-          <Button type="submit" size="md" :loading="form.processing">Save</Button>
+        <!-- Always there, so nothing moves when a field changes. -->
+        <div class="save">
+          <span v-if="emailChanged" class="muted small">Changing your email sends a link to the new address first.</span>
+          <Button type="submit" size="md" :disabled="!form.isDirty" :loading="form.processing">Save</Button>
         </div>
       </form>
     </section>
@@ -177,8 +188,11 @@ h2 {
   letter-spacing: -0.02em;
 }
 
-.grid {
+.profile {
   padding: 24px;
+}
+
+.grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 16px;
@@ -215,15 +229,11 @@ input:focus {
 }
 
 .save {
-  grid-column: 1 / -1;
+  margin-top: 16px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-}
-
-.save span {
-  margin-right: auto;
+  gap: 12px;
 }
 
 .small {

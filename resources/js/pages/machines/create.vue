@@ -67,7 +67,8 @@ watch(
     const joined = a.steps.every((s) => s.status === 'done')
     if (failed || joined) {
       poll.stop()
-      router.visit(`${base.value}/join-attempts/${a.uuid}`)
+      // Replace: Back from the result must not land here and bounce forward again.
+      router.visit(`${base.value}/join-attempts/${a.uuid}`, { replace: true })
     }
   },
   { immediate: true },

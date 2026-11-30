@@ -181,3 +181,15 @@ async fn outsiders_get_404_and_members_cannot_manage() {
         .await;
     assert_eq!(res.status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn a_missing_pool_renders_the_error_page_as_a_404() {
+    let t = TestApp::new().await;
+    t.sam_with_team().await;
+    let res = t.visit("/pools/01a22b8d-6d12-7243-9dc0-ff849751188e").await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
+    let page = res.json();
+    assert_eq!(page["component"], "errors/show");
+    assert_eq!(page["props"]["status"], 404);
+    assert!(page["props"]["request_id"].is_null());
+}

@@ -152,6 +152,7 @@ pub fn build(app: App) -> Result<Routes, AppError> {
     r.layer(csrf::layer::<session::Session>().secure(secure));
     r.layer(MapRequestLayer::new(crate::shared::slot));
     r.layer(pages(&app)?);
+    r.layer(crate::error_pages::ErrorPagesLayer);
     r.layer(auth_layer(&app)?);
     r.layer(teams::layer(access::teams(&app.db), teams::auth_user(|u: &User| u.id)));
     r.layer(crate::shared::FillLayer(app.clone()));

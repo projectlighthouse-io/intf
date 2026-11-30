@@ -9,6 +9,7 @@ pub mod commands;
 pub mod config;
 pub mod database;
 pub mod error;
+pub mod error_pages;
 pub mod handlers;
 pub mod mailer;
 pub mod mesh;

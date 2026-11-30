@@ -463,11 +463,13 @@ async fn add_machine_page_runs_a_join_live() {
     assert!(next["props"]["attempt"].is_null());
     assert_ne!(next["props"]["name"], "droplet", "the form starts empty");
     assert_eq!(next["props"]["labels"], json!([]));
-    let labels: Vec<String> = sqlx::query_scalar(
-        "SELECT l.label FROM machine_labels l JOIN machines m ON m.id = l.machine_id WHERE m.name = 'droplet'",
-    )
-    .fetch_all(s.t.sqlite())
-    .await
+    let labels: Vec<String> = store::run!(&s.t.app.pool, |p| {
+        sqlx::query_scalar(
+            "SELECT l.label FROM machine_labels l JOIN machines m ON m.id = l.machine_id WHERE m.name = 'droplet'",
+        )
+        .fetch_all(p)
+        .await
+    })
     .expect("labels");
     assert_eq!(labels, ["cloud"]);
 
@@ -491,11 +493,13 @@ async fn draining_turns_ready_off_and_sends_agents_away() {
     assert_eq!(s.t.get("/health/ready").await.status, route::http::StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(s.t.get("/health/live").await.status, route::http::StatusCode::OK, "still alive");
     eventually("the agent was closed for the restart", async || {
-        sqlx::query_scalar::<_, String>(
-            "SELECT disconnect_reason FROM agent_connections WHERE disconnect_reason IS NOT NULL",
-        )
-        .fetch_all(s.t.sqlite())
-        .await
+        store::run!(&s.t.app.pool, |p| {
+            sqlx::query_scalar::<_, String>(
+                "SELECT disconnect_reason FROM agent_connections WHERE disconnect_reason IS NOT NULL",
+            )
+            .fetch_all(p)
+            .await
+        })
         .expect("rows")
         .iter()
         .any(|r| r == "server_restart")

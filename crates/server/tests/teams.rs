@@ -18,7 +18,9 @@ async fn a_new_account_has_no_team_and_is_asked_to_create_one() {
     assert_eq!(res.location(), Some("/"));
     assert_eq!(t.visit("/").await.location(), Some("/pools/create"), "a current team now, without pools");
 
-    let range: String = sqlx::query_scalar("SELECT mesh_range FROM teams").fetch_one(t.sqlite()).await.expect("team");
+    let range: String =
+        store::run!(&t.app.pool, |p| sqlx::query_scalar("SELECT mesh_range FROM teams").fetch_one(p).await)
+            .expect("team");
     assert_eq!(range, "10.80.0.0/16");
 }
 

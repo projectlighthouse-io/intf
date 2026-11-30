@@ -28,13 +28,13 @@ test:
 
 check: fmt-check lint test
 
-# The store suite again, on Postgres (one fresh database per test, named intf_t_…; old ones
+# The store and server suites again, on Postgres (one fresh database per test, named intf_t_…; old ones
 # are dropped first). Local Postgres 18: see .tinker/progress.md, or any server you can reach.
 PG_TEST_URL ?= postgres://intf@127.0.0.1:5432/intf_test
 PSQL ?= $(shell command -v psql || echo /opt/homebrew/opt/libpq/bin/psql)
 test-pg:
 	@$(PSQL) "$(PG_TEST_URL)" -tAc "SELECT 'DROP DATABASE ' || datname || ';' FROM pg_database WHERE datname LIKE 'intf_t_%'" | $(PSQL) "$(PG_TEST_URL)" -q
-	TEST_DATABASE_URL=$(PG_TEST_URL) $(CARGO) test -p store
+	TEST_DATABASE_URL=$(PG_TEST_URL) $(CARGO) test -p store -p server
 
 migrate:
 	$(CARGO) run --bin intf -- migrate

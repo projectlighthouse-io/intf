@@ -86,7 +86,10 @@ impl UserStore {
     /// The user with this address, ignoring case.
     pub async fn by_email(&self, email: &str) -> Result<Option<User>, sqlx::Error> {
         store::run!(&self.pool, |p| {
-            sqlx::query_as(&format!("SELECT {USER} FROM users WHERE email = $1")).bind(email).fetch_optional(p).await
+            sqlx::query_as(&format!("SELECT {USER} FROM users WHERE LOWER(email) = LOWER($1)"))
+                .bind(email)
+                .fetch_optional(p)
+                .await
         })
     }
 

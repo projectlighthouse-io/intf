@@ -53,6 +53,18 @@ pub fn config() -> Config {
     }
 }
 
+/// `TEST_DATABASE_URL=postgres://…` runs the server tests on Postgres: a fresh database
+/// named `intf_t_…` per test (`make test-pg` drops old ones). Otherwise in-memory SQLite.
+async fn postgres_database() -> Option<String> {
+    let url = std::env::var("TEST_DATABASE_URL").ok().filter(|u| u.starts_with("postgres"))?;
+    let admin = sqlx::PgPool::connect(&url).await.expect("admin connect");
+    let name = format!("intf_t_{}", uuid::Uuid::now_v7().simple());
+    sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.expect("a fresh database");
+    admin.close().await;
+    let base = url.rsplit_once('/').map_or(url.as_str(), |(b, _)| b).to_owned();
+    Some(format!("{base}/{name}"))
+}
+
 /// The app under test.
 pub struct TestApp {
     /// The asset version Inertia visits must carry, as the browser client does.
@@ -103,15 +115,6 @@ pub fn path_of(link: &str) -> String {
 pub const PASSWORD: &str = "correct horse battery";
 
 impl TestApp {
-    /// The test database, for raw queries. Server tests run on SQLite; the store's own
-    /// suite covers Postgres.
-    pub fn sqlite(&self) -> &sqlx::SqlitePool {
-        match &self.app.pool {
-            store::Pool::Sqlite(p) => p,
-            store::Pool::Postgres(_) => panic!("server tests run on SQLite"),
-        }
-    }
-
     /// Sam, signed in, with a team "Sam's lab" as the current team.
     pub async fn sam_with_team(&self) {
         self.register_sam().await;
@@ -146,6 +149,10 @@ impl TestApp {
     pub async fn with(change: impl FnOnce(&mut Config)) -> Self {
         let mut cfg = config();
         change(&mut cfg);
+        if let Some(url) = postgres_database().await {
+            cfg.database.url = url;
+            cfg.database.pool.max_connections = 5;
+        }
         let db = database::connect(&cfg.database).await.expect("db");
         database::migrate(&db).await.expect("migrate");
         let mut app = App::new(cfg, db).expect("app");

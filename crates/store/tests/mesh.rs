@@ -23,6 +23,9 @@ async fn links_upsert_by_pair() {
     let links = db.store.links(p.id).await.expect("links");
     assert_eq!(links.len(), 1);
     assert_eq!((links[0].machine_a_id, links[0].rx_bytes, links[0].latency_ms), (a.id, Bytes(10), Some(Millis(3.5))));
+
+    db.store.remove_machine(b.id, NOW).await.expect("remove");
+    assert!(db.store.links(p.id).await.expect("links").is_empty(), "a removed machine's links go with it");
 }
 
 #[tokio::test]

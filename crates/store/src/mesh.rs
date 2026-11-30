@@ -67,11 +67,18 @@ impl MeshLinkStore for SqliteStore {
     }
 
     async fn links(&self, pool: PoolId) -> StoreResult<Vec<MeshLink>> {
-        sqlx::query_as(&format!("select {LINK} from mesh_links where pool_id = ? order by machine_a_id, machine_b_id"))
-            .bind(pool)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db)
+        // A removed machine's links go with it.
+        sqlx::query_as(&format!(
+            "SELECT {LINK} FROM mesh_links \
+             WHERE pool_id = ? \
+               AND machine_a_id IN (SELECT id FROM machines WHERE removed_at IS NULL) \
+               AND machine_b_id IN (SELECT id FROM machines WHERE removed_at IS NULL) \
+             ORDER BY machine_a_id, machine_b_id"
+        ))
+        .bind(pool)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)
     }
 }
 

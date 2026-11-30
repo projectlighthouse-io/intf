@@ -1,0 +1,23 @@
+[package]
+name = "server"
+description = "intf control plane: HTTP, agent endpoint, jobs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "intf"
+path = "src/main.rs"
+
+[dependencies]
+command = { workspace = true }
+db = { workspace = true, features = ["sqlite", "configured"] }
+route = { workspace = true, features = ["server", "command"] }
+
+clap = { workspace = true }
+serde = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

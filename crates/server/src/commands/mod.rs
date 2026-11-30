@@ -3,15 +3,33 @@
 use command::Commands;
 use route::Routes;
 
-use crate::state::App;
+use crate::{error::AppError, state::App};
 
 /// Every command the binary runs. `serve` runs when none is given.
 pub fn register(routes: &Routes) -> Commands<App> {
     Commands::new()
-        .default("serve", route::command::serve(routes))
+        .default("serve", serve(routes.clone()))
         .add("route:list", route::command::list(routes))
         .add("config:show", crate::config::show)
         .add("migrate", migrate)
+}
+
+/// Arguments for `serve`. The address comes from `server.addr`.
+#[derive(clap::Args)]
+pub struct ServeArgs {}
+
+/// `serve`: listen on `server.addr` and serve the routes until the process stops.
+fn serve(routes: Routes) -> impl AsyncFnOnce(&App, ServeArgs) -> Result<(), AppError> {
+    async move |app: &App, _: ServeArgs| {
+        let addr = app.cfg.server.addr;
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .map_err(|e| AppError::Config(format!("server.addr {addr}: {e}")))?;
+        tracing::info!(%addr, "listening");
+        route::serve(listener, routes)
+            .await
+            .map_err(|e| AppError::Config(format!("serve: {e}")))
+    }
 }
 
 /// Arguments for `migrate`.
@@ -19,7 +37,7 @@ pub fn register(routes: &Routes) -> Commands<App> {
 pub struct MigrateArgs {}
 
 /// `migrate`: run pending migrations.
-pub async fn migrate(app: &App, _: MigrateArgs) -> Result<(), crate::error::AppError> {
+pub async fn migrate(app: &App, _: MigrateArgs) -> Result<(), AppError> {
     crate::database::migrate(&app.db).await?;
     tracing::info!("migrations up to date");
     Ok(())

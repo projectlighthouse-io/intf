@@ -2,7 +2,6 @@
 
 use std::process::ExitCode;
 
-use route::Router;
 use server::{
     commands,
     config::{self, Config},
@@ -31,7 +30,7 @@ async fn run() -> Result<(), AppError> {
     let db = database::connect(&cfg.database).await?;
     let app = App::new(cfg, db);
 
-    let router = routes::register(Router::new()).build(app.clone())?;
+    let router = routes::build(app.clone())?;
     commands::register(&router).run(app, std::env::args()).await;
     Ok(())
 }

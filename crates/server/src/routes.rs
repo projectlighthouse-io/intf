@@ -1,11 +1,44 @@
-//! The route table.
+//! The route table and the layers around it.
 
-use route::Router;
+use std::convert::Infallible;
 
-use crate::{handlers, state::App};
+use route::{
+    BuildError, IntoResponse, Router, Routes,
+    http::{Request, StatusCode},
+};
+use tower::{ServiceBuilder, util::MapResponseLayer};
+
+use crate::{
+    handlers,
+    middleware::{self, TraceLayer},
+    state::App,
+};
 
 /// Every route in one place.
-pub fn register(mut r: Router<App>) -> Router<App> {
-    r.get("/health", handlers::health).name("health");
-    r
+pub fn register(r: &mut Router<App>) {
+    r.get("/up", handlers::up).name("up");
+}
+
+/// Build the routes with the request id, tracing and security-header layers. Unmatched
+/// paths get a 404 that goes through the same layers.
+pub fn build(app: App) -> Result<Routes, BuildError> {
+    let hsts = app.cfg.server.hsts;
+    let headers = MapResponseLayer::new(move |res| middleware::security_headers(res, hsts));
+
+    let mut r = Router::new();
+    // First layer added is the outermost: the span covers the header layer too.
+    r.layer(TraceLayer).layer(headers.clone());
+    register(&mut r);
+    // Router layers don't wrap the fallback, so it gets its own copy.
+    r.fallback(
+        ServiceBuilder::new()
+            .layer(TraceLayer)
+            .layer(headers)
+            .service_fn(not_found),
+    );
+    r.build(app)
+}
+
+async fn not_found(_: Request<route::Body>) -> Result<route::http::Response<route::Body>, Infallible> {
+    Ok((StatusCode::NOT_FOUND, "not found").into_response())
 }

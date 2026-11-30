@@ -240,10 +240,18 @@ impl Config {
             .map_err(|e| AppError::Config(format!("crypt.app_key: {e}")))
     }
 
-    /// Load and check the config in `dir`. Fails on missing env vars, unknown keys,
+    /// Load and check the config in `dir`, or the embedded copy when `dir` has none. Fails
+    /// on missing env vars, unknown keys,
     /// malformed values or an unusable `APP_KEY`, so a bad deploy stops at startup.
     pub fn load(dir: impl AsRef<Path>) -> Result<Loaded<Self>, AppError> {
-        let mut loaded = configured::load::<Self>(dir)?;
+        // A checkout reads config/ from disk (edit and restart); a deployed binary carries
+        // its own copy and needs nothing beside it. Env vars override either way.
+        let dir = dir.as_ref();
+        let mut loaded = if dir.join("default.toml").is_file() {
+            configured::load::<Self>(dir)?
+        } else {
+            configured::load_str::<Self>(crate::embedded::CONFIG)?
+        };
         let port = std::env::var("PORT").ok();
         let explicit = std::env::var_os("INTF_ADDR").is_some();
         loaded.value.server.addr = listen_addr(loaded.value.server.addr, port.as_deref(), explicit)?;

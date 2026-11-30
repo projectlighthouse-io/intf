@@ -1,6 +1,9 @@
 //! The route table and the layers around it.
 
-use route::{Router, Routes, http::StatusCode};
+use route::{
+    Router, Routes,
+    http::{Request, StatusCode},
+};
 use tower::{
     ServiceBuilder,
     util::{MapRequestLayer, MapResponseLayer},
@@ -151,14 +154,17 @@ pub fn build(app: App) -> Result<Routes, AppError> {
     page_layers(&mut missing, &app)?;
     missing.get("/{*path}", not_found).name("not-found");
     let missing = missing.build(app.clone())?;
-    let files = tower_http::services::ServeDir::new(app.cfg.server.root.join("public")).fallback(missing);
-    let boxed = |res: route::http::Response<_>| {
-        use http_body_util::BodyExt;
-        res.map(|b: tower_http::services::fs::ServeFileSystemResponseBody| b.map_err(Into::into).boxed_unsync())
-    };
-    r.fallback(
-        ServiceBuilder::new().layer(client_ip).layer(TraceLayer).layer(headers).map_response(boxed).service(files),
+    // Embedded files first (a deployed binary), then public/ on disk (a dev checkout).
+    let disk: DiskFiles = tower::util::BoxCloneSyncService::new(
+        ServiceBuilder::new()
+            .map_response(|res: route::http::Response<tower_http::services::fs::ServeFileSystemResponseBody>| {
+                use http_body_util::BodyExt;
+                res.map(|b| b.map_err(Into::into).boxed_unsync())
+            })
+            .service(tower_http::services::ServeDir::new(app.cfg.server.root.join("public")).fallback(missing)),
     );
+    let files = tower::service_fn(move |req: Request<route::Body>| serve_file(disk.clone(), req));
+    r.fallback(ServiceBuilder::new().layer(client_ip).layer(TraceLayer).layer(headers).service(files));
     Ok(r.build(app)?)
 }
 
@@ -186,16 +192,64 @@ fn page_layers(r: &mut Router<App>, app: &App) -> Result<(), AppError> {
 /// open pages reload after a deploy.
 fn pages(app: &App) -> Result<inertia::InertiaLayer, AppError> {
     let root = &app.cfg.server.root;
-    let vite = vite::Vite::load(root.join("public"), &["resources/js/app.ts"])
-        .map_err(|e| AppError::Config(format!("vite: {e}")))?;
+    let entries = ["resources/js/app.ts"];
+    // The build the binary carries; else whatever is on disk (a checkout without one yet).
+    let vite = match crate::embedded::manifest() {
+        Some(manifest) => vite::Vite::from_manifest(root.join("public"), Some(manifest), &entries),
+        None => vite::Vite::load(root.join("public"), &entries),
+    }
+    .map_err(|e| AppError::Config(format!("vite: {e}")))?;
     let version = vite.manifest_hash().to_owned();
-    let template = root.join("resources/views/app.html");
-    Ok(inertia::layer()
-        .root_template(&template.to_string_lossy())
-        .pages_dir(&root.join("resources/js/pages").to_string_lossy())
-        .version(&version)
-        .head(move || vite.tags())
-        .share(crate::shared::read))
+    let mut layer = inertia::layer().root_html(crate::embedded::ROOT_TEMPLATE);
+    // Debug builds check page names against the sources, when they're there.
+    let pages = root.join("resources/js/pages");
+    if pages.is_dir() {
+        layer = layer.pages_dir(&pages.to_string_lossy());
+    }
+    Ok(layer.version(&version).head(move || vite.tags()).share(crate::shared::read))
+}
+
+/// `public/` on disk, then the error page; boxed, which also keeps the compiler from
+/// tripping over the body's error type inside `serve_file`'s future.
+type DiskFiles = tower::util::BoxCloneSyncService<
+    Request<route::Body>,
+    route::http::Response<route::Body>,
+    std::convert::Infallible,
+>;
+
+/// An embedded file, else one from `disk`. The future is boxed as `Send` by hand: left to
+/// inference, the compiler can't prove it `Send` for every lifetime the router asks about.
+fn serve_file(
+    disk: DiskFiles,
+    req: Request<route::Body>,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<route::http::Response<route::Body>, std::convert::Infallible>> + Send>,
+> {
+    use tower::ServiceExt;
+    match embedded_file(&req) {
+        Some(res) => Box::pin(std::future::ready(Ok(res))),
+        None => Box::pin(disk.oneshot(req)),
+    }
+}
+
+/// A file the binary carries (see `build.rs`), for `GET`/`HEAD` of `/build/…` or `/agent/…`.
+fn embedded_file(req: &Request<route::Body>) -> Option<route::http::Response<route::Body>> {
+    use http_body_util::BodyExt;
+    if !matches!(*req.method(), route::http::Method::GET | route::http::Method::HEAD) {
+        return None;
+    }
+    let path = req.uri().path().trim_start_matches('/');
+    let bytes = crate::embedded::file(path)?;
+    // Hashed build assets never change; agents and the manifest do.
+    let cache = if path.starts_with("build/assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
+    let body = http_body_util::Full::new(hyper::body::Bytes::from_static(bytes))
+        .map_err(|never| match never {})
+        .boxed_unsync();
+    route::http::Response::builder()
+        .header(route::http::header::CONTENT_TYPE, crate::embedded::content_type(path))
+        .header(route::http::header::CACHE_CONTROL, cache)
+        .body(body)
+        .ok()
 }
 
 /// `GET /auth/{provider}` and its callback, for each provider in `[socialite]`. None

@@ -39,3 +39,21 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - SQLite stores for pools (non-overlapping network slices per team), machines (address
   allocation, presence, offline detection, facts), join tokens (spent atomically; revoked,
   expired and deleted-pool tokens refused with a reason), join attempts and the activity log.
+- Accounts: sign-up (open only for the first account unless `[accounts] registration_open`),
+  sign-in with "keep me signed in", sign-out, email verification, forgotten-password reset
+  (optionally signing out everywhere else), name and email changes, password changes, and a
+  list of signed-in browsers that can be signed out.
+- Sudo mode: changing the email, two-factor, passkeys, API tokens or signed-in sessions asks
+  for the password (or a passkey) again within 15 minutes.
+- Two-factor sign-in with an authenticator app, one-time backup codes and "trust this browser".
+- Passkeys: passwordless sign-in, a passkey as the second factor, and adding, renaming and
+  removing passkeys.
+- Sign-in with GitHub or Google, off unless configured; only verified emails link to accounts,
+  and two-factor still applies.
+- Teams: create one, pick one, switch between them. There are no personal teams.
+- API tokens with scopes, shown once and stored only as a hash.
+- Account actions (sign-in, password, two-factor, passkeys, tokens, team created) are written to
+  the current team's activity log.
+- Sessions, CSRF protection and Inertia responses. One `server.secure_cookies` switch marks
+  every cookie `Secure`.
+- Toolkit layers (login throttling, the device list) see the real client IP behind a trusted proxy.

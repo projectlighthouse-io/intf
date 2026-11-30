@@ -222,10 +222,25 @@ pub async fn run(
         }
         tokio::select! {
             () = &mut stop => return Ok(()),
-            () = tokio::time::sleep(backoff) => {}
+            () = tokio::time::sleep(jitter(backoff)) => {}
         }
         backoff = (backoff * 2).min(MAX_BACKOFF);
     }
+}
+
+/// A WebSocket ping this often keeps proxies with a 60 s idle timeout (App Platform,
+/// Caddy, load balancers) from cutting the connection, and proves the server is there.
+const PING_EVERY: Duration = Duration::from_secs(20);
+
+/// Nothing from the server for this long: the connection is dead even if TCP hasn't noticed.
+const SILENCE: Duration = Duration::from_secs(60);
+
+/// `wait` shortened by up to half, so agents that lost the same server don't all come back
+/// in the same instant.
+fn jitter(wait: Duration) -> Duration {
+    // ponytail: clock nanos as the random source; spreading reconnects needs nothing better.
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    wait.mul_f64(1.0 - f64::from(nanos % 1000) / 2000.0)
 }
 
 /// One connection, until it drops.
@@ -256,8 +271,16 @@ async fn session(
     let (out, mut outbox) = mpsc::channel::<proto::AgentMessage>(64);
     let mut terminals: HashMap<uuid::Uuid, terminal::Handle> = HashMap::new();
     let mut beat = tokio::time::interval(heartbeat);
+    let mut ping = tokio::time::interval(PING_EVERY);
+    let mut heard = tokio::time::Instant::now();
     loop {
         tokio::select! {
+            _ = ping.tick() => {
+                if heard.elapsed() > SILENCE {
+                    return Err(Error::Protocol(format!("nothing from the server for {} s", SILENCE.as_secs())));
+                }
+                socket.send(Message::Ping(Vec::new().into())).await?;
+            }
             _ = beat.tick() => {
                 let peers = host.wg.status().await.unwrap_or_else(|e| {
                     tracing::warn!(error = %e, "reading WireGuard status");
@@ -275,13 +298,15 @@ async fn session(
             }
             incoming = socket.next() => match incoming {
                 Some(Ok(Message::Text(text))) => {
+                    heard = tokio::time::Instant::now();
                     let msg = parse::<proto::ServerMessage>(&text)?;
                     if let Some(reason) = handle(msg, key, host, &out, &mut terminals).await? {
                         return Err(Error::Removed(reason));
                     }
                 }
                 Some(Ok(Message::Close(_))) | None => return Ok(()),
-                Some(Ok(_)) => {}
+                // Pongs (and anything else) prove the server is there.
+                Some(Ok(_)) => heard = tokio::time::Instant::now(),
                 Some(Err(e)) => return Err(e.into()),
             },
         }
@@ -363,6 +388,18 @@ mod tests {
         assert!(ws_url("http://panel.sam.dev", "/x").is_err(), "no plain http over a network");
         assert!(ws_url("http://127.0.0.1.evil.com", "/x").is_err());
         assert!(ws_url("panel.sam.dev", "/x").is_err());
+    }
+}
+
+#[cfg(test)]
+mod jitter_tests {
+    #[test]
+    fn jitter_waits_between_half_and_all() {
+        let wait = std::time::Duration::from_secs(8);
+        for _ in 0..50 {
+            let j = super::jitter(wait);
+            assert!(j <= wait && j >= wait / 2, "{j:?}");
+        }
     }
 }
 

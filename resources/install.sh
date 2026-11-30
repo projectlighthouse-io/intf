@@ -1,6 +1,6 @@
 #!/bin/sh
 # intf agent installer, served by the panel at /install.sh.
-#   curl -fsSL https://panel.example/install.sh | sudo sh -s -- --join join_… --name pi-4
+#   curl -fsSL https://panel.example/install.sh | sudo sh -s -- --join join_... --name pi-4
 # Installs /usr/local/bin/intf-agent from this panel, joins the pool, and runs the agent
 # under systemd. Set INTF_TERMINAL_USERS (e.g. "sam") first to allow web terminals.
 set -eu
@@ -48,7 +48,7 @@ else
   export INTF_DRIVER=macos
 fi
 
-echo "Downloading the agent ($OS-$ARCH)…"
+echo "Downloading the agent ($OS-$ARCH)..."
 curl -fsSL "$SERVER/agent/$OS-$ARCH/intf-agent" -o /usr/local/bin/intf-agent.new
 WANT="$(curl -fsSL "$SERVER/agent/$OS-$ARCH/intf-agent.sha256")"
 if command -v sha256sum >/dev/null 2>&1; then
@@ -66,7 +66,7 @@ mv /usr/local/bin/intf-agent.new /usr/local/bin/intf-agent
 
 mkdir -p /var/lib/intf
 chmod 0700 /var/lib/intf
-echo "Joining as $NAME…"
+echo "Joining as $NAME..."
 # Exit 3: joined, but UDP to the hub is blocked here. Install the service anyway; the
 # machine comes online by itself once it's on a network that lets UDP through.
 JOINED=0

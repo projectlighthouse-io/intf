@@ -456,4 +456,6 @@ async fn add_machine_page_runs_a_join_live() {
 
     let script = s.t.get("/install.sh").await.text();
     assert!(script.starts_with("#!/bin/sh") && script.contains("SERVER=\"http://localhost:3000\""));
+    // macOS's sh (bash 3.2) under sudo reads a non-ASCII byte after `$NAME` as part of the name.
+    assert!(script.is_ascii(), "install.sh must be plain ASCII");
 }

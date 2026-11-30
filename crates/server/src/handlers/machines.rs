@@ -482,6 +482,19 @@ pub async fn ping(cx: Cx<App>, ip: ClientIp, access: MachineAccess, input: Valid
         .map_err(server_error)?;
     let id = cx.agents.expect_ping(PendingPing { run: run.id, pair: MachinePair::new(from.machine.id, m.id) });
     cx.agents.send(from.machine.id, proto::ServerMessage::Ping { id, target: m.mesh_ip.0, count: PING_COUNT });
+    // No answer in time (the agent dropped, or moved to another instance mid-deploy): the
+    // run ends with every packet lost instead of "running" forever.
+    let app = (*cx).clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(u64::from(PING_COUNT) + 5)).await;
+        if app.agents.take_ping(id).is_some() {
+            tracing::warn!(run = run.id.0, "ping got no answer from the agent");
+            let lost = vec![None; usize::from(PING_COUNT)];
+            if let Err(e) = domain::store::PingStore::finish_ping(&app.store, run.id, &lost).await {
+                tracing::error!(error = %e, "closing an unanswered ping");
+            }
+        }
+    });
     let event = domain::activity::NewActivity {
         team_id: pool.team_id,
         pool_id: Some(pool.id),

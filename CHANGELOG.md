@@ -31,3 +31,11 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Client IP resolution through `server.trusted_proxies` using `X-Forwarded-For`.
 - Relaxed rate limits in the development config so local work isn't locked out.
 - AGPL-3.0-only license.
+- Database schema: toolkit tables for accounts, sessions, two-factor, passkeys, social sign-in
+  and teams (emails compared case-insensitively), plus intf's own tables for pools, machines
+  (presence, facts, labels), join tokens and attempts, mesh links, metrics, agent connections,
+  pings, terminal sessions, activity and notifications. Foreign keys never cascade.
+- Domain types for every intf table, with checked values (slugs, WireGuard keys, networks).
+- SQLite stores for pools (non-overlapping network slices per team), machines (address
+  allocation, presence, offline detection, facts), join tokens (spent atomically; revoked,
+  expired and deleted-pool tokens refused with a reason), join attempts and the activity log.

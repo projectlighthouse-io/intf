@@ -18,10 +18,10 @@ import PingPopover, { type PingRun } from '../../components/PingPopover.vue'
 import RemoveMachineDialog from '../../components/RemoveMachineDialog.vue'
 import Sparkline from '../../components/Sparkline.vue'
 import StatusDot from '../../components/StatusDot.vue'
-import { ago, bytes, gb, percent, uptime } from '../../lib/format'
+import { ago, bytes, gb, orDash, percentOf, uptime } from '../../lib/format'
 import { kindNoun } from '../../lib/join'
 import { kindIcon, statusLabel, statusTone } from '../../lib/machines'
-import { useFeatures } from '../../lib/shared'
+import { useFeatures, useShared } from '../../lib/shared'
 import type { LogLine } from '../../types/join'
 import type { MachineDetail, PeerRow, Resources } from '../../types/models'
 
@@ -40,6 +40,7 @@ const props = defineProps<{
 }>()
 
 const features = useFeatures()
+const shared = useShared()
 const dialog = ref<Dialog | null>(props.open)
 const base = computed(() => `/pools/${props.pool.uuid}`)
 const url = computed(() => `${base.value}/machines/${props.machine.uuid}`)
@@ -79,13 +80,13 @@ function peerNote(p: PeerRow): string {
             <span class="status"><StatusDot :tone="statusTone(m.status)" />{{ statusLabel(m.status) }}</span>
           </div>
           <p class="muted">
-            {{ m.hardware }} · {{ gb(m.memory_total_bytes) }} GB<template v-if="m.location"> · {{ m.location }}</template> ·
+            {{ m.hardware }}<template v-if="m.memory_total_bytes !== null"> · {{ gb(m.memory_total_bytes) }} GB</template><template v-if="m.location"> · {{ m.location }}</template> ·
             <span class="mono addr">{{ m.mesh_ip }}</span><template v-if="m.uptime_seconds !== null"> · up {{ uptime(m.uptime_seconds) }}</template>
           </p>
         </div>
       </div>
       <div class="actions">
-        <Button variant="secondary" :href="`${url}/terminal`"><Icon name="terminal" :size="14" />Terminal</Button>
+        <Button v-if="shared.team?.can_open_terminals" variant="secondary" :href="`${url}/terminal`"><Icon name="terminal" :size="14" />Terminal</Button>
         <Button variant="secondary" :href="`${url}/ping`" in-place @click="dialog = 'ping'"><Icon name="ping" :size="14" />Ping</Button>
         <Button v-if="features.updates">Run updates</Button>
         <Button variant="secondary" square aria-label="More machine actions"><Icon name="more" /></Button>
@@ -102,22 +103,24 @@ function peerNote(p: PeerRow): string {
           <div class="resources">
             <div class="res">
               <div class="lbl">CPU</div>
-              <div class="big">{{ r.cpu.pct }}%</div>
+              <div class="big">{{ orDash(r.cpu.pct, '%') }}</div>
               <Sparkline :values="r.cpu.series" class="spark" />
-              <div class="note">{{ r.cpu.cores }} cores · load {{ r.cpu.load_1m.toFixed(2) }}</div>
+              <div class="note">{{ r.cpu.cores }} cores · load {{ r.cpu.load_1m === null ? '—' : r.cpu.load_1m.toFixed(2) }}</div>
             </div>
             <div class="res">
               <div class="lbl">Memory</div>
-              <div class="big">{{ gb(r.memory.used_bytes) }} <span class="unit">/ {{ gb(r.memory.total_bytes) }} GB</span></div>
+              <div class="big">{{ gb(r.memory.used_bytes) }} <span v-if="r.memory.total_bytes !== null" class="unit">/ {{ gb(r.memory.total_bytes) }} GB</span></div>
               <Sparkline :values="r.memory.series" class="spark" />
-              <div class="note">{{ percent(r.memory.used_bytes, r.memory.total_bytes) }}% · swap {{ Math.round(r.memory.swap_used_bytes / 1e6) }} MB</div>
+              <div class="note">
+                {{ orDash(percentOf(r.memory.used_bytes, r.memory.total_bytes), '%') }}<template v-if="r.memory.swap_used_bytes !== null"> · swap {{ Math.round(r.memory.swap_used_bytes / 1e6) }} MB</template>
+              </div>
             </div>
             <div class="res">
               <div class="lbl">Disk</div>
-              <div class="big">{{ gb(r.disk.used_bytes) }} <span class="unit">/ {{ gb(r.disk.total_bytes) }} GB</span></div>
-              <Meter :value="percent(r.disk.used_bytes, r.disk.total_bytes)" class="disk-bar" />
+              <div class="big">{{ gb(r.disk.used_bytes) }} <span v-if="r.disk.total_bytes !== null" class="unit">/ {{ gb(r.disk.total_bytes) }} GB</span></div>
+              <Meter :value="percentOf(r.disk.used_bytes, r.disk.total_bytes) ?? 0" class="disk-bar" />
               <div class="note">
-                <template v-if="r.disk.smart_ok !== null">SMART {{ r.disk.smart_ok ? 'OK' : 'warning' }} · </template>{{ percent(r.disk.used_bytes, r.disk.total_bytes) }}%
+                <template v-if="r.disk.smart_ok !== null">SMART {{ r.disk.smart_ok ? 'OK' : 'warning' }} · </template>{{ orDash(percentOf(r.disk.used_bytes, r.disk.total_bytes), '%') }}
               </div>
             </div>
             <div v-if="r.temperature" class="res">
@@ -275,6 +278,7 @@ h1 {
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }

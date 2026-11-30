@@ -142,6 +142,11 @@ impl TeamRole {
     pub fn manages_pools(self) -> bool {
         matches!(self, Self::Owner | Self::Admin)
     }
+
+    /// Open a terminal on a machine: owners and admins.
+    pub fn opens_terminals(self) -> bool {
+        self.manages_pools()
+    }
 }
 
 impl FromRequestParts<App> for ManagePool {

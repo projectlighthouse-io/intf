@@ -16,7 +16,7 @@ export const shared: SharedProps = {
   commit: '9f67167c',
   panel_host: 'panel.sam.dev',
   user: { uuid: '0193a6f0-0000-7000-8000-000000000001', name: 'Sam', email: 'sam@example.com', initials: 'SA' },
-  team: { uuid: '0193a6f0-0000-7000-8000-0000000000a1', name: 'Sam’s lab' },
+  team: { uuid: '0193a6f0-0000-7000-8000-0000000000a1', name: 'Sam’s lab', can_open_terminals: true },
   unread_notifications: 1,
   // The canvas shows later features too; the real phase 1 server sends these as false.
   features: { alerts: true, updates: true, apps: true },

@@ -54,7 +54,7 @@ pub async fn open(
     Query(q): Query<OpenQuery>,
 ) -> Result<Redirect> {
     // A shell on the machine: owners and admins only.
-    if !access.pool.role.manages_pools() {
+    if !access.pool.role.opens_terminals() {
         return Err(StatusCode::FORBIDDEN.into_response());
     }
     let who = Subject { ip: Some(ip.0), user: Some(user.id), ..Subject::default() };

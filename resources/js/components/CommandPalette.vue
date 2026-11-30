@@ -9,11 +9,13 @@ import Icon from './Icon.vue'
 import StatusDot from './StatusDot.vue'
 import type { IconName } from './icons'
 import type { PaletteMachine, SharedProps } from '../types/shared'
+import { useShared } from '../lib/shared'
 
 const props = defineProps<{ pool?: string }>()
 const emit = defineEmits<{ close: [] }>()
 
 const page = usePage<SharedProps>()
+const shared = useShared()
 const query = ref('')
 const active = ref(0)
 const input = ref<HTMLInputElement>()
@@ -51,10 +53,8 @@ const items = computed<Item[]>(() => {
   const top = q.value ? matches.value[0] : undefined
   if (top) {
     const url = machineUrl(top)
-    out.push(
-      { section: 'Actions', label: `Open terminal on ${top.name}`, href: `${url}/terminal`, icon: 'terminal' },
-      { section: 'Actions', label: `Edit ${top.name}`, href: `${url}/edit`, icon: 'edit' },
-    )
+    if (shared.value.team?.can_open_terminals) out.push({ section: 'Actions', label: `Open terminal on ${top.name}`, href: `${url}/terminal`, icon: 'terminal' })
+    out.push({ section: 'Actions', label: `Edit ${top.name}`, href: `${url}/edit`, icon: 'edit' })
     if (top.hub_name) out.push({ section: 'Actions', label: `Ping ${top.name} from ${top.hub_name}`, href: `${url}/ping`, icon: 'ping' })
     out.push(
       { section: 'Actions', label: `Restart agent on ${top.name}`, href: `${url}/agent/restart`, method: 'post', icon: 'rotate' },

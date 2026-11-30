@@ -65,6 +65,8 @@ struct SharedTeam {
     #[ts(type = "string")]
     uuid: teams::Uuid<teams::Team>,
     name: String,
+    /// Owners and admins may open terminals; the UI hides the way in from members.
+    can_open_terminals: bool,
 }
 
 /// A pool in the switcher.
@@ -187,7 +189,11 @@ async fn build(app: &App, parts: &mut route::http::request::Parts) -> Shared {
             let name = u.name.clone().unwrap_or_else(|| u.email.clone());
             SharedUser { uuid: u.uuid, initials: initials(&name), name, email: u.email }
         }),
-        team: current.map(|m| SharedTeam { uuid: m.team.uuid, name: m.team.name }),
+        team: current.map(|m| SharedTeam {
+            uuid: m.team.uuid,
+            name: m.team.name,
+            can_open_terminals: m.role.opens_terminals(),
+        }),
         unread_notifications: 0,
         features: Features { alerts: false, updates: false, apps: false },
         pools,

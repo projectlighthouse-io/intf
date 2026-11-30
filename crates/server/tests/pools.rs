@@ -155,6 +155,8 @@ async fn outsiders_get_404_and_members_cannot_manage() {
     t.sam_with_team().await;
     let uuid = t.create_pool(json!({ "name": "home" })).await;
     let pool = pool_id(&t, &uuid).await;
+    let owner = t.visit(&format!("/pools/{uuid}")).await.json();
+    assert_eq!(owner["props"]["team"]["can_open_terminals"], true);
 
     t.new_browser();
     t.post("/register", json!({ "name": "Eve", "email": "eve@example.com", "password": PASSWORD, "terms": true }))
@@ -186,6 +188,9 @@ async fn outsiders_get_404_and_members_cannot_manage() {
     t.post("/account/confirm-password", json!({ "password": PASSWORD })).await;
     let open = format!("/pools/{uuid}/machines/{}/terminal", m.uuid.0);
     assert_eq!(t.visit(&open).await.status, StatusCode::FORBIDDEN);
+    // …and no Terminal button to find out.
+    let page = t.visit(&format!("/pools/{uuid}/machines/{}", m.uuid.0)).await.json();
+    assert_ne!(page["props"]["team"]["can_open_terminals"], true);
 }
 
 #[tokio::test]

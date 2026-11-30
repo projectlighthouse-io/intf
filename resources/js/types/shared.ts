@@ -28,7 +28,11 @@ palette?: Array<PaletteMachine>, };
 /**
  * The current team.
  */
-export type SharedTeam = { uuid: string, name: string, };
+export type SharedTeam = { uuid: string, name: string, 
+/**
+ * Owners and admins may open terminals; the UI hides the way in from members.
+ */
+can_open_terminals: boolean, };
 
 /**
  * The signed-in user.

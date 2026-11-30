@@ -139,4 +139,8 @@ async fn attempts_track_steps_and_errors() {
     assert_eq!(machine_id, Some(m.id.0));
     assert!(steps_json.contains(r#""status":"failed""#));
     assert!(error_json.contains(r#""code":"timed_out""#));
+
+    let used = db.store.token_machines(p.id).await.expect("used by");
+    assert_eq!(used.len(), 1);
+    assert_eq!((used[0].0, used[0].1, used[0].3), (t.id, m.uuid, NOW));
 }

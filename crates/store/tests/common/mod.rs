@@ -6,7 +6,7 @@ use std::{str::FromStr, time::Duration};
 use domain::{
     ids::{TeamId, UserId},
     machines::{MachineKind, NewMachine},
-    pools::NewPool,
+    pools::{NewPool, PoolNetwork, PoolSettings},
     time::Timestamp,
     types::{Slug, WgPublicKey},
 };
@@ -79,12 +79,28 @@ pub async fn new_team(pool: &SqlitePool) -> TeamId {
         .expect("team")
 }
 
+pub fn settings(name: &str) -> PoolSettings {
+    PoolSettings {
+        name: name.into(),
+        slug: slug(name),
+        description: Some("lab".into()),
+        wg_port: domain::types::Port(51821),
+        keepalive_secs: domain::types::Secs(15),
+    }
+}
+
 pub fn slug(s: &str) -> Slug {
     s.parse().expect("slug")
 }
 
 pub fn new_pool(team: TeamId, name: &str) -> NewPool {
-    NewPool { team_id: team, name: name.into(), slug: slug(name), description: None, prefix_len: 24 }
+    NewPool {
+        team_id: team,
+        name: name.into(),
+        slug: slug(name),
+        description: None,
+        network: PoolNetwork::Next { prefix_len: 24 },
+    }
 }
 
 /// A distinct, valid WireGuard key per `n`.

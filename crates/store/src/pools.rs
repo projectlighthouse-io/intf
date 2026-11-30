@@ -1,10 +1,10 @@
 use domain::{
     ids::{MachineId, PoolId, PoolUuid, TeamId},
     ipam,
-    pools::{NewPool, Pool, PoolSummary},
+    pools::{NewPool, Pool, PoolNetwork, PoolSettings, PoolSummary},
     store::{PoolStore, StoreError, StoreResult},
     time::Timestamp,
-    types::{Cidr, Slug},
+    types::Cidr,
 };
 
 use crate::{SqliteStore, db, one_row, unique};
@@ -29,7 +29,15 @@ impl PoolStore for SqliteStore {
                 .await
                 .map_err(db)?;
         let taken: Vec<_> = taken.into_iter().map(|c| c.0).collect();
-        let slice = ipam::next_free_cidr(range.0, new.prefix_len, &taken).ok_or(StoreError::RangeFull)?;
+        let slice = match new.network {
+            PoolNetwork::Next { prefix_len } => {
+                ipam::next_free_cidr(range.0, prefix_len, &taken).ok_or(StoreError::RangeFull)?
+            }
+            PoolNetwork::Exactly(net) if taken.iter().any(|t| ipam::overlaps(*t, net.0)) => {
+                return Err(StoreError::Taken("mesh_cidr"));
+            }
+            PoolNetwork::Exactly(net) => net.0,
+        };
 
         let pool = sqlx::query_as::<_, Pool>(&format!(
             "insert into pools (uuid, team_id, name, slug, description, mesh_cidr, created_at) \
@@ -76,14 +84,28 @@ impl PoolStore for SqliteStore {
         .map_err(db)
     }
 
-    async fn rename_pool(&self, pool: PoolId, name: String, slug: Slug) -> StoreResult<()> {
-        let done = sqlx::query("update pools set name = ?, slug = ? where id = ? and deleted_at is null")
-            .bind(name)
-            .bind(slug)
-            .bind(pool)
-            .execute(&self.pool)
+    async fn find_pool(&self, uuid: PoolUuid) -> StoreResult<Option<Pool>> {
+        sqlx::query_as(&format!("select {POOL} from pools where uuid = ? and deleted_at is null"))
+            .bind(uuid)
+            .fetch_optional(&self.pool)
             .await
-            .map_err(|e| unique(e, &[("pools.slug", "slug")]))?;
+            .map_err(db)
+    }
+
+    async fn update_pool(&self, pool: PoolId, s: PoolSettings) -> StoreResult<()> {
+        let done = sqlx::query(
+            "update pools set name = ?, slug = ?, description = ?, wg_port = ?, keepalive_secs = ? \
+             where id = ? and deleted_at is null",
+        )
+        .bind(s.name)
+        .bind(s.slug)
+        .bind(s.description)
+        .bind(s.wg_port)
+        .bind(s.keepalive_secs)
+        .bind(pool)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| unique(e, &[("pools.slug", "slug")]))?;
         one_row(done.rows_affected())
     }
 
@@ -108,11 +130,11 @@ impl PoolStore for SqliteStore {
         tx.commit().await.map_err(db)
     }
 
-    async fn set_hub(&self, pool: PoolId, machine: MachineId) -> StoreResult<()> {
+    async fn set_hub(&self, pool: PoolId, machine: Option<MachineId>) -> StoreResult<()> {
         let done = sqlx::query(
             "update pools set hub_machine_id = ?1 \
              where id = ?2 and deleted_at is null \
-               and exists (select 1 from machines where id = ?1 and pool_id = ?2 and removed_at is null)",
+               and (?1 is null or exists (select 1 from machines where id = ?1 and pool_id = ?2 and removed_at is null))",
         )
         .bind(machine)
         .bind(pool)

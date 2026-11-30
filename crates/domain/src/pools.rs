@@ -64,6 +64,34 @@ pub struct NewPool {
     pub slug: Slug,
     /// Free text.
     pub description: Option<String>,
-    /// Size of the pool's slice, e.g. 24 for a /24 (254 machines).
-    pub prefix_len: u8,
+    /// Where its network comes from.
+    pub network: PoolNetwork,
+}
+
+/// How a new pool gets its network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PoolNetwork {
+    /// The first free slice of this size in the team's range, e.g. 24 for a /24.
+    Next {
+        /// Prefix length of the slice.
+        prefix_len: u8,
+    },
+    /// This network, if it overlaps no other live pool of the team. Check it with
+    /// [`crate::ipam::check_pool_network`] first.
+    Exactly(Cidr),
+}
+
+/// The editable settings of a pool.
+#[derive(Debug, Clone)]
+pub struct PoolSettings {
+    /// Display name.
+    pub name: String,
+    /// DNS label, unique among the team's live pools.
+    pub slug: Slug,
+    /// Free text.
+    pub description: Option<String>,
+    /// WireGuard listen port.
+    pub wg_port: Port,
+    /// WireGuard persistent keepalive.
+    pub keepalive_secs: Secs,
 }

@@ -1,9 +1,9 @@
 use domain::{
-    ids::{JoinAttemptId, JoinAttemptUuid, JoinTokenId, JoinTokenUuid, MachineId, PoolId},
+    ids::{JoinAttemptId, JoinAttemptUuid, JoinTokenId, JoinTokenUuid, MachineId, MachineUuid, PoolId},
     join::{JoinAttempt, JoinError, JoinErrorKind, JoinToken, JoinTokenKind, NewJoinToken, StepState},
     store::{JoinAttemptStore, JoinTokenStore, StoreResult},
     time::Timestamp,
-    types::{IpAddress, TokenHash},
+    types::{IpAddress, MachineName, TokenHash},
 };
 use sqlx::types::Json;
 
@@ -83,6 +83,25 @@ impl JoinTokenStore for SqliteStore {
             // Usable now but refused a moment ago: another agent took the last use.
             Some(t) => t.unusable(now).unwrap_or(JoinErrorKind::TokenUsedUp { max_uses: t.max_uses }),
         }))
+    }
+
+    async fn token_machines(
+        &self,
+        pool: PoolId,
+    ) -> StoreResult<Vec<(JoinTokenId, MachineUuid, MachineName, Timestamp)>> {
+        // The earliest attempt per token that got as far as a machine.
+        sqlx::query_as(
+            "select a.join_token_id, m.uuid, m.name, min(a.created_at) \
+             from join_attempts a \
+             join join_tokens t on t.id = a.join_token_id \
+             join machines m on m.id = a.machine_id \
+             where t.pool_id = ? \
+             group by a.join_token_id",
+        )
+        .bind(pool)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)
     }
 
     async fn revoke_join_token(&self, pool: PoolId, uuid: JoinTokenUuid, now: Timestamp) -> StoreResult<()> {

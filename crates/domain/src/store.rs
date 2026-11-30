@@ -8,12 +8,14 @@ use std::future::Future;
 
 use crate::{
     activity::{ActivityEvent, NewActivity},
-    ids::{ActivityEventId, JoinAttemptId, JoinTokenUuid, MachineId, MachineUuid, PoolId, PoolUuid, TeamId},
+    ids::{
+        ActivityEventId, JoinAttemptId, JoinTokenId, JoinTokenUuid, MachineId, MachineUuid, PoolId, PoolUuid, TeamId,
+    },
     join::{JoinAttempt, JoinError, JoinErrorKind, JoinToken, NewJoinToken, StepState},
     machines::{Machine, MachineFacts, MachineStatus, MachineWithPresence, NewMachine, PresenceUpdate},
-    pools::{NewPool, Pool, PoolSummary},
+    pools::{NewPool, Pool, PoolSettings, PoolSummary},
     time::Timestamp,
-    types::{Cidr, IpAddress, Slug, TokenHash},
+    types::{Cidr, IpAddress, MachineName, TokenHash},
 };
 
 /// Why a store call failed.
@@ -53,24 +55,29 @@ pub trait TeamStore {
 
 /// Pools.
 pub trait PoolStore {
-    /// Create a pool with the first free slice of the team's range. Atomic: two pools
-    /// created at once never get overlapping slices.
+    /// Create a pool with its network: the first free slice of the team's range, or one
+    /// picked (refused with `Taken("mesh_cidr")` if it overlaps a live pool). Atomic: two
+    /// pools created at once never get overlapping networks.
     fn create_pool(&self, new: NewPool, now: Timestamp) -> impl Future<Output = StoreResult<Pool>> + Send;
 
     /// A live pool of `team`.
     fn pool(&self, team: TeamId, uuid: PoolUuid) -> impl Future<Output = StoreResult<Pool>> + Send;
 
+    /// A live pool by its public id, whoever's it is. Only for resolving `{pool}` in a
+    /// path, after which the caller checks the user belongs to its team.
+    fn find_pool(&self, uuid: PoolUuid) -> impl Future<Output = StoreResult<Option<Pool>>> + Send;
+
     /// The team's live pools with machine counts, by name.
     fn pools(&self, team: TeamId) -> impl Future<Output = StoreResult<Vec<PoolSummary>>> + Send;
 
-    /// Rename a live pool.
-    fn rename_pool(&self, pool: PoolId, name: String, slug: Slug) -> impl Future<Output = StoreResult<()>> + Send;
+    /// Change a live pool's settings.
+    fn update_pool(&self, pool: PoolId, settings: PoolSettings) -> impl Future<Output = StoreResult<()>> + Send;
 
     /// Soft-delete a pool. Refused while it still has machines.
     fn delete_pool(&self, pool: PoolId, now: Timestamp) -> impl Future<Output = StoreResult<()>> + Send;
 
-    /// Make `machine` (which must be in the pool) the hub.
-    fn set_hub(&self, pool: PoolId, machine: MachineId) -> impl Future<Output = StoreResult<()>> + Send;
+    /// Make `machine` (which must be in the pool) the hub, or clear it with `None`.
+    fn set_hub(&self, pool: PoolId, machine: Option<MachineId>) -> impl Future<Output = StoreResult<()>> + Send;
 }
 
 /// Machines, their presence, facts and labels.
@@ -139,6 +146,12 @@ pub trait JoinTokenStore {
         hash: &TokenHash,
         now: Timestamp,
     ) -> impl Future<Output = StoreResult<Result<JoinToken, JoinErrorKind>>> + Send;
+
+    /// The first machine that joined with each of the pool's tokens, with when it joined.
+    fn token_machines(
+        &self,
+        pool: PoolId,
+    ) -> impl Future<Output = StoreResult<Vec<(JoinTokenId, MachineUuid, MachineName, Timestamp)>>> + Send;
 
     /// Revoke a token of `pool`. Revoking twice keeps the first time.
     fn revoke_join_token(

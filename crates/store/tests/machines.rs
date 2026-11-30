@@ -40,7 +40,7 @@ async fn name_and_key_are_unique() {
 async fn pool_full() {
     let db = memory().await;
     let mut new = new_pool(db.team, "tiny");
-    new.prefix_len = 30; // two hosts
+    new.network = domain::pools::PoolNetwork::Next { prefix_len: 30 }; // two hosts
     let p = db.store.create_pool(new, NOW).await.expect("pool");
     db.store.add_machine(new_machine(p.id, "a", 1), NOW).await.expect("a");
     db.store.add_machine(new_machine(p.id, "b", 2), NOW).await.expect("b");

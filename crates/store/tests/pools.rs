@@ -2,10 +2,11 @@
 
 mod common;
 
-use common::{NOW, memory, new_machine, new_pool, new_team, slug};
+use common::{NOW, memory, new_machine, new_pool, new_team, settings};
 use domain::{
     ids::PoolUuid,
     machines::MachineStatus,
+    pools::PoolNetwork,
     store::{MachineStore, PoolStore, StoreError, TeamStore},
 };
 
@@ -84,8 +85,10 @@ async fn rename_and_delete_rules() {
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     db.store.create_pool(new_pool(db.team, "cloud"), NOW).await.expect("cloud");
 
-    db.store.rename_pool(p.id, "Home lab".into(), slug("lab")).await.expect("rename");
-    assert!(matches!(db.store.rename_pool(p.id, "x".into(), slug("cloud")).await, Err(StoreError::Taken("slug"))));
+    db.store.update_pool(p.id, settings("lab")).await.expect("update");
+    let updated = db.store.pool(db.team, p.uuid).await.expect("pool");
+    assert_eq!((updated.slug.as_str(), updated.wg_port.0, updated.keepalive_secs.0), ("lab", 51821, 15));
+    assert!(matches!(db.store.update_pool(p.id, settings("cloud")).await, Err(StoreError::Taken("slug"))));
 
     let m = db.store.add_machine(new_machine(p.id, "pi", 1), NOW).await.expect("machine");
     assert!(matches!(db.store.delete_pool(p.id, NOW).await, Err(StoreError::InUse(_))));
@@ -101,10 +104,36 @@ async fn hub_must_be_a_machine_of_the_pool() {
     let cloud = db.store.create_pool(new_pool(db.team, "cloud"), NOW).await.expect("cloud");
     let droplet = db.store.add_machine(new_machine(cloud.id, "droplet", 1), NOW).await.expect("droplet");
 
-    assert!(matches!(db.store.set_hub(home.id, droplet.id).await, Err(StoreError::NotFound)));
-    db.store.set_hub(cloud.id, droplet.id).await.expect("hub");
+    assert!(matches!(db.store.set_hub(home.id, Some(droplet.id)).await, Err(StoreError::NotFound)));
+    db.store.set_hub(cloud.id, Some(droplet.id)).await.expect("hub");
     assert_eq!(db.store.pool(db.team, cloud.uuid).await.expect("pool").hub_machine_id, Some(droplet.id));
 
     db.store.remove_machine(droplet.id, NOW).await.expect("remove");
     assert_eq!(db.store.pool(db.team, cloud.uuid).await.expect("pool").hub_machine_id, None, "removal clears hub");
+}
+
+#[tokio::test]
+async fn a_picked_network_must_not_overlap() {
+    let db = memory().await;
+    let net = |s: &str| PoolNetwork::Exactly(s.parse().expect("cidr"));
+    let mut a = new_pool(db.team, "a");
+    a.network = net("192.168.50.0/24");
+    assert_eq!(db.store.create_pool(a, NOW).await.expect("a").mesh_cidr.to_string(), "192.168.50.0/24");
+
+    let mut b = new_pool(db.team, "b");
+    b.network = net("192.168.50.128/25");
+    assert!(matches!(db.store.create_pool(b, NOW).await, Err(StoreError::Taken("mesh_cidr"))));
+
+    let mut c = new_pool(new_team(&db.pool).await, "c");
+    c.network = net("192.168.50.0/24");
+    db.store.create_pool(c, NOW).await.expect("another team may use it");
+}
+
+#[tokio::test]
+async fn find_pool_ignores_deleted() {
+    let db = memory().await;
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
+    assert!(db.store.find_pool(p.uuid).await.expect("find").is_some());
+    db.store.delete_pool(p.id, NOW).await.expect("delete");
+    assert!(db.store.find_pool(p.uuid).await.expect("find").is_none());
 }

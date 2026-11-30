@@ -46,7 +46,7 @@ export const screens: Screen[] = [
     props: {
       status: { enabled: true, confirming: false, backup_codes_left: 8 },
       setup: null,
-      backup_codes: ['k3j9x2m7qa-p4w8n1v6zt', 'b7c2e9r4ty-h5u1i8o3pl'],
+      backup_codes: ['ipn9su59ik-6x3bz2k5ec', 'c5r5nrxmsb-gkrbdnh39b', 'nfeaikky9y-p4w8n1v6zt', 'b7c2e9r4ty-h5u1i8o3pl', 'k3j9x2m7qa-a8d2m4q7wz', 'q2w8e4r6ty-u1i3o5p7as', 'z9x7c5v3bn-m1k3j5h7gf', 'd4s6a8f2gh-j3k5l7p9oi', 'e5r7t9y1ui-o2p4a6s8df', 'g7h9j1k3lz-x5c7v9b1nm'],
       devices: [{ uuid: '0193a6f0-0000-7000-8000-000000000131', user_agent: 'Firefox on macOS', ip: '81.2.69.160', expires_at: 1_800_000_000, last_used_at: 1_796_000_000 }],
     },
   },

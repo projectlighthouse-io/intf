@@ -23,6 +23,8 @@ const shape = computed<IconShape>(() => icons[props.name])
     :fill="shape.fill ? 'currentColor' : 'none'"
     :stroke="shape.fill ? undefined : 'currentColor'"
     :stroke-width="shape.fill ? undefined : (stroke ?? shape.stroke)"
+    stroke-linecap="round"
+    stroke-linejoin="round"
     aria-hidden="true"
     v-html="shape.body"
   />

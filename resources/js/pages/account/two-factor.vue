@@ -1,12 +1,14 @@
 <script setup lang="ts">
 /** Two-factor settings: turn on (scan, confirm, save backup codes), new codes, turn off, trusted browsers. */
 import { Link, router, useForm } from '@inertiajs/vue3'
+import { ref } from 'vue'
 import AuthLayout from '../../layouts/AuthLayout.vue'
 import Button from '../../components/Button.vue'
 import CodeInput from '../../components/CodeInput.vue'
 import CopyField from '../../components/CopyField.vue'
 import Icon from '../../components/Icon.vue'
 import Notice from '../../components/Notice.vue'
+import { copyText } from '../../lib/clipboard'
 import { wordsAgo } from '../../lib/format'
 
 interface TrustedDevice {
@@ -27,6 +29,14 @@ defineProps<{
 const form = useForm({ code: '' })
 const opts = { preserveScroll: true }
 const iso = (unix: number) => new Date(unix * 1000).toISOString()
+
+const codesBox = ref<HTMLElement>()
+const copied = ref(false)
+async function copyCodes(codes: string[]) {
+  if (!(await copyText(codes.join('\n'), codesBox.value))) return
+  copied.value = true
+  setTimeout(() => (copied.value = false), 1200)
+}
 </script>
 
 <template>
@@ -37,7 +47,12 @@ const iso = (unix: number) => new Date(unix * 1000).toISOString()
 
     <Notice v-if="backup_codes" title="Save your backup codes" tone="warn" class="block">
       Each works once if you lose your phone. This is the only time they’re shown.
-      <CopyField :text="backup_codes.join('\n')" framed />
+      <ol ref="codesBox" class="codes mono">
+        <li v-for="c in backup_codes" :key="c">{{ c }}</li>
+      </ol>
+      <Button variant="secondary" size="md" class="copy-codes" @click="copyCodes(backup_codes)">
+        <Icon :name="copied ? 'checkSmall' : 'copy'" :size="14" />{{ copied ? 'Copied' : 'Copy all' }}
+      </Button>
     </Notice>
 
     <template v-if="status.enabled">
@@ -125,5 +140,27 @@ h3 {
   margin: 8px 0 0;
   font-size: 12px;
   color: var(--danger-text);
+}
+/* Ten codes as a list that wraps into columns; a code never breaks across lines. */
+.codes {
+  margin: 10px 0 0;
+  padding: 12px 14px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--white);
+  color: var(--ink);
+  font-size: 13px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 6px 24px;
+}
+
+.codes li {
+  white-space: nowrap;
+}
+
+.copy-codes {
+  margin-top: 10px;
 }
 </style>

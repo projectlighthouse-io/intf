@@ -8,7 +8,7 @@ withDefaults(defineProps<{ tone?: 'ok' | 'warn' | 'danger'; title: string }>(), 
 <template>
   <div class="notice" :class="tone" :role="tone === 'ok' ? 'status' : 'alert'">
     <Icon :name="tone === 'ok' ? 'check' : 'alert'" :size="16" class="icon" />
-    <span>
+    <span class="body">
       <span class="title">{{ title }}</span>
       <span v-if="$slots.default" class="detail"><slot /></span>
     </span>
@@ -48,6 +48,12 @@ withDefaults(defineProps<{ tone?: 'ok' | 'warn' | 'danger'; title: string }>(), 
 
 .danger .icon {
   color: var(--danger-text);
+}
+
+.body {
+  /* Long content (a code, a command) wraps or scrolls inside the box instead of widening it. */
+  flex: 1;
+  min-width: 0;
 }
 
 .title {

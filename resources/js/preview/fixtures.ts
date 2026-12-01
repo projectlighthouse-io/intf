@@ -297,6 +297,21 @@ export const piDetail = {
   ],
   open: null,
   history: dayHistory(),
+  logs: {
+    sources: [
+      { uuid: '0193a6f0-0000-7000-8000-000000000f11', kind: 'journald_unit' as const, target: 'nginx.service', dropped: 0, error: null },
+      { uuid: '0193a6f0-0000-7000-8000-000000000f12', kind: 'file' as const, target: '/var/log/app/worker.log', dropped: 1240, error: "can't read /var/log/app/worker.log: permission denied" },
+    ],
+    lines: [
+      { id: 9, at: at('16:52:41'), level: 'error' as const, source: 'nginx.service', message: '2026/11/28 16:52:41 [error] 812#812: *4031 upstream timed out (110: Connection timed out) while reading response header from upstream, client: 10.80.0.2, server: pi-4.sam-home.intf' },
+      { id: 8, at: at('16:52:40'), level: 'info' as const, source: 'nginx.service', message: '10.80.0.2 - - "GET /api/status HTTP/1.1" 200 412' },
+      { id: 7, at: at('16:52:31'), level: 'warning' as const, source: 'nginx.service', message: '768 worker_connections are not enough, reusing connections' },
+      { id: 6, at: at('16:52:12'), level: 'info' as const, source: 'nginx.service', message: '10.80.0.3 - - "GET /metrics HTTP/1.1" 200 8812' },
+      { id: 5, at: at('16:51:58'), level: 'notice' as const, source: 'nginx.service', message: 'signal process started' },
+    ],
+    filters: { log_q: null, log_level: null, log_since: '1h' as const, log_source: null },
+    retention_days: 7,
+  },
 }
 
 // 24-bit colour escapes for the sample terminal session.
@@ -425,6 +440,7 @@ export const poolSettings = {
     keepalive_s: 25,
     hub_uuid: droplet.uuid,
     keys_rotated_at: dayAt(2, '21:10:00'),
+    log_retention_days: 7,
   },
   machines: machines.map((m) => ({ uuid: m.uuid, name: m.name, public_ip: m.public_ip, behind_nat: m.behind_nat, online: true })),
   open: null,

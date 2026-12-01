@@ -26,6 +26,11 @@ export type JoinAttemptUuid = string;
 export type JoinTokenUuid = string;
 
 /**
+ *Public id of a `log_sources` row, used in URLs and JSON.
+ */
+export type LogSourceUuid = string;
+
+/**
  *Public id of a `machines` row, used in URLs and JSON.
  */
 export type MachineUuid = string;

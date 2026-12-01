@@ -13,6 +13,7 @@ import HistoryChart from '../../components/HistoryChart.vue'
 import Icon from '../../components/Icon.vue'
 import IconTile from '../../components/IconTile.vue'
 import LogPanel from '../../components/LogPanel.vue'
+import LogsCard from '../../components/LogsCard.vue'
 import Meter from '../../components/Meter.vue'
 import Pill from '../../components/Pill.vue'
 import PingPopover, { type PingRun } from '../../components/PingPopover.vue'
@@ -25,6 +26,7 @@ import { kindIcon, statusLabel, statusTone } from '../../lib/machines'
 import { useFeatures, useShared } from '../../lib/shared'
 import type { LogLine } from '../../types/join'
 import type { History, HistoryRange, MachineDetail, PeerRow, Resources } from '../../types/models'
+import type { LogsView } from '../../types/logs'
 
 type Dialog = 'edit' | 'remove' | 'ping'
 
@@ -39,6 +41,7 @@ const props = defineProps<{
   ping_sources: Array<{ value: string; label: string }>
   open: Dialog | null
   history: History
+  logs: LogsView
 }>()
 
 const features = useFeatures()
@@ -225,6 +228,13 @@ function peerNote(p: PeerRow): string {
             </div>
           </div>
         </section>
+
+        <LogsCard
+          :logs="logs"
+          :url="url"
+          :can-manage="!!shared.team?.can_open_terminals"
+          :default-kind="m.kind === 'mac' ? 'file' : 'journald_unit'"
+        />
 
         <section v-if="log.lines.length" class="card">
           <div class="section-head">

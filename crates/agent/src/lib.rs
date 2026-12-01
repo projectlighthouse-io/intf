@@ -4,6 +4,7 @@
 pub mod facts;
 pub mod firewall;
 pub mod host;
+pub mod logs;
 pub mod metrics;
 pub mod ping;
 pub mod state;
@@ -272,6 +273,7 @@ async fn session(
     let (out, mut outbox) = mpsc::channel::<proto::AgentMessage>(64);
     let mut terminals: HashMap<uuid::Uuid, terminal::Handle> = HashMap::new();
     let mut beat = tokio::time::interval(heartbeat);
+    let mut ship = tokio::time::interval(Duration::from_secs(1));
     let mut ping = tokio::time::interval(PING_EVERY);
     let mut heard = tokio::time::Instant::now();
     loop {
@@ -291,6 +293,12 @@ async fn session(
                 let firewall = Some(host.firewall.status().await);
                 let msg = proto::AgentMessage::Heartbeat { peers, addresses: addresses(), metrics, firewall };
                 socket.send(Message::text(json(&msg)?)).await?;
+            }
+            _ = ship.tick() => {
+                // One batch a second: a busy log can't crowd out heartbeats or terminals.
+                if let Some(batches) = host.logs.take() {
+                    socket.send(Message::text(json(&proto::AgentMessage::Logs { batches })?)).await?;
+                }
             }
             Some(msg) = outbox.recv() => {
                 if let proto::AgentMessage::TerminalClosed { session, .. } = &msg {
@@ -342,7 +350,11 @@ async fn handle(
                 "config applied"
             );
         }
+        proto::ServerMessage::LogSources { sources } => {
+            host.logs.apply(&sources);
+        }
         proto::ServerMessage::Goodbye { reason } => {
+            host.logs.stop();
             let _ = host.wg.down().await;
             let _ = host.firewall.apply(None).await;
             return Ok(Some(reason));

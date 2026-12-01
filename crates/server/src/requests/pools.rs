@@ -39,6 +39,10 @@ pub struct PoolSettings {
     /// The hub; `None` clears it.
     #[serde(default)]
     pub hub_uuid: Option<MachineUuid>,
+    /// Days log lines are kept. Missing: unchanged.
+    #[serde(default)]
+    #[validate(nullable, integer)]
+    pub log_retention_days: Option<String>,
 }
 
 /// `POST /pools/{pool}/tokens`.

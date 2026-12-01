@@ -228,7 +228,15 @@ pub enum AgentMessage {
         /// Why, for the person.
         reason: String,
     },
+    /// Log lines, at most [`MAX_LOG_BATCH`] in one message.
+    Logs {
+        /// Per source.
+        batches: Vec<LogBatch>,
+    },
 }
+
+/// Most lines in one [`AgentMessage::Logs`].
+pub const MAX_LOG_BATCH: usize = 500;
 
 /// Load on the machine, sampled at a heartbeat.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -323,6 +331,87 @@ pub enum ServerMessage {
         /// The session.
         session: Uuid,
     },
+    /// The logs to ship, replacing the previous list. Sent after the first config and
+    /// whenever the list changes.
+    LogSources {
+        /// Every source the machine should tail.
+        sources: Vec<LogSource>,
+    },
+}
+
+/// A log to tail.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LogSource {
+    /// The panel's id for it; lines come back tagged with it.
+    pub id: u64,
+    /// A journald unit or a file.
+    pub kind: LogKind,
+    /// `nginx.service`, or an absolute path.
+    pub target: String,
+}
+
+/// Where a log lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogKind {
+    /// A systemd unit's journal.
+    JournaldUnit,
+    /// A text file.
+    File,
+}
+
+/// How serious a line is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogLevel {
+    /// Debug.
+    Debug,
+    /// Info.
+    Info,
+    /// Notice.
+    Notice,
+    /// Warning.
+    Warning,
+    /// Error.
+    Error,
+    /// Critical and worse.
+    Critical,
+}
+
+/// One log line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogEntry {
+    /// When it was logged, unix seconds.
+    pub at: i64,
+    /// How serious.
+    pub level: LogLevel,
+    /// The text, at most [`MAX_LOG_LINE`] bytes.
+    pub message: String,
+}
+
+/// Lines from one source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogBatch {
+    /// [`LogSource::id`].
+    pub source: u64,
+    /// Oldest first.
+    pub lines: Vec<LogEntry>,
+    /// Lines the agent dropped since its last batch (it fell behind, or its spool was full).
+    pub dropped: u64,
+    /// Why it can't read the source; `None` when it reads fine.
+    pub error: Option<String>,
+}
+
+/// Longest log line kept, in bytes; longer ones are cut.
+pub const MAX_LOG_LINE: usize = 4096;
+
+/// A systemd unit name: letters, digits and `@._:-\\`, not starting with `-`, so it can't
+/// be read as an option. Checked by the panel and again by the agent.
+pub fn is_unit_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 255
+        && !s.starts_with('-')
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || "@._:-\\".contains(c))
 }
 
 #[cfg(test)]
@@ -369,6 +458,7 @@ impl AgentMessage {
             Self::PingResult { .. } => "ping_result",
             Self::TerminalOutput { .. } => "terminal_output",
             Self::TerminalClosed { .. } => "terminal_closed",
+            Self::Logs { .. } => "logs",
         }
     }
 }
@@ -384,6 +474,7 @@ impl ServerMessage {
             Self::TerminalInput { .. } => "terminal_input",
             Self::TerminalResize { .. } => "terminal_resize",
             Self::TerminalClose { .. } => "terminal_close",
+            Self::LogSources { .. } => "log_sources",
         }
     }
 }

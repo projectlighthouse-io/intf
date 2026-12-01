@@ -22,6 +22,10 @@ struct Cli {
     /// Unix users the web terminal may run as, e.g. `sam,root`. Empty: terminals off.
     #[arg(long, env = "INTF_TERMINAL_USERS", default_value = "")]
     terminal_users: String,
+    /// Directories whose files may be shipped as logs, comma separated. Default: /var/log
+    /// (plus the usual Homebrew and Library log folders on a Mac).
+    #[arg(long, env = "INTF_LOG_PATHS", default_value = "")]
+    log_paths: String,
     #[command(subcommand)]
     command: Command,
 }
@@ -89,7 +93,12 @@ async fn main() -> ExitCode {
 async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     // One TLS provider for the whole process: ring (see Cargo.toml).
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let host = agent::Host::new(cli.driver.parse::<DriverName>()?, agent::host::parse_users(&cli.terminal_users));
+    let mut host = agent::Host::new(cli.driver.parse::<DriverName>()?, agent::host::parse_users(&cli.terminal_users));
+    let log_paths: Vec<std::path::PathBuf> =
+        cli.log_paths.split(',').map(str::trim).filter(|p| !p.is_empty()).map(Into::into).collect();
+    if !log_paths.is_empty() {
+        host = host.with_log_paths(log_paths);
+    }
     if !host.wg.is_real() {
         tracing::warn!("driver `fake`: the agent touches nothing on this machine. Never use this in production.");
     }

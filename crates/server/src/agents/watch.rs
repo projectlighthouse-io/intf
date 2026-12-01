@@ -6,7 +6,7 @@ use domain::{
     join::{JoinError, JoinErrorKind, JoinStep, StepStatus},
     machines::MachineStatus,
     store::{
-        AgentConnectionStore, JoinAttemptStore, MachineStore, MetricsStore, PingStore, PoolStore, StoreError,
+        AgentConnectionStore, JoinAttemptStore, LogStore, MachineStore, MetricsStore, PingStore, PoolStore, StoreError,
         TerminalStore,
     },
     time::Timestamp,
@@ -43,6 +43,14 @@ async fn roll_up(app: &App, now: Timestamp, raw_kept: Duration) -> Result<(), St
         + app.store.prune_rollups(RollupSize::Hour, now.minus(HOURS_KEPT)).await?;
     if pruned > 0 {
         tracing::debug!(rows = pruned, "pruned old metrics");
+    }
+    // Logs: each pool keeps them for its own number of days.
+    for pool in app.store.live_pools().await? {
+        let days = u64::try_from(pool.log_retention_days).unwrap_or(7);
+        let lines = app.store.prune_logs(pool.id, now.minus(Duration::from_secs(days * 86_400))).await?;
+        if lines > 0 {
+            tracing::debug!(pool = pool.id.0, lines, "pruned old log lines");
+        }
     }
     Ok(())
 }

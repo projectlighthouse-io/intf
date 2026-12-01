@@ -115,6 +115,8 @@ pub fn register(r: &mut Router<App>) {
         r.patch(m, machines::update).name("machines.update");
         r.delete(m, machines::destroy).name("machines.destroy");
         r.post(&format!("{m}/pings"), machines::ping).name("machines.pings.store");
+        r.post(&format!("{m}/log-sources"), handlers::logs::store).name("log-sources.store");
+        r.delete(&format!("{m}/log-sources/{{source}}"), handlers::logs::destroy).name("log-sources.destroy");
         r.get(&format!("{m}/terminal"), terminals::open).name("terminals.open");
         r.get(&format!("{m}/terminal/{{session}}"), terminals::show).name("terminals.show");
         r.delete(&format!("{m}/terminal/{{session}}"), terminals::close).name("terminals.close");

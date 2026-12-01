@@ -11,6 +11,7 @@ pub mod add_machine;
 pub mod alerts;
 pub mod api_tokens;
 pub mod join_tokens;
+pub mod logs;
 pub mod machines;
 pub mod notifications;
 pub mod passkeys;

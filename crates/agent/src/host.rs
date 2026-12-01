@@ -19,6 +19,8 @@ pub struct Host {
     pub wg: Driver,
     /// The mesh interface's firewall.
     pub firewall: Firewall,
+    /// Log tailing and its spool.
+    pub logs: crate::logs::Shipper,
     /// Real or fake effects for ping, terminal and metrics.
     pub mode: Mode,
     /// Unix users terminals may run as (`INTF_TERMINAL_USERS`). Empty: terminals off.
@@ -43,7 +45,21 @@ impl Host {
             DriverName::Linux | DriverName::MacOs => Mode::System,
             DriverName::Fake => Mode::Fake,
         };
-        Self { wg: Driver::new(driver), firewall: Firewall::new(driver), mode, terminal_users, driver }
+        Self {
+            wg: Driver::new(driver),
+            firewall: Firewall::new(driver),
+            logs: crate::logs::Shipper::new(mode, crate::logs::default_paths()),
+            mode,
+            terminal_users,
+            driver,
+        }
+    }
+
+    /// Ship files only from under `dirs` instead of the defaults.
+    #[must_use]
+    pub fn with_log_paths(mut self, dirs: Vec<std::path::PathBuf>) -> Self {
+        self.logs = crate::logs::Shipper::new(self.mode, dirs);
+        self
     }
 
     /// Ping `target` `count` times: round trip in ms per packet, `None` if lost.

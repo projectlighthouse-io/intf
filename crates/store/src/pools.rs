@@ -123,14 +123,15 @@ impl PoolStore for SqliteStore {
         run!(&self.pool, |p| {
             let done = sqlx::query(
                 "UPDATE pools \
-             SET name = $1, slug = $2, description = $3, wg_port = $4, keepalive_secs = $5 \
-             WHERE id = $6 AND deleted_at IS NULL",
+             SET name = $1, slug = $2, description = $3, wg_port = $4, keepalive_secs = $5, log_retention_days = $6 \
+             WHERE id = $7 AND deleted_at IS NULL",
             )
             .bind(s.name)
             .bind(s.slug)
             .bind(s.description)
             .bind(s.wg_port)
             .bind(s.keepalive_secs)
+            .bind(s.log_retention_days)
             .bind(pool)
             .execute(p)
             .await

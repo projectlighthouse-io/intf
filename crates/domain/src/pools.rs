@@ -98,4 +98,6 @@ pub struct PoolSettings {
     pub wg_port: Port,
     /// WireGuard persistent keepalive.
     pub keepalive_secs: Secs,
+    /// Days log lines are kept, 1 to 365.
+    pub log_retention_days: i32,
 }

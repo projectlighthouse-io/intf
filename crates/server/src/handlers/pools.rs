@@ -145,6 +145,7 @@ pub struct SettingsPool {
     keepalive_s: u32,
     hub_uuid: Option<MachineUuid>,
     keys_rotated_at: Option<Rfc3339>,
+    log_retention_days: i32,
 }
 
 /// A machine the hub could be.
@@ -197,6 +198,7 @@ async fn settings_page(
                 keepalive_s: pool.keepalive_secs.0,
                 hub_uuid,
                 keys_rotated_at: pool.keys_rotated_at.map(Rfc3339),
+                log_retention_days: pool.log_retention_days,
             },
             machines: candidates,
             open,
@@ -234,6 +236,14 @@ pub async fn update(
         .ok()
         .filter(|k| (1..=3600).contains(k))
         .ok_or_else(|| invalid("keepalive_s", "Use 1 to 3600 seconds."))?;
+    let log_retention_days = match input.log_retention_days.as_deref().map(str::trim) {
+        None => pool.log_retention_days,
+        Some(d) => d
+            .parse()
+            .ok()
+            .filter(|d| (1..=365).contains(d))
+            .ok_or_else(|| invalid("log_retention_days", "Use 1 to 365 days."))?,
+    };
 
     // A hub must be one of the pool's machines with a public address the others can reach.
     let machines = cx.store.machines(pool.id).await.map_err(store_error)?;
@@ -259,6 +269,7 @@ pub async fn update(
         description: description(input.description.as_deref()),
         wg_port: Port(port),
         keepalive_secs: Secs(keepalive),
+        log_retention_days,
     };
     cx.store.update_pool(pool.id, settings).await.map_err(|e| match e {
         StoreError::Taken("slug") => invalid("name", "Another pool in this team has a name like that."),

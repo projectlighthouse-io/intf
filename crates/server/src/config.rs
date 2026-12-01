@@ -136,6 +136,8 @@ pub struct AgentsConfig {
     /// A terminal nobody typed in for this long is closed.
     #[serde(with = "configured::duration")]
     pub terminal_idle: Duration,
+    /// Log lines each machine may ship per minute; the rest is dropped and counted.
+    pub log_lines_per_minute: u32,
 }
 
 impl Default for AgentsConfig {
@@ -146,6 +148,7 @@ impl Default for AgentsConfig {
             check_every: Duration::from_secs(5),
             metrics_retention: Duration::from_secs(48 * 3600),
             terminal_idle: Duration::from_secs(15 * 60),
+            log_lines_per_minute: 6000,
         }
     }
 }

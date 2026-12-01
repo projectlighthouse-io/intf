@@ -47,6 +47,8 @@ check_every = "5s"
 metrics_retention = "48h"
 # A web terminal nobody typed in for this long is closed.
 terminal_idle = "15m"
+# Log lines each machine may ship per minute; more are dropped and counted, never queued.
+log_lines_per_minute = 6000
 
 [backup]
 # SQLite only: `intf backup` and a daily run inside `intf serve`. Postgres keeps its own.

@@ -3,6 +3,7 @@
 
 pub mod connect;
 pub mod join;
+pub mod logs;
 pub mod watch;
 
 use domain::{

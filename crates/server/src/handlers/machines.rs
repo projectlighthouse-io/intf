@@ -203,13 +203,34 @@ pub struct ShowPage {
     open: Option<&'static str>,
     /// CPU, memory and network over the range `?range=` picks (24 hours by default).
     history: crate::history::History,
+    /// Its log sources and lines, filtered by the `log_…` query.
+    logs: super::logs::LogsView,
 }
 
-/// `?range=` on the machine page.
+/// `?range=` and the log filters on the machine page.
 #[derive(Deserialize, Default)]
 pub struct ShowQuery {
     #[serde(default)]
     range: crate::history::Range,
+    #[serde(default)]
+    log_q: Option<String>,
+    #[serde(default)]
+    log_level: Option<domain::logs::LogLevel>,
+    #[serde(default)]
+    log_since: super::logs::Since,
+    #[serde(default)]
+    log_source: Option<domain::ids::LogSourceUuid>,
+}
+
+impl ShowQuery {
+    fn filters(&self) -> super::logs::Filters {
+        super::logs::Filters {
+            q: self.log_q.clone(),
+            level: self.log_level,
+            since: self.log_since,
+            source: self.log_source,
+        }
+    }
 }
 
 fn hardware(kind: domain::machines::MachineKind) -> &'static str {
@@ -224,8 +245,9 @@ async fn show_page(
     cx: &App,
     access: &MachineAccess,
     open: Option<&'static str>,
-    range: crate::history::Range,
+    q: ShowQuery,
 ) -> Result<inertia::Page<ShowPage>> {
+    let range = q.range;
     let pool = &access.pool.pool;
     let m = &access.machine;
     let machines = cx.store.machines(pool.id).await.map_err(store_error)?;
@@ -340,6 +362,7 @@ async fn show_page(
     };
     let mem_total = facts.as_ref().and_then(|f| f.memory_bytes).map(|b| b.0);
     let history = crate::history::load(cx, m.id, mem_total, range, Timestamp::now()).await.map_err(store_error)?;
+    let logs = super::logs::view(cx, m, pool.log_retention_days, q.filters()).await.map_err(store_error)?;
     Ok(inertia::render(
         "machines/show",
         ShowPage {
@@ -353,6 +376,7 @@ async fn show_page(
             ping_sources,
             open,
             history,
+            logs,
         },
     ))
 }
@@ -399,22 +423,22 @@ fn peer_row(
 
 /// `GET /pools/{pool}/machines/{machine}`.
 pub async fn show(cx: Cx<App>, access: MachineAccess, Query(q): Query<ShowQuery>) -> Result<inertia::Page<ShowPage>> {
-    show_page(&cx, &access, None, q.range).await
+    show_page(&cx, &access, None, q).await
 }
 
 /// `GET …/edit`: the page with the edit dialog open.
 pub async fn show_edit(cx: Cx<App>, access: MachineAccess) -> Result<inertia::Page<ShowPage>> {
-    show_page(&cx, &access, Some("edit"), crate::history::Range::default()).await
+    show_page(&cx, &access, Some("edit"), ShowQuery::default()).await
 }
 
 /// `GET …/remove`: the page with the remove dialog open.
 pub async fn show_remove(cx: Cx<App>, access: MachineAccess) -> Result<inertia::Page<ShowPage>> {
-    show_page(&cx, &access, Some("remove"), crate::history::Range::default()).await
+    show_page(&cx, &access, Some("remove"), ShowQuery::default()).await
 }
 
 /// `GET …/ping`: the page with the ping popover open.
 pub async fn show_ping(cx: Cx<App>, access: MachineAccess) -> Result<inertia::Page<ShowPage>> {
-    show_page(&cx, &access, Some("ping"), crate::history::Range::default()).await
+    show_page(&cx, &access, Some("ping"), ShowQuery::default()).await
 }
 
 fn here(access: &MachineAccess) -> String {

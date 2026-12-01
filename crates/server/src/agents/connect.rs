@@ -95,7 +95,11 @@ async fn run(app: App, ip: ClientIp, machine: Machine, mut socket: WebSocket) {
         let _ = draining.wait_for(|d| *d).await.map(drop);
     };
     tokio::pin!(drained);
-    if send(&mut socket, &proto::ServerMessage::Config(first)).await.is_ok() {
+    let sources = super::logs::sources_message(&app, &machine).await;
+    let mut budget = super::logs::Budget::new(app.cfg.agents.log_lines_per_minute);
+    if send(&mut socket, &proto::ServerMessage::Config(first)).await.is_ok()
+        && send(&mut socket, &sources).await.is_ok()
+    {
         loop {
             tokio::select! {
                 // This instance is stopping: close, and the agent reconnects to the next one.
@@ -105,7 +109,7 @@ async fn run(app: App, ip: ClientIp, machine: Machine, mut socket: WebSocket) {
                 }
                 incoming = socket.next() => match incoming {
                     Some(Ok(Message::Text(text))) => match serde_json::from_str::<proto::AgentMessage>(&text) {
-                        Ok(msg) => handle(&app, ip, &machine, msg).await,
+                        Ok(msg) => handle(&app, ip, &machine, msg, &mut budget).await,
                         Err(e) => tracing::warn!(error = %e, "unreadable agent message"),
                     },
                     Some(Ok(Message::Close(_)) | Err(_)) | None => break,
@@ -148,10 +152,17 @@ async fn send(socket: &mut WebSocket, msg: &proto::ServerMessage) -> Result<(), 
     socket.send(Message::text(json)).await.map_err(drop)
 }
 
-async fn handle(app: &App, ip: ClientIp, machine: &Machine, msg: proto::AgentMessage) {
+async fn handle(
+    app: &App,
+    ip: ClientIp,
+    machine: &Machine,
+    msg: proto::AgentMessage,
+    budget: &mut super::logs::Budget,
+) {
     let now = Timestamp::now();
     tracing::debug!(kind = msg.kind(), "agent message");
     match msg {
+        proto::AgentMessage::Logs { batches } => super::logs::ingest(app, machine, batches, budget).await,
         proto::AgentMessage::PingResult { id, replies } => ping_result(app, machine, id, &replies).await,
         proto::AgentMessage::TerminalOutput { session, data } => match STANDARD.decode(data.0) {
             Ok(bytes) => app.agents.terminal_event(session, bus::Message::TerminalOutput(bytes)).await,

@@ -614,3 +614,77 @@ async fn access_rules_reach_the_agents_firewalls_and_fail_closed() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn logs_ship_from_the_agent_and_can_be_searched() {
+    let m = mesh().await;
+    let path = m.path(&m.pi);
+    let add = format!("{path}/log-sources");
+    let bad = m.s.t.post_json(&add, json!({ "kind": "journald_unit", "target": "--since=yesterday" })).await;
+    assert_eq!(bad.status, route::http::StatusCode::UNPROCESSABLE_ENTITY);
+    let bad = m.s.t.post_json(&add, json!({ "kind": "file", "target": "/var/log/../../etc/shadow" })).await;
+    assert_eq!(bad.status, route::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        m.s.t.post(&add, json!({ "kind": "journald_unit", "target": "nginx.service" })).await.status.is_redirection()
+    );
+
+    // The fake agent writes a line every 100 ms; they arrive in a batch a second.
+    eventually("lines arrive", async || {
+        let page = m.s.t.visit(&path).await.json();
+        page["props"]["logs"]["lines"].as_array().is_some_and(|l| l.len() >= 5)
+    })
+    .await;
+    let page = m.s.t.visit(&path).await.json();
+    let logs = &page["props"]["logs"];
+    assert_eq!(logs["sources"][0]["target"], "nginx.service");
+    assert_eq!(logs["lines"][0]["source"], "nginx.service");
+    assert!(logs["lines"][0]["message"].as_str().is_some_and(|t| t.starts_with("nginx.service: fake line")));
+
+    let warnings = m.s.t.visit(&format!("{path}?log_level=warning")).await.json();
+    let levels: Vec<&str> = warnings["props"]["logs"]["lines"]
+        .as_array()
+        .expect("lines")
+        .iter()
+        .filter_map(|l| l["level"].as_str())
+        .collect();
+    assert!(!levels.is_empty() && levels.iter().all(|l| *l == "warning"), "{levels:?}");
+    let found = m.s.t.visit(&format!("{path}?log_q=line+3")).await.json();
+    assert!(
+        found["props"]["logs"]["lines"]
+            .as_array()
+            .expect("lines")
+            .iter()
+            .all(|l| { l["message"].as_str().is_some_and(|t| t.contains("line") && t.contains('3')) })
+    );
+
+    let uuid = logs["sources"][0]["uuid"].as_str().expect("uuid").to_owned();
+    assert!(m.s.t.request("DELETE", &format!("{add}/{uuid}"), None).await.status.is_redirection());
+    let page = m.s.t.visit(&path).await.json();
+    assert!(page["props"]["logs"]["sources"].as_array().expect("sources").is_empty());
+    assert!(page["props"]["logs"]["lines"].as_array().expect("lines").is_empty(), "its lines went with it");
+}
+
+#[tokio::test]
+async fn a_chatty_machine_is_held_to_its_log_budget() {
+    let t = TestApp::with(|c| c.agents.log_lines_per_minute = 3).await;
+    t.sam_with_team().await;
+    let uuid = t.create_pool(json!({ "name": "home" })).await;
+    let server = t.listen().await;
+    let pool = t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await.expect("db").expect("pool");
+    let s = Setup { t, server, pool };
+    let token = s.token(5).await;
+    let (hub_host, hub_wg) = fake();
+    let hub = agent::join(&s.opts(&token, "droplet", public()), &hub_host).await.expect("hub");
+    hub_wg.handshake(Timestamp::now().secs());
+    let _stop = s.run(hub, hub_host, public());
+    let machine = s.machine("droplet").await.machine;
+    let path = format!("/pools/{}/machines/{}", s.pool.uuid, machine.uuid);
+    s.t.post(&format!("{path}/log-sources"), json!({ "kind": "file", "target": "/var/log/app.log" })).await;
+    eventually("lines dropped and counted", async || {
+        let logs = s.t.visit(&path).await.json()["props"]["logs"].clone();
+        logs["sources"][0]["dropped"].as_i64().is_some_and(|d| d > 0)
+    })
+    .await;
+    let lines = s.t.visit(&path).await.json()["props"]["logs"]["lines"].as_array().map(Vec::len);
+    assert_eq!(lines, Some(3), "only the budget is kept");
+}

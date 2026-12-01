@@ -119,6 +119,7 @@ pub fn settings(name: &str) -> PoolSettings {
         description: Some("lab".into()),
         wg_port: domain::types::Port(51821),
         keepalive_secs: domain::types::Secs(15),
+        log_retention_days: 14,
     }
 }
 

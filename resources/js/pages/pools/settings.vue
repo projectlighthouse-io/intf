@@ -29,6 +29,7 @@ const props = defineProps<{
     keepalive_s: number
     hub_uuid: string | null
     keys_rotated_at: string | null
+    log_retention_days: number
   }
   machines: HubCandidate[]
   open: 'rotate' | null
@@ -43,6 +44,7 @@ const form = useForm({
   listen_port: String(props.pool.listen_port),
   keepalive_s: String(props.pool.keepalive_s),
   hub_uuid: props.pool.hub_uuid,
+  log_retention_days: String(props.pool.log_retention_days),
 })
 
 /** A hub needs a public address the others can reach. */
@@ -110,6 +112,17 @@ function close() {
             inputmode="numeric"
             suffix="seconds"
             :error="form.errors.keepalive_s"
+          />
+        </div>
+        <div class="block grid three">
+          <SettingField
+            v-model="form.log_retention_days"
+            label="Keep logs for"
+            help="Older lines are deleted."
+            mono
+            inputmode="numeric"
+            suffix="days"
+            :error="form.errors.log_retention_days"
           />
         </div>
         <div class="row-action">

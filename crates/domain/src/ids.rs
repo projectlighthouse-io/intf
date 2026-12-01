@@ -68,6 +68,7 @@ internal_id!(
     TerminalSessionId => "terminal_sessions",
     ActivityEventId => "activity_events",
     NotificationId => "notifications",
+    AccessRuleId => "access_rules",
 );
 
 public_id!(
@@ -81,4 +82,5 @@ public_id!(
     TerminalSessionUuid => "terminal_sessions",
     ActivityEventUuid => "activity_events",
     NotificationUuid => "notifications",
+    AccessRuleUuid => "access_rules",
 );

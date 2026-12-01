@@ -7,10 +7,11 @@
 use std::future::Future;
 
 use crate::{
+    access::{AccessMode, AccessRule, FirewallState, RuleSpec},
     activity::{ActivityEvent, NewActivity},
     ids::{
-        ActivityEventId, AgentConnectionId, JoinAttemptId, JoinTokenId, JoinTokenUuid, MachineId, MachineUuid,
-        PingRunId, PoolId, PoolUuid, TeamId, TerminalSessionId, TerminalSessionUuid, UserId,
+        AccessRuleId, AccessRuleUuid, ActivityEventId, AgentConnectionId, JoinAttemptId, JoinTokenId, JoinTokenUuid,
+        MachineId, MachineUuid, PingRunId, PoolId, PoolUuid, TeamId, TerminalSessionId, TerminalSessionUuid, UserId,
     },
     join::{JoinAttempt, JoinError, JoinErrorKind, JoinToken, NewJoinToken, StepState},
     machines::{Machine, MachineEdit, MachineFacts, MachineStatus, MachineWithPresence, NewMachine, PresenceUpdate},
@@ -415,4 +416,42 @@ pub trait ActivityStore {
         before: Option<ActivityEventId>,
         limit: u32,
     ) -> impl Future<Output = StoreResult<Vec<ActivityEvent>>> + Send;
+}
+
+/// Access rules and what agents report about applying them.
+pub trait AccessStore {
+    /// Switch a pool between allowing everything and default-deny.
+    fn set_access_mode(&self, pool: PoolId, mode: AccessMode) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// A pool's rules, oldest first.
+    fn access_rules(&self, pool: PoolId) -> impl Future<Output = StoreResult<Vec<AccessRule>>> + Send;
+
+    /// One of a pool's rules.
+    fn access_rule(&self, pool: PoolId, uuid: AccessRuleUuid) -> impl Future<Output = StoreResult<AccessRule>> + Send;
+
+    /// A new rule. A machine selector must be one of `pool`'s machines: checked by the caller.
+    fn create_access_rule(
+        &self,
+        pool: PoolId,
+        spec: RuleSpec,
+        by: UserId,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<AccessRule>> + Send;
+
+    /// Replace a rule's editable part.
+    fn update_access_rule(
+        &self,
+        rule: AccessRuleId,
+        spec: RuleSpec,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<AccessRule>> + Send;
+
+    /// Delete a rule.
+    fn delete_access_rule(&self, rule: AccessRuleId) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// Record an agent's firewall report, replacing its last one.
+    fn save_firewall_state(&self, state: FirewallState) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// The last firewall report of each of a pool's live machines that sent one.
+    fn firewall_states(&self, pool: PoolId) -> impl Future<Output = StoreResult<Vec<FirewallState>>> + Send;
 }

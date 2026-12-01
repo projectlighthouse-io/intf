@@ -30,6 +30,8 @@ pub struct Pool {
     pub keepalive_secs: Secs,
     /// The hub every machine peers with. Needs a public IP; `None` until one joins.
     pub hub_machine_id: Option<MachineId>,
+    /// What happens to traffic no access rule mentions.
+    pub access_mode: crate::access::AccessMode,
     /// Last WireGuard key rotation.
     pub keys_rotated_at: Option<Timestamp>,
     /// Created.

@@ -27,6 +27,9 @@ pub enum ParseError {
     /// Not a semantic version such as 0.4.1.
     #[error("invalid version")]
     Version,
+    /// Not a port or port range such as 22 or 8000-8100 (1-65535, low to high).
+    #[error("invalid port range")]
+    PortRange,
 }
 
 /// Store a type as `text` through its `Display` and `FromStr`. A malformed value read back

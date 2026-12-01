@@ -5,6 +5,7 @@
 //! - Every closed set of values is an enum; JSON columns are typed, never `Value`.
 //! - Times are [`time::Timestamp`], unix seconds.
 
+pub mod access;
 pub mod activity;
 pub mod ids;
 pub mod ipam;

@@ -65,6 +65,7 @@ mod tests {
             wg_port: Port(51820),
             keepalive_secs: Secs(25),
             hub_machine_id: hub.map(MachineId),
+            access_mode: domain::access::AccessMode::AllowAll,
             keys_rotated_at: None,
             created_at: Timestamp(0),
             deleted_at: None,

@@ -11,7 +11,7 @@ use std::{
 };
 
 use serde::Deserialize;
-use throttle::{Limiter, SlidingWindow};
+use throttle::{Limiter, MemoryStore, SlidingWindow, Store};
 
 use crate::error::AppError;
 
@@ -198,34 +198,51 @@ pub struct Subject<'a> {
     pub token: Option<i64>,
 }
 
+/// A feature's limiter and what it counts by.
+type Keyed<St> = (KeySpec, Limiter<SlidingWindow, St>);
+
 /// Every feature's limiter, built from `[rate_limits]`. Cheap to clone.
 ///
 /// Sliding windows: a fixed window lets `2 * max` through across a boundary, too loose
-/// for login and 2FA.
-// ponytail: in-memory store, so limits are per process and reset on restart. Switch to
-// throttle's SqliteStore if intf ever runs more than one server process.
-#[derive(Clone)]
-pub struct RateLimiter {
-    limits: Arc<HashMap<Feature, (KeySpec, Limiter<SlidingWindow>)>>,
+/// for login and 2FA. Counts live in a [`throttle::Store`]: in memory for now (one
+/// instance, reset on restart). Several instances would plug in a shared store (a Postgres
+/// table) that passes [`contract`]; nothing here or in callers changes.
+pub struct RateLimiter<St = MemoryStore> {
+    limits: Arc<HashMap<Feature, Keyed<St>>>,
     windows: Arc<HashMap<Feature, (u64, Duration)>>,
+    store: Arc<dyn Fn() -> St + Send + Sync>,
+}
+
+impl<St> Clone for RateLimiter<St> {
+    fn clone(&self) -> Self {
+        Self { limits: self.limits.clone(), windows: self.windows.clone(), store: self.store.clone() }
+    }
 }
 
 impl RateLimiter {
-    /// Build a limiter per feature. Fails like [`check`] on missing or zero limits.
+    /// Build a limiter per feature, counting in memory. Fails like [`check`] on missing or
+    /// zero limits.
     pub fn new(cfg: &RateLimits) -> Result<Self, AppError> {
+        Self::with_store(cfg, MemoryStore::new)
+    }
+}
+
+impl<St: Store> RateLimiter<St> {
+    /// Build a limiter per feature, each counting in a store from `store`.
+    pub fn with_store(cfg: &RateLimits, store: impl Fn() -> St + Send + Sync + 'static) -> Result<Self, AppError> {
         check(cfg).map_err(AppError::Config)?;
         let limits = cfg
             .iter()
-            .map(|(&f, l)| (f, (l.by.clone(), Limiter::memory(SlidingWindow::new(l.max, l.per.duration())))))
+            .map(|(&f, l)| (f, (l.by.clone(), Limiter::new(store(), SlidingWindow::new(l.max, l.per.duration())))))
             .collect();
         let windows = cfg.iter().map(|(&f, l)| (f, (l.max, l.per.duration()))).collect();
-        Ok(Self { limits: Arc::new(limits), windows: Arc::new(windows) })
+        Ok(Self { limits: Arc::new(limits), windows: Arc::new(windows), store: Arc::new(store) })
     }
 
     /// A limiter with `feature`'s window and max, for a toolkit crate that counts and keys
     /// hits itself (login: email and IP; two-factor: user and IP). Its `by` is not used.
-    pub fn standalone(&self, feature: Feature) -> Option<Limiter<SlidingWindow>> {
-        self.windows.get(&feature).map(|&(max, window)| Limiter::memory(SlidingWindow::new(max, window)))
+    pub fn standalone(&self, feature: Feature) -> Option<Limiter<SlidingWindow, St>> {
+        self.windows.get(&feature).map(|&(max, window)| Limiter::new((self.store)(), SlidingWindow::new(max, window)))
     }
 
     /// Count one hit of `feature` for `who`. Over the limit:
@@ -264,6 +281,61 @@ fn key(feature: Feature, by: &KeySpec, who: &Subject<'_>) -> Result<String, AppE
     Ok(key)
 }
 
+/// What a [`RateLimiter`] must do on any [`throttle::Store`]. A new store runs this in its
+/// tests.
+pub mod contract {
+    use std::{net::IpAddr, time::Duration};
+
+    use throttle::Store;
+
+    use super::{Feature, KeySpec, Per, RateLimit, RateLimiter, RateLimits, Subject};
+    use crate::error::AppError;
+
+    fn ip(last: u8) -> Option<IpAddr> {
+        Some(IpAddr::from([10, 0, 0, last]))
+    }
+
+    /// Denies past `max` with a `Retry-After`, counts keys and features apart, folds email
+    /// case, and never passes a hit missing a key part.
+    ///
+    /// # Panics
+    /// When the limiter breaks the contract on this store.
+    pub async fn run<St: Store>(store: impl Fn() -> St + Clone + Send + Sync + 'static) {
+        let limiter = |max: u64, by: &str| {
+            let spec = KeySpec::try_from(by.to_owned()).expect("spec");
+            let cfg: RateLimits =
+                Feature::ALL.iter().map(|&f| (f, RateLimit { per: Per::Minute, max, by: spec.clone() })).collect();
+            RateLimiter::with_store(&cfg, store.clone()).expect("limiter")
+        };
+
+        let l = limiter(2, "ip");
+        let who = Subject { ip: ip(1), ..Subject::default() };
+        l.hit(Feature::Join, &who).await.expect("1st");
+        l.hit(Feature::Join, &who).await.expect("2nd");
+        match l.hit(Feature::Join, &who).await {
+            Err(AppError::TooManyRequests { retry_after }) => assert!(retry_after > Duration::ZERO),
+            other => panic!("expected 429, got {other:?}"),
+        }
+
+        let l = limiter(1, "ip");
+        let a = Subject { ip: ip(1), ..Subject::default() };
+        let b = Subject { ip: ip(2), ..Subject::default() };
+        l.hit(Feature::Join, &a).await.expect("a");
+        l.hit(Feature::Join, &b).await.expect("other ip");
+        l.hit(Feature::Ping, &a).await.expect("other feature");
+        assert!(l.hit(Feature::Join, &a).await.is_err(), "keys and features are counted apart");
+
+        let l = limiter(1, "ip+email");
+        let who = |email| Subject { ip: ip(1), email: Some(email), ..Subject::default() };
+        l.hit(Feature::Login, &who("Ada@Example.com")).await.expect("first");
+        assert!(l.hit(Feature::Login, &who(" ada@example.com")).await.is_err(), "email is case-folded");
+
+        let l = limiter(5, "ip+email");
+        let err = l.hit(Feature::Login, &Subject { ip: ip(1), ..Subject::default() }).await;
+        assert!(matches!(err, Err(AppError::RateLimit(m)) if m.contains("email")), "a missing part is an error");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde::de::IntoDeserializer;
@@ -286,54 +358,9 @@ mod tests {
         assert!(check(&limits).expect_err("missing api").contains("api"));
     }
 
-    fn limiter(max: u64, by: &str) -> RateLimiter {
-        let cfg: RateLimits = Feature::ALL
-            .iter()
-            .map(|&f| (f, RateLimit { per: Per::Minute, max, by: KeySpec::try_from(by.to_owned()).expect("spec") }))
-            .collect();
-        RateLimiter::new(&cfg).expect("limiter")
-    }
-
-    fn ip(last: u8) -> Option<IpAddr> {
-        Some(IpAddr::from([10, 0, 0, last]))
-    }
-
     #[tokio::test]
-    async fn denies_after_max_hits_with_retry_after() {
-        let l = limiter(2, "ip");
-        let who = Subject { ip: ip(1), ..Subject::default() };
-        l.hit(Feature::Join, &who).await.expect("1st");
-        l.hit(Feature::Join, &who).await.expect("2nd");
-        match l.hit(Feature::Join, &who).await {
-            Err(AppError::TooManyRequests { retry_after }) => assert!(retry_after > Duration::ZERO),
-            other => panic!("expected 429, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn keys_and_features_are_counted_apart() {
-        let l = limiter(1, "ip");
-        let a = Subject { ip: ip(1), ..Subject::default() };
-        let b = Subject { ip: ip(2), ..Subject::default() };
-        l.hit(Feature::Join, &a).await.expect("a");
-        l.hit(Feature::Join, &b).await.expect("other ip");
-        l.hit(Feature::Ping, &a).await.expect("other feature");
-        assert!(l.hit(Feature::Join, &a).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn email_is_case_folded() {
-        let l = limiter(1, "ip+email");
-        let who = |email| Subject { ip: ip(1), email: Some(email), ..Subject::default() };
-        l.hit(Feature::Login, &who("Ada@Example.com")).await.expect("first");
-        assert!(l.hit(Feature::Login, &who(" ada@example.com")).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn missing_key_part_is_an_error_not_a_pass() {
-        let l = limiter(5, "ip+email");
-        let err = l.hit(Feature::Login, &Subject { ip: ip(1), ..Subject::default() }).await;
-        assert!(matches!(err, Err(AppError::RateLimit(m)) if m.contains("email")));
+    async fn memory_store_passes_the_contract() {
+        super::contract::run(MemoryStore::new).await;
     }
 
     #[test]

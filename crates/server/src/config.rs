@@ -34,6 +34,9 @@ pub struct Config {
     /// Agent timing: when a machine counts as offline, how long a join waits for its handshake.
     #[serde(default)]
     pub agents: AgentsConfig,
+    /// Alert channels.
+    #[serde(default)]
+    pub alerts: AlertsConfig,
     /// SQLite backups: where, how many, when, and an optional bucket.
     #[serde(default)]
     pub backup: crate::backup::BackupConfig,
@@ -103,6 +106,15 @@ pub struct SocialConfig {
     pub github: Option<socialite::ProviderConfig>,
     /// `[socialite.google]`.
     pub google: Option<socialite::ProviderConfig>,
+}
+
+/// `[alerts]`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AlertsConfig {
+    /// Let channels post to loopback, private, link-local and mesh addresses. Off in
+    /// production: a channel must not be a way into the panel's own network.
+    pub allow_private_targets: bool,
 }
 
 /// `[agents]`.

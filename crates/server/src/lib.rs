@@ -3,6 +3,7 @@
 pub mod access;
 pub mod activity;
 pub mod agents;
+pub mod alerts;
 pub mod api_tokens;
 pub mod backend;
 pub mod backup;

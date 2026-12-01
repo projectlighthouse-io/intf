@@ -94,6 +94,12 @@ app_key = "required_secret_env(APP_KEY)"
 
 # One limit per feature, not per route. `by` names what is counted: one or more of
 # ip, email, user, machine, token, joined by `+`.
+[alerts]
+# Webhook, ntfy, Slack and Discord channels may not point at loopback, private, link-local
+# or mesh addresses (so a channel can't be used to reach the panel's own network). Turn
+# this on only for local testing against a server on your machine.
+allow_private_targets = false
+
 [rate_limits]
 login          = { per = "minute", max = 5,   by = "ip+email" }
 two_factor     = { per = "minute", max = 5,   by = "user" }
@@ -104,3 +110,4 @@ agent_connect  = { per = "minute", max = 30,  by = "machine" }
 ping           = { per = "minute", max = 20,  by = "user" }
 terminal_open  = { per = "minute", max = 10,  by = "user" }
 api            = { per = "minute", max = 120, by = "token" }
+alert_test     = { per = "minute", max = 5,   by = "user" }

@@ -37,11 +37,13 @@ pub enum Feature {
     TerminalOpen,
     /// API calls with a token.
     Api,
+    /// "Send test" on an alert channel.
+    AlertTest,
 }
 
 impl Feature {
     /// Every feature. Config must set a limit for each.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Login,
         Self::TwoFactor,
         Self::Register,
@@ -51,6 +53,7 @@ impl Feature {
         Self::Ping,
         Self::TerminalOpen,
         Self::Api,
+        Self::AlertTest,
     ];
 
     /// The config key, e.g. `two_factor`.
@@ -65,6 +68,7 @@ impl Feature {
             Self::Ping => "ping",
             Self::TerminalOpen => "terminal_open",
             Self::Api => "api",
+            Self::AlertTest => "alert_test",
         }
     }
 }

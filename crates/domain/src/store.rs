@@ -89,6 +89,9 @@ pub trait PoolStore {
     /// A live pool by internal id (e.g. a join token's pool).
     fn pool_by_id(&self, pool: PoolId) -> impl Future<Output = StoreResult<Option<Pool>>> + Send;
 
+    /// Every live pool of every team, for background jobs.
+    fn live_pools(&self) -> impl Future<Output = StoreResult<Vec<Pool>>> + Send;
+
     /// The team's live pools with machine counts, by name.
     fn pools(&self, team: TeamId) -> impl Future<Output = StoreResult<Vec<PoolSummary>>> + Send;
 
@@ -414,6 +417,13 @@ pub trait ActivityStore {
         uuid: crate::ids::ActivityEventUuid,
     ) -> impl Future<Output = StoreResult<Option<ActivityEvent>>> + Send;
 
+    /// The latest event about `machine` with this `action` (e.g. `machine.offline`).
+    fn latest_machine_event(
+        &self,
+        machine: MachineId,
+        action: &str,
+    ) -> impl Future<Output = StoreResult<Option<ActivityEventId>>> + Send;
+
     /// The team's events, newest first: up to `limit` older than `before` (a page cursor).
     fn activity(
         &self,
@@ -478,6 +488,12 @@ pub struct NewChannel {
 
 /// Alert rules, channels, open alerts and the delivery queue.
 pub trait AlertStore {
+    /// A channel by id, live or not (`deleted` tells), for the sender.
+    fn alert_channel_by_id(
+        &self,
+        channel: AlertChannelId,
+    ) -> impl Future<Output = StoreResult<Option<(AlertChannel, bool)>>> + Send;
+
     /// A pool's live channels, oldest first.
     fn alert_channels(&self, pool: PoolId) -> impl Future<Output = StoreResult<Vec<AlertChannel>>> + Send;
 

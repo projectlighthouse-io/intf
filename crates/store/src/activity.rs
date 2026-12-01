@@ -110,6 +110,24 @@ impl ActivityStore for SqliteStore {
         })
     }
 
+    async fn latest_machine_event(&self, machine: MachineId, action: &str) -> StoreResult<Option<ActivityEventId>> {
+        run!(&self.pool, |p| {
+            sqlx::query_scalar(
+                "SELECT id \
+             FROM activity_events \
+             WHERE machine_id = $1 AND action = $2 \
+             ORDER BY id DESC \
+             LIMIT 1",
+            )
+            .bind(machine)
+            .bind(action)
+            .fetch_optional(p)
+            .await
+            .map(|id| id.map(ActivityEventId))
+            .map_err(db)
+        })
+    }
+
     async fn activity(
         &self,
         team: TeamId,

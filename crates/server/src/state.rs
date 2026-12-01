@@ -28,6 +28,8 @@ pub struct App {
     pub lease: crate::lease::LocalLease,
     /// Outgoing mail.
     pub mailer: Arc<dyn mail::Mailer>,
+    /// Seals secrets at rest (alert channel settings), keyed from `APP_KEY`.
+    pub crypt: Arc<crypt::Encrypter>,
     /// Two-factor sign-in.
     pub two_factor: Arc<TwoFactor>,
     /// Passkey sign-in and management.
@@ -48,6 +50,7 @@ impl App {
     pub fn new(cfg: Config, pool: Pool) -> Result<Self, AppError> {
         let limits = RateLimiter::new(&cfg.rate_limits)?;
         let mailer = crate::mailer::from_config(&cfg)?;
+        let crypt = Arc::new(encrypter(&cfg)?);
         let two_factor = Arc::new(two_factor(&cfg, &pool, &limits)?);
         let passkeys = Arc::new(passkeys(&cfg, &pool, &limits)?);
         let store = store::SqlStore::new(pool.clone());
@@ -60,6 +63,7 @@ impl App {
             agents,
             lease: crate::lease::LocalLease::default(),
             mailer,
+            crypt,
             two_factor,
             passkeys,
             draining: Arc::new(tokio::sync::watch::channel(false).0),
@@ -75,6 +79,14 @@ impl App {
     pub fn is_draining(&self) -> bool {
         *self.draining.borrow()
     }
+}
+
+/// The encrypter `APP_KEY` keys.
+fn encrypter(cfg: &Config) -> Result<crypt::Encrypter, AppError> {
+    use configured::ExposeSecret;
+    let keys = crypt::Keys::parse(cfg.crypt.app_key.expose_secret())
+        .map_err(|e| AppError::Config(format!("crypt.app_key: {e}")))?;
+    Ok(crypt::Encrypter::new(keys))
 }
 
 /// TOTP secrets sealed with `crypt` (keyed from `APP_KEY`), the trusted-browser cookie

@@ -100,6 +100,15 @@ impl PoolStore for SqliteStore {
         })
     }
 
+    async fn live_pools(&self) -> StoreResult<Vec<Pool>> {
+        run!(&self.pool, |p| {
+            sqlx::query_as(&format!("SELECT {POOL} FROM pools WHERE deleted_at IS NULL ORDER BY id"))
+                .fetch_all(p)
+                .await
+                .map_err(db)
+        })
+    }
+
     async fn find_pool(&self, uuid: PoolUuid) -> StoreResult<Option<Pool>> {
         run!(&self.pool, |p| {
             sqlx::query_as(&format!("SELECT {POOL} FROM pools WHERE uuid = $1 AND deleted_at IS NULL"))

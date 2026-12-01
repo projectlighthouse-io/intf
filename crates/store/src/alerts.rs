@@ -35,6 +35,27 @@ struct RuleRow {
 }
 
 impl AlertStore for SqliteStore {
+    async fn alert_channel_by_id(&self, channel: AlertChannelId) -> StoreResult<Option<(AlertChannel, bool)>> {
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            #[sqlx(flatten)]
+            channel: AlertChannel,
+            deleted: bool,
+        }
+        let row: Option<Row> = run!(&self.pool, |p| {
+            sqlx::query_as(&format!(
+                "SELECT {CHANNEL}, deleted_at IS NOT NULL AS deleted \
+             FROM alert_channels \
+             WHERE id = $1"
+            ))
+            .bind(channel)
+            .fetch_optional(p)
+            .await
+            .map_err(db)
+        })?;
+        Ok(row.map(|r| (r.channel, r.deleted)))
+    }
+
     async fn alert_channels(&self, pool: PoolId) -> StoreResult<Vec<AlertChannel>> {
         run!(&self.pool, |p| {
             sqlx::query_as(&format!(

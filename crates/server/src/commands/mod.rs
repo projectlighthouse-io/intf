@@ -40,6 +40,8 @@ fn serve(routes: Routes) -> impl AsyncFnOnce(&App, ServeArgs) -> Result<(), AppE
         tracing::info!(%addr, "listening");
         tokio::spawn(crate::agents::watch::run(app.clone()));
         tokio::spawn(crate::backup::daily(app.clone()));
+        tokio::spawn(crate::alerts::evaluate::run(app.clone()));
+        tokio::spawn(crate::alerts::deliver::run(app.clone()));
         let stop = {
             let app = app.clone();
             async move {

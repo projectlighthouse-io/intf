@@ -116,7 +116,18 @@ pub async fn tick(app: &App, now: Timestamp, started: Timestamp) -> Result<(), S
         }
         app.store.set_status(machine_id, MachineStatus::JoinFailed, now).await?;
         let failed = Activity::MachineJoinFailed { attempt: attempt.uuid, code: kind.code() };
-        crate::activity::machine(app, &pool, machine_id, Actor::System, failed).await;
+        let event = crate::activity::machine(app, &pool, machine_id, Actor::System, failed).await;
+        if let Some(m) = all.iter().find(|m| m.machine.id == machine_id) {
+            let title = format!("{} couldn't join {}", m.machine.name, pool.name);
+            let body = match &kind {
+                JoinErrorKind::HandshakeTimeout { hub_endpoint, .. } => {
+                    format!("No WireGuard handshake with the hub at {}: UDP may be blocked.", hub_endpoint.0)
+                }
+                _ => "It never reached the hub.".to_owned(),
+            };
+            crate::alerts::event(app, &pool, &m.machine, domain::alerts::AlertKind::JoinFailed, title, body, event)
+                .await;
+        }
     }
     Ok(())
 }

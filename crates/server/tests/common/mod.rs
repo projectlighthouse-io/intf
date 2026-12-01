@@ -34,6 +34,8 @@ pub fn config() -> Config {
         accounts: Default::default(),
         socialite: Default::default(),
         agents: Default::default(),
+        // Tests post to webhook servers on 127.0.0.1.
+        alerts: server::config::AlertsConfig { allow_private_targets: true },
         backup: Default::default(),
         session: session::Config::default(),
         database: DatabaseConfig {

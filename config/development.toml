@@ -21,6 +21,11 @@ agent_connect  = { per = "minute", max = 1000, by = "machine" }
 ping           = { per = "minute", max = 1000, by = "user" }
 terminal_open  = { per = "minute", max = 1000, by = "user" }
 api            = { per = "minute", max = 1000, by = "token" }
+alert_test     = { per = "minute", max = 1000, by = "user" }
+
+[alerts]
+# Lets a channel post to a webhook test server on this machine.
+allow_private_targets = true
 
 [accounts]
 # Quicker test accounts. Production keeps 12.

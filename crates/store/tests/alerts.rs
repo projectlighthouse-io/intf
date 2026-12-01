@@ -48,7 +48,17 @@ async fn channels_and_rules() {
     );
     assert_eq!(rules.len(), AlertKind::ALL.len(), "asking again makes nothing new");
 
+    assert_eq!(
+        db.store.alert_channel_by_id(discord.id).await.expect("db").map(|(c, d)| (c.uuid, d)),
+        Some((discord.uuid, false))
+    );
+    assert_eq!(db.store.live_pools().await.expect("pools").len(), 1);
     db.store.delete_alert_channel(discord.id, NOW).await.expect("gone");
+    assert_eq!(
+        db.store.alert_channel_by_id(discord.id).await.expect("db").map(|(_, d)| d),
+        Some(true),
+        "kept, marked deleted"
+    );
     assert!(db.store.alert_channels(p.id).await.expect("list").is_empty());
     assert!(matches!(db.store.alert_channel(p.id, discord.uuid).await, Err(StoreError::NotFound)));
     let rules = db.store.alert_rules(p.id, AlertKind::defaults, at(2)).await.expect("rules");
@@ -103,6 +113,8 @@ async fn deliveries_are_claimed_once_retried_and_given_up() {
     };
     db.store.enqueue_delivery(new, NOW).await.expect("queue");
     assert_eq!(db.store.delivered_to(event.id).await.expect("kinds"), vec![ChannelKind::Email]);
+    assert_eq!(db.store.latest_machine_event(m.id, "machine.offline").await.expect("db"), Some(event.id));
+    assert_eq!(db.store.latest_machine_event(m.id, "machine.online").await.expect("db"), None);
 
     let claimed = db.store.claim_deliveries(NOW, 60, 10).await.expect("claim");
     assert_eq!((claimed.len(), claimed[0].status, claimed[0].attempts), (1, DeliveryStatus::Sending, 1));

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use domain::{
     activity::{Activity, Actor},
+    alerts::AlertKind,
     machines::{Machine, MachineStatus, PresenceUpdate},
     mesh::DisconnectReason,
     store::{AgentConnectionStore, JoinAttemptStore, MachineStore, MeshLinkStore, MetricsStore, PingStore, PoolStore},
@@ -309,7 +310,13 @@ async fn heartbeat(
             Activity::MachineOnline { offline_since: before.and_then(|p| p.offline_since) }
         };
         app.store.set_status(machine.id, MachineStatus::Online, now).await?;
-        crate::activity::machine(app, &pool, machine.id, Actor::Agent(machine.id), activity).await;
+        let joined = matches!(activity, Activity::MachineJoined { .. });
+        let event = crate::activity::machine(app, &pool, machine.id, Actor::Agent(machine.id), activity).await;
+        if joined {
+            let title = format!("{} joined {}", machine.name, pool.name);
+            let body = format!("Mesh IP {}.", machine.mesh_ip);
+            crate::alerts::event(app, &pool, machine, AlertKind::MachineJoined, title, body, event).await;
+        }
         Ok::<_, domain::store::StoreError>(())
     }
     .await;

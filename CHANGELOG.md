@@ -74,6 +74,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The install command allows terminals for the user who runs it (`INTF_TERMINAL_USERS=$(whoami)`).
 - A removed machine's links no longer show.
 - After a panel restart, machines aren't marked offline for the panel's own downtime.
+- Agents, terminals, pings, background jobs and rate limits go through `Bus`, `Lease` and
+  `RateLimiter` seams (in-process implementations, each with a contract test suite), so more
+  panel instances can be added later without changing callers.
+- A ping with no answer ends with every packet lost even across a panel restart (the agent watch
+  ends it), and only the machine it was sent to can answer it.
+- A terminal whose browser falls too far behind ends instead of silently dropping output.
 
 ### Fixed
 

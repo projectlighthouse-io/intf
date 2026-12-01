@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ids::{
-        ActivityEventId, ActivityEventUuid, JoinAttemptUuid, JoinTokenUuid, MachineId, MachineUuid, PingRunUuid,
-        PoolId, TeamId, TerminalSessionUuid, UserId,
+        AccessRuleUuid, ActivityEventId, ActivityEventUuid, JoinAttemptUuid, JoinTokenUuid, MachineId, MachineUuid,
+        PingRunUuid, PoolId, TeamId, TerminalSessionUuid, UserId,
     },
     join::JoinErrorCode,
     mesh::TerminalEndReason,
@@ -161,6 +161,34 @@ pub enum Activity {
         session: TerminalSessionUuid,
         /// Why.
         reason: TerminalEndReason,
+    },
+    /// An access rule was added.
+    #[serde(rename = "access_rule.added")]
+    AccessRuleAdded {
+        /// The rule.
+        rule: AccessRuleUuid,
+        /// Its name.
+        name: String,
+    },
+    /// An access rule was changed.
+    #[serde(rename = "access_rule.changed")]
+    AccessRuleChanged {
+        /// The rule.
+        rule: AccessRuleUuid,
+        /// Its name.
+        name: String,
+    },
+    /// An access rule was deleted.
+    #[serde(rename = "access_rule.deleted")]
+    AccessRuleDeleted {
+        /// Its name.
+        name: String,
+    },
+    /// The pool switched between allowing everything and default-deny.
+    #[serde(rename = "pool.access_mode_changed")]
+    AccessModeChanged {
+        /// The new mode.
+        mode: crate::access::AccessMode,
     },
 }
 

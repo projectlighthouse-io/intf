@@ -26,7 +26,7 @@ const shared = computed(() => usePage<SharedProps>().props)
 const switching = ref(false)
 
 /** "G then A" style jumps; only for the current pool, never while typing in a field. */
-const jumps: Record<string, string> = { a: '/machines/create', m: '', n: '/network', l: '/activity', s: '/settings' }
+const jumps: Record<string, string> = { a: '/machines/create', m: '', n: '/network', r: '/rules', l: '/activity', s: '/settings' }
 let pendingG = 0
 
 function typing(e: KeyboardEvent): boolean {

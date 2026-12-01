@@ -337,6 +337,8 @@ pub struct Node {
     is_hub: bool,
     up: bool,
     site: Option<String>,
+    /// Packets its firewall dropped for no rule, since its agent started.
+    dropped: i64,
 }
 
 /// A link on the map.
@@ -350,6 +352,8 @@ pub struct NetworkLink {
     up: bool,
     path: LinkPath,
     busy: bool,
+    /// `false`: no access rule lets any traffic use this link, so it's greyed out.
+    allowed: bool,
     endpoints: Vec<String>,
     /// Mean of the last ping; `None` until someone pings.
     latency_ms: Option<f64>,
@@ -385,6 +389,19 @@ pub async fn network(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<Ne
     let s = Snapshot::load(&cx, &access.pool).await.map_err(server_error)?;
     let now = Timestamp::now();
     let hub = s.hub().map(|h| h.machine.id);
+    let access = crate::mesh::Access::load(&cx.store, s.pool.id).await.map_err(server_error)?;
+    let members = access.members(&s.machines);
+    let firewalls = domain::store::AccessStore::firewall_states(&cx.store, s.pool.id).await.map_err(server_error)?;
+    let linked = |a: MachineId, b: MachineId| domain::access::linked(s.pool.access_mode, &access.rules, &members, a, b);
+    // A hub link carries all of its other end's traffic: it's in use when that machine may
+    // exchange anything with anyone. A direct link carries only its two ends'.
+    let allowed = |a: MachineId, b: MachineId| match hub {
+        Some(h) if h == a || h == b => {
+            let other = if h == a { b } else { a };
+            s.machines.iter().any(|m| m.machine.id != other && linked(m.machine.id, other))
+        }
+        _ => linked(a, b),
+    };
     let uuid_of = |id: MachineId| s.machines.iter().find(|m| m.machine.id == id).map(|m| m.machine.uuid);
     let nodes = s
         .machines
@@ -398,6 +415,7 @@ pub async fn network(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<Ne
             is_hub: hub == Some(m.machine.id),
             up: m.machine.status == MachineStatus::Online,
             site: None,
+            dropped: firewalls.iter().find(|f| f.machine_id == m.machine.id).map_or(0, |f| f.dropped_packets),
         })
         .collect();
     let hub_endpoint = s.hub().and_then(|h| h.presence.public_ip).map(|ip| format!("{ip}:{}", s.pool.wg_port.0));
@@ -413,6 +431,7 @@ pub async fn network(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<Ne
                 up: Snapshot::link_up(l, now),
                 path: l.path,
                 busy: l.updated_at.0 >= now.0 - 60 && l.rx_bytes.0 + l.tx_bytes.0 > 0,
+                allowed: allowed(l.machine_a_id, l.machine_b_id),
                 endpoints: hub_endpoint.clone().into_iter().collect(),
                 latency_ms: l.latency_ms.map(|m| (m.0 * 10.0).round() / 10.0),
                 tx_bytes: l.tx_bytes.0,
@@ -613,7 +632,11 @@ fn category(a: &Activity) -> Option<ActivityFilter> {
         | Activity::PasskeyAdded
         | Activity::PasskeyRemoved
         | Activity::ApiTokenCreated { .. }
-        | Activity::ApiTokenRevoked => ActivityFilter::Security,
+        | Activity::ApiTokenRevoked
+        | Activity::AccessRuleAdded { .. }
+        | Activity::AccessRuleChanged { .. }
+        | Activity::AccessRuleDeleted { .. }
+        | Activity::AccessModeChanged { .. } => ActivityFilter::Security,
         Activity::TeamCreated => return None,
     })
 }
@@ -714,6 +737,15 @@ async fn view(app: &App, machines: &[MachineWithPresence], e: ActivityEvent) -> 
         Activity::ApiTokenCreated { name } => other(format!("created API token “{name}”"), Tone::Idle),
         Activity::ApiTokenRevoked => other("revoked an API token".into(), Tone::Idle),
         Activity::TeamCreated => other("created the team".into(), Tone::Ink),
+        Activity::AccessRuleAdded { name, .. } => other(format!("added access rule “{name}”"), Tone::Ink),
+        Activity::AccessRuleChanged { name, .. } => other(format!("changed access rule “{name}”"), Tone::Idle),
+        Activity::AccessRuleDeleted { name } => other(format!("deleted access rule “{name}”"), Tone::Warn),
+        Activity::AccessModeChanged { mode: domain::access::AccessMode::DefaultDeny } => {
+            other("turned on default-deny: only traffic a rule allows crosses the mesh".into(), Tone::Warn)
+        }
+        Activity::AccessModeChanged { mode: domain::access::AccessMode::AllowAll } => {
+            other("turned off default-deny: every machine reaches every other".into(), Tone::Warn)
+        }
     };
     EventView { uuid: e.uuid, at: Rfc3339(e.created_at), actor, machine, body }
 }

@@ -5,7 +5,11 @@ import type { MachineUuid, Rfc3339 } from "./scalars";
 /**
  * A machine on the map.
  */
-export type MeshNode = { uuid: MachineUuid, name: string, kind: MachineKind, mesh_ip: string, public_ip: string | null, is_hub: boolean, up: boolean, site: string | null, };
+export type MeshNode = { uuid: MachineUuid, name: string, kind: MachineKind, mesh_ip: string, public_ip: string | null, is_hub: boolean, up: boolean, site: string | null, 
+/**
+ * Packets its firewall dropped for no rule, since its agent started.
+ */
+dropped: number, };
 
 /**
  * A network several machines share, such as a home router.
@@ -15,7 +19,11 @@ export type MeshSite = { key: string, name: string, public_ip: string, nat: bool
 /**
  * A link on the map.
  */
-export type NetworkLink = { a: MachineUuid, b: MachineUuid, a_name: string, b_name: string, up: boolean, path: LinkPath, busy: boolean, endpoints: Array<string>, 
+export type NetworkLink = { a: MachineUuid, b: MachineUuid, a_name: string, b_name: string, up: boolean, path: LinkPath, busy: boolean, 
+/**
+ * `false`: no access rule lets any traffic use this link, so it's greyed out.
+ */
+allowed: boolean, endpoints: Array<string>, 
 /**
  * Mean of the last ping; `None` until someone pings.
  */

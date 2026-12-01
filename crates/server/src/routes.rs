@@ -23,8 +23,8 @@ use crate::{
 /// Every route in one place.
 pub fn register(r: &mut Router<App>) {
     use handlers::{
-        account, accounts, add_machine, join_tokens, machines, passkeys, pool_pages, pools, teams, terminals,
-        two_factor,
+        access_rules, account, accounts, add_machine, join_tokens, machines, passkeys, pool_pages, pools, teams,
+        terminals, two_factor,
     };
 
     r.get("/up", handlers::up).name("up");
@@ -87,6 +87,11 @@ pub fn register(r: &mut Router<App>) {
         r.get("/pools/{pool}/settings/rotate-keys", pools::settings_rotate).name("pools.settings.rotate");
         r.patch("/pools/{pool}/settings", pools::update).name("pools.update");
         r.delete("/pools/{pool}", pools::destroy).name("pools.destroy");
+        r.get("/pools/{pool}/rules", access_rules::index).name("rules.index");
+        r.post("/pools/{pool}/rules", access_rules::store).name("rules.store");
+        r.patch("/pools/{pool}/rules/{rule}", access_rules::update).name("rules.update");
+        r.delete("/pools/{pool}/rules/{rule}", access_rules::destroy).name("rules.destroy");
+        r.patch("/pools/{pool}/access-mode", access_rules::mode).name("pools.access-mode");
         r.get("/pools/{pool}/settings/tokens", join_tokens::index).name("tokens.index");
         r.post("/pools/{pool}/tokens", join_tokens::store).name("join-tokens.store");
         r.delete("/pools/{pool}/tokens/{token}", join_tokens::destroy).name("join-tokens.destroy");

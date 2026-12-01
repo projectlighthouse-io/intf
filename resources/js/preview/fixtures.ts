@@ -315,14 +315,60 @@ export const network = {
     is_hub: m.is_hub,
     up: true,
     site: m.behind_nat ? 'home' : null,
+    dropped: 0,
   })),
   links: [
-    { a: pi.uuid, b: droplet.uuid, a_name: 'pi-4', b_name: 'do-lon1-01', up: true, path: 'direct' as const, busy: true, endpoints: ['81.2.3.4:41641'], latency_ms: 14, tx_bytes: 4.2e6, rx_bytes: 1.1e6, last_handshake_at: secondsAgo(12) },
-    { a: macMini.uuid, b: droplet.uuid, a_name: 'mac-mini', b_name: 'do-lon1-01', up: true, path: 'direct' as const, busy: false, endpoints: ['81.2.3.4:51932'], latency_ms: 13, tx_bytes: 2.8e6, rx_bytes: 0.9e6, last_handshake_at: secondsAgo(3) },
-    { a: macMini.uuid, b: pi.uuid, a_name: 'mac-mini', b_name: 'pi-4', up: true, path: 'direct' as const, busy: false, endpoints: ['192.168.1.10', '192.168.1.23'], latency_ms: 1, tx_bytes: 0.8e6, rx_bytes: 2.4e6, last_handshake_at: secondsAgo(41) },
+    { a: pi.uuid, b: droplet.uuid, a_name: 'pi-4', b_name: 'do-lon1-01', up: true, path: 'direct' as const, busy: true, allowed: true, endpoints: ['81.2.3.4:41641'], latency_ms: 14, tx_bytes: 4.2e6, rx_bytes: 1.1e6, last_handshake_at: secondsAgo(12) },
+    { a: macMini.uuid, b: droplet.uuid, a_name: 'mac-mini', b_name: 'do-lon1-01', up: true, path: 'direct' as const, busy: false, allowed: true, endpoints: ['81.2.3.4:51932'], latency_ms: 13, tx_bytes: 2.8e6, rx_bytes: 0.9e6, last_handshake_at: secondsAgo(3) },
+    { a: macMini.uuid, b: pi.uuid, a_name: 'mac-mini', b_name: 'pi-4', up: true, path: 'direct' as const, busy: false, allowed: true, endpoints: ['192.168.1.10', '192.168.1.23'], latency_ms: 1, tx_bytes: 0.8e6, rx_bytes: 2.4e6, last_handshake_at: secondsAgo(41) },
   ],
   handshake_every_s: 120,
   keepalive_s: 25,
+}
+
+/** Network under default-deny: the mac's link carries nothing a rule allows, and the pi drops packets. */
+export const networkDenied = {
+  ...network,
+  nodes: network.nodes.map((n) => (n.uuid === pi.uuid ? { ...n, dropped: 1284 } : n)),
+  links: network.links.map((l) => (l.a === macMini.uuid ? { ...l, allowed: false, busy: false } : l)),
+}
+
+const ruleSelectors = {
+  any: { value: 'any', label: 'Any machine' },
+  mac: { value: `machine:${macMini.uuid}`, label: 'mac-mini' },
+  db: { value: 'label:db', label: 'label db' },
+}
+
+/** The Rules page under default-deny, with the checker's answer showing. */
+export const rules = {
+  pool,
+  mode: 'default_deny' as const,
+  can_manage: true,
+  rules: [
+    { uuid: '01938f2a-0000-7000-8000-000000000101', name: 'ssh from mac', from: ruleSelectors.mac, to: ruleSelectors.any, protocol: 'tcp' as const, ports: '22', enabled: true },
+    { uuid: '01938f2a-0000-7000-8000-000000000102', name: 'postgres', from: ruleSelectors.any, to: ruleSelectors.db, protocol: 'tcp' as const, ports: '5432', enabled: true },
+    { uuid: '01938f2a-0000-7000-8000-000000000103', name: 'ping everything', from: ruleSelectors.any, to: ruleSelectors.any, protocol: 'icmp' as const, ports: '', enabled: false },
+  ],
+  machines: [droplet, macMini, pi].map((m) => ({ uuid: m.uuid, name: m.name, labels: m.labels })),
+  labels: ['db'],
+  firewalls: [
+    { uuid: droplet.uuid, name: droplet.name, tone: 'applied' as const, error: null, dropped: 312 },
+    { uuid: macMini.uuid, name: macMini.name, tone: 'failed' as const, error: 'pf is disabled, so access rules can’t be enforced: enable it with `sudo pfctl -E`', dropped: 0 },
+    { uuid: pi.uuid, name: pi.name, tone: 'pending' as const, error: null, dropped: 1284 },
+  ],
+  cut_off: [],
+  check: { allowed: false, text: 'mac-mini can’t reach pi-4 over TCP 80: no rule allows it', rules: [] },
+}
+
+/** The Rules page of an allow-all pool with nothing yet, as a member sees it. */
+export const rulesEmpty = {
+  ...rules,
+  mode: 'allow_all' as const,
+  can_manage: false,
+  rules: [],
+  firewalls: rules.firewalls.map((f) => ({ ...f, tone: 'allow_all' as const, error: null, dropped: 0 })),
+  cut_off: [['do-lon1-01', 'mac-mini'], ['do-lon1-01', 'pi-4'], ['mac-mini', 'pi-4']],
+  check: null,
 }
 
 /** ISO timestamp for a time of day `days` before NOW's date. */

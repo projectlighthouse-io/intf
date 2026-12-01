@@ -1,15 +1,16 @@
 <script setup lang="ts">
-/** Tabs under the top bar for one pool: Machines, Network, Activity, Settings. */
+/** Tabs under the top bar for one pool: Machines, Network, Rules, Activity, Settings. */
 import { Link } from '@inertiajs/vue3'
 import { computed } from 'vue'
 
-export type PoolTab = 'machines' | 'network' | 'activity' | 'settings'
+export type PoolTab = 'machines' | 'network' | 'rules' | 'activity' | 'settings'
 
 const props = defineProps<{ /** Pool uuid. */ pool: string; active: PoolTab }>()
 
 const tabs = computed(() => [
   { key: 'machines', label: 'Machines', href: `/pools/${props.pool}` },
   { key: 'network', label: 'Network', href: `/pools/${props.pool}/network` },
+  { key: 'rules', label: 'Rules', href: `/pools/${props.pool}/rules` },
   { key: 'activity', label: 'Activity', href: `/pools/${props.pool}/activity` },
   { key: 'settings', label: 'Settings', href: `/pools/${props.pool}/settings` },
 ])

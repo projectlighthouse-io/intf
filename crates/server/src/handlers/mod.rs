@@ -4,6 +4,7 @@
 // It is large, and that is fine: it is built once, on the way out.
 #![allow(clippy::result_large_err)]
 
+pub mod access_rules;
 pub mod account;
 pub mod accounts;
 pub mod add_machine;

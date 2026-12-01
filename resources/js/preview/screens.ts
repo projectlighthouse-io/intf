@@ -2,7 +2,7 @@
  * Every screen the preview can show: the Inertia component, its props and the URL the real app
  * would serve it at. Keys match the design canvas boards so screens can be compared one to one.
  */
-import { account, activity, at, guest, joinTokens, network, poolSettings, joined, joinFailed, joining, macMini, piDetail, pool, poolOverview, poolWithPiOffline, secondsAgo, shared, terminalScrollback } from './fixtures'
+import { account, activity, at, guest, joinTokens, network, networkDenied, rules, rulesEmpty, poolSettings, joined, joinFailed, joining, macMini, piDetail, pool, poolOverview, poolWithPiOffline, secondsAgo, shared, terminalScrollback } from './fixtures'
 import type { SharedProps } from '../types/shared'
 
 export interface Screen {
@@ -25,6 +25,9 @@ const poolUrl = `/pools/${pool.uuid}`
 export const screens: Screen[] = [
   { key: 'Main', group: 'Pool', component: 'pools/show', url: poolUrl, props: poolOverview },
   { key: 'Network', group: 'Pool', component: 'pools/network', url: `${poolUrl}/network`, props: network },
+  { key: 'NetworkDenied', group: 'Pool', component: 'pools/network', url: `${poolUrl}/network`, props: networkDenied },
+  { key: 'Rules', group: 'Pool', component: 'pools/rules', url: `${poolUrl}/rules`, props: rules },
+  { key: 'RulesEmpty', group: 'Pool', component: 'pools/rules', url: `${poolUrl}/rules`, props: rulesEmpty },
   { key: 'Activity', group: 'Pool', component: 'pools/activity', url: `${poolUrl}/activity`, props: activity },
   { key: 'PoolSettings', group: 'Settings', component: 'pools/settings', url: `${poolUrl}/settings`, props: poolSettings },
   { key: 'RotateKeys', group: 'Settings', component: 'pools/settings', url: `${poolUrl}/settings/rotate-keys`, props: { ...poolSettings, open: 'rotate' } },

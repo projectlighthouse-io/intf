@@ -115,11 +115,11 @@ const mapLabel = computed(() =>
           <template v-for="link in links" :key="`${link.a}-${link.b}`">
             <line
               :x1="pos(link.a).x" :y1="pos(link.a).y" :x2="pos(link.b).x" :y2="pos(link.b).y"
-              :class="!link.up ? 'down' : involvesHub(link) ? 'hub' : 'peer'"
+              :class="!link.allowed ? 'blocked' : !link.up ? 'down' : involvesHub(link) ? 'hub' : 'peer'"
               vector-effect="non-scaling-stroke"
             />
             <line
-              v-if="link.up && link.busy"
+              v-if="link.up && link.busy && link.allowed"
               class="flow"
               :x1="pos(link.b).x" :y1="pos(link.b).y" :x2="pos(link.a).x" :y2="pos(link.a).y"
               vector-effect="non-scaling-stroke"
@@ -144,6 +144,7 @@ const mapLabel = computed(() =>
             <span class="strong">{{ node.name }}</span>
             <span v-if="node.is_hub" class="mono tag">hub</span>
           </div>
+          <div v-if="node.dropped" class="mono addr dropped">{{ node.dropped.toLocaleString('en') }} dropped</div>
           <div class="mono addr muted">
             {{ node.mesh_ip }}<span v-if="node.is_hub && node.public_ip" class="hide-sm"> · {{ node.public_ip }}</span>
           </div>
@@ -167,7 +168,7 @@ const mapLabel = computed(() =>
         <div v-for="link in links" :key="`row-${link.a}-${link.b}`" class="row">
           <div class="who">
             <div class="strong">{{ link.a_name }} ⇄ {{ link.b_name }}</div>
-            <div class="muted small">{{ describe(link) }} · <span class="mono endpoint">{{ link.endpoints.join(' ⇄ ') }}</span></div>
+            <div class="muted small"><template v-if="!link.allowed">No rule allows traffic · </template>{{ describe(link) }} · <span class="mono endpoint">{{ link.endpoints.join(' ⇄ ') }}</span></div>
           </div>
           <div class="stats">
             <span class="latency">
@@ -252,6 +253,16 @@ line.down {
 
 line.down {
   stroke: var(--warn);
+}
+
+line.blocked {
+  stroke: var(--line-strong);
+  stroke-width: 1.2;
+  stroke-dasharray: 1 5;
+}
+
+.dropped {
+  color: var(--warn-text);
 }
 
 line.flow {

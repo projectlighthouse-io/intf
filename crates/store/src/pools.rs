@@ -40,11 +40,11 @@ impl PoolStore for SqliteStore {
                 PoolNetwork::Exactly(net) => net.0,
             };
 
-            let pool = sqlx::query_as::<_, Pool>(&format!(
+            let pool = sqlx::query_as::<_, Pool>(sqlx::AssertSqlSafe(&*format!(
                 "INSERT INTO pools (uuid, team_id, name, slug, description, mesh_cidr, created_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7) \
              RETURNING {POOL}"
-            ))
+            )))
             .bind(PoolUuid::new())
             .bind(new.team_id)
             .bind(new.name)
@@ -63,12 +63,14 @@ impl PoolStore for SqliteStore {
 
     async fn pool(&self, team: TeamId, uuid: PoolUuid) -> StoreResult<Pool> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!("SELECT {POOL} FROM pools WHERE uuid = $1 AND team_id = $2 AND deleted_at IS NULL"))
-                .bind(uuid)
-                .bind(team)
-                .fetch_one(p)
-                .await
-                .map_err(db)
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
+                "SELECT {POOL} FROM pools WHERE uuid = $1 AND team_id = $2 AND deleted_at IS NULL"
+            )))
+            .bind(uuid)
+            .bind(team)
+            .fetch_one(p)
+            .await
+            .map_err(db)
         })
     }
 
@@ -92,30 +94,36 @@ impl PoolStore for SqliteStore {
 
     async fn pool_by_id(&self, pool: PoolId) -> StoreResult<Option<Pool>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!("SELECT {POOL} FROM pools WHERE id = $1 AND deleted_at IS NULL"))
-                .bind(pool)
-                .fetch_optional(p)
-                .await
-                .map_err(db)
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
+                "SELECT {POOL} FROM pools WHERE id = $1 AND deleted_at IS NULL"
+            )))
+            .bind(pool)
+            .fetch_optional(p)
+            .await
+            .map_err(db)
         })
     }
 
     async fn live_pools(&self) -> StoreResult<Vec<Pool>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!("SELECT {POOL} FROM pools WHERE deleted_at IS NULL ORDER BY id"))
-                .fetch_all(p)
-                .await
-                .map_err(db)
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
+                "SELECT {POOL} FROM pools WHERE deleted_at IS NULL ORDER BY id"
+            )))
+            .fetch_all(p)
+            .await
+            .map_err(db)
         })
     }
 
     async fn find_pool(&self, uuid: PoolUuid) -> StoreResult<Option<Pool>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!("SELECT {POOL} FROM pools WHERE uuid = $1 AND deleted_at IS NULL"))
-                .bind(uuid)
-                .fetch_optional(p)
-                .await
-                .map_err(db)
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
+                "SELECT {POOL} FROM pools WHERE uuid = $1 AND deleted_at IS NULL"
+            )))
+            .bind(uuid)
+            .fetch_optional(p)
+            .await
+            .map_err(db)
         })
     }
 

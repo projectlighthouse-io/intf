@@ -44,12 +44,12 @@ impl RolloutStore for SqliteStore {
 
     async fn active_rollout_steps(&self) -> StoreResult<Vec<RolloutStep>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {STEP} \
              FROM agent_rollouts \
              WHERE version IN (SELECT version FROM agent_rollouts WHERE status IN ('pending', 'updating')) \
              ORDER BY version, position"
-            ))
+            )))
             .fetch_all(p)
             .await
             .map_err(db)

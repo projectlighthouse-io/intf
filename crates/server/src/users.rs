@@ -68,11 +68,11 @@ impl UserStore {
         open: bool,
     ) -> Result<Option<User>, sqlx::Error> {
         store::run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "INSERT INTO users (uuid, name, email, password_hash) SELECT $1, $2, $3, $4 \
              WHERE $5 OR NOT EXISTS (SELECT 1 FROM users) \
              RETURNING {USER}"
-            ))
+            )))
             .bind(Uuid::<User>::new())
             .bind(name)
             .bind(email)
@@ -86,7 +86,7 @@ impl UserStore {
     /// The user with this address, ignoring case.
     pub async fn by_email(&self, email: &str) -> Result<Option<User>, sqlx::Error> {
         store::run!(&self.pool, |p| {
-            sqlx::query_as(&format!("SELECT {USER} FROM users WHERE LOWER(email) = LOWER($1)"))
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!("SELECT {USER} FROM users WHERE LOWER(email) = LOWER($1)")))
                 .bind(email)
                 .fetch_optional(p)
                 .await
@@ -121,7 +121,10 @@ impl auth::Provider for UserStore {
 
     async fn find(&self, id: i64) -> Result<Option<User>, auth::Error> {
         store::run!(&self.pool, |p| {
-            Ok(sqlx::query_as(&format!("SELECT {USER} FROM users WHERE id = $1")).bind(id).fetch_optional(p).await?)
+            Ok(sqlx::query_as(sqlx::AssertSqlSafe(&*format!("SELECT {USER} FROM users WHERE id = $1")))
+                .bind(id)
+                .fetch_optional(p)
+                .await?)
         })
     }
 

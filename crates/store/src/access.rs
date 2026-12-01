@@ -73,12 +73,12 @@ impl AccessStore for SqliteStore {
 
     async fn access_rules(&self, pool: PoolId) -> StoreResult<Vec<AccessRule>> {
         let rows: Vec<RuleRow> = run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {RULE} \
              FROM access_rules \
              WHERE pool_id = $1 \
              ORDER BY id"
-            ))
+            )))
             .bind(pool)
             .fetch_all(p)
             .await
@@ -89,11 +89,11 @@ impl AccessStore for SqliteStore {
 
     async fn access_rule(&self, pool: PoolId, uuid: AccessRuleUuid) -> StoreResult<AccessRule> {
         let row: RuleRow = run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {RULE} \
              FROM access_rules \
              WHERE uuid = $1 AND pool_id = $2"
-            ))
+            )))
             .bind(uuid)
             .bind(pool)
             .fetch_one(p)
@@ -114,12 +114,12 @@ impl AccessStore for SqliteStore {
         let (from_kind, from_machine, from_label) = spec.from.columns();
         let (to_kind, to_machine, to_label) = spec.to.columns();
         let row: RuleRow = run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "INSERT INTO access_rules (uuid, pool_id, name, from_kind, from_machine_id, from_label, to_kind, \
                  to_machine_id, to_label, protocol, ports, enabled, created_by, created_at, updated_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14) \
              RETURNING {RULE}"
-            ))
+            )))
             .bind(AccessRuleUuid::new())
             .bind(pool)
             .bind(&spec.name)
@@ -146,13 +146,13 @@ impl AccessStore for SqliteStore {
         let (from_kind, from_machine, from_label) = spec.from.columns();
         let (to_kind, to_machine, to_label) = spec.to.columns();
         let row: RuleRow = run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "UPDATE access_rules \
              SET name = $1, from_kind = $2, from_machine_id = $3, from_label = $4, to_kind = $5, \
                  to_machine_id = $6, to_label = $7, protocol = $8, ports = $9, enabled = $10, updated_at = $11 \
              WHERE id = $12 \
              RETURNING {RULE}"
-            ))
+            )))
             .bind(&spec.name)
             .bind(from_kind)
             .bind(from_machine)

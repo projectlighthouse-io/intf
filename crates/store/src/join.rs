@@ -23,11 +23,11 @@ impl JoinTokenStore for SqliteStore {
                 JoinTokenKind::SingleUse => 1,
                 JoinTokenKind::Reusable => new.max_uses,
             };
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
             "INSERT INTO join_tokens (uuid, pool_id, name, prefix, token_hash, kind, max_uses, default_labels, expires_at, created_by, created_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
              RETURNING {TOKEN}"
-        ))
+        )))
         .bind(JoinTokenUuid::new())
         .bind(new.pool_id)
         .bind(new.name)
@@ -47,11 +47,11 @@ impl JoinTokenStore for SqliteStore {
 
     async fn find_join_token(&self, hash: &TokenHash) -> StoreResult<Option<JoinToken>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {TOKEN} \
              FROM join_tokens \
              WHERE token_hash = $1 AND pool_id IN (SELECT id FROM pools WHERE deleted_at IS NULL)"
-            ))
+            )))
             .bind(hash)
             .fetch_optional(p)
             .await
@@ -71,7 +71,7 @@ impl JoinTokenStore for SqliteStore {
 
     async fn find_join_token_by_uuid(&self, uuid: JoinTokenUuid) -> StoreResult<Option<JoinToken>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!("SELECT {TOKEN} FROM join_tokens WHERE uuid = $1"))
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!("SELECT {TOKEN} FROM join_tokens WHERE uuid = $1")))
                 .bind(uuid)
                 .fetch_optional(p)
                 .await
@@ -93,11 +93,13 @@ impl JoinTokenStore for SqliteStore {
 
     async fn join_tokens(&self, pool: PoolId) -> StoreResult<Vec<JoinToken>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!("SELECT {TOKEN} FROM join_tokens WHERE pool_id = $1 ORDER BY id DESC"))
-                .bind(pool)
-                .fetch_all(p)
-                .await
-                .map_err(db)
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
+                "SELECT {TOKEN} FROM join_tokens WHERE pool_id = $1 ORDER BY id DESC"
+            )))
+            .bind(pool)
+            .fetch_all(p)
+            .await
+            .map_err(db)
         })
     }
 
@@ -105,7 +107,7 @@ impl JoinTokenStore for SqliteStore {
         run!(&self.pool, |p| {
             // One statement checks and spends, so two agents racing for the last use can't
             // both win. A deleted pool's tokens never work.
-            let spent: Option<JoinToken> = sqlx::query_as(&format!(
+            let spent: Option<JoinToken> = sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "UPDATE join_tokens \
              SET use_count = use_count + 1 \
              WHERE token_hash = $1 \
@@ -114,7 +116,7 @@ impl JoinTokenStore for SqliteStore {
                AND use_count < max_uses \
                AND pool_id IN (SELECT id FROM pools WHERE deleted_at IS NULL) \
              RETURNING {TOKEN}"
-            ))
+            )))
             .bind(hash)
             .bind(now)
             .fetch_optional(p)
@@ -125,11 +127,11 @@ impl JoinTokenStore for SqliteStore {
             }
 
             // Refused: find out why, for the join attempt's error.
-            let token: Option<JoinToken> = sqlx::query_as(&format!(
+            let token: Option<JoinToken> = sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {TOKEN} \
              FROM join_tokens \
              WHERE token_hash = $1 AND pool_id IN (SELECT id FROM pools WHERE deleted_at IS NULL)"
-            ))
+            )))
             .bind(hash)
             .fetch_optional(p)
             .await
@@ -187,11 +189,11 @@ impl JoinAttemptStore for SqliteStore {
         now: Timestamp,
     ) -> StoreResult<JoinAttempt> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "INSERT INTO join_attempts (uuid, join_token_id, source_ip, steps, created_at) \
              VALUES ($1, $2, $3, $4, $5) \
              RETURNING {ATTEMPT}"
-            ))
+            )))
             .bind(JoinAttemptUuid::new())
             .bind(token)
             .bind(source_ip)
@@ -205,9 +207,9 @@ impl JoinAttemptStore for SqliteStore {
 
     async fn token_attempt(&self, token: JoinTokenId) -> StoreResult<Option<JoinAttempt>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {ATTEMPT} FROM join_attempts WHERE join_token_id = $1 ORDER BY id DESC LIMIT 1"
-            ))
+            )))
             .bind(token)
             .fetch_optional(p)
             .await
@@ -217,7 +219,7 @@ impl JoinAttemptStore for SqliteStore {
 
     async fn attempt(&self, uuid: JoinAttemptUuid) -> StoreResult<Option<JoinAttempt>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!("SELECT {ATTEMPT} FROM join_attempts WHERE uuid = $1"))
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!("SELECT {ATTEMPT} FROM join_attempts WHERE uuid = $1")))
                 .bind(uuid)
                 .fetch_optional(p)
                 .await
@@ -227,9 +229,9 @@ impl JoinAttemptStore for SqliteStore {
 
     async fn latest_attempt(&self, machine: MachineId) -> StoreResult<Option<JoinAttempt>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {ATTEMPT} FROM join_attempts WHERE machine_id = $1 ORDER BY id DESC LIMIT 1"
-            ))
+            )))
             .bind(machine)
             .fetch_optional(p)
             .await
@@ -244,11 +246,11 @@ impl JoinAttemptStore for SqliteStore {
             Pool::Postgres(_) => "steps -> -1 ->> 'status'",
         };
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {ATTEMPT} \
                  FROM join_attempts \
                  WHERE last_error IS NULL AND created_at < $1 AND {last_status} = 'running'"
-            ))
+            )))
             .bind(cutoff)
             .fetch_all(p)
             .await

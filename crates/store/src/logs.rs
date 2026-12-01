@@ -13,11 +13,13 @@ const SOURCE: &str = "id, uuid, machine_id, kind, target, enabled, dropped_lines
 impl LogStore for SqliteStore {
     async fn log_sources(&self, machine: MachineId) -> StoreResult<Vec<LogSource>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!("SELECT {SOURCE} FROM log_sources WHERE machine_id = $1 ORDER BY id"))
-                .bind(machine)
-                .fetch_all(p)
-                .await
-                .map_err(db)
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
+                "SELECT {SOURCE} FROM log_sources WHERE machine_id = $1 ORDER BY id"
+            )))
+            .bind(machine)
+            .fetch_all(p)
+            .await
+            .map_err(db)
         })
     }
 
@@ -29,11 +31,11 @@ impl LogStore for SqliteStore {
         now: Timestamp,
     ) -> StoreResult<LogSource> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "INSERT INTO log_sources (uuid, machine_id, kind, target, created_at) \
              VALUES ($1, $2, $3, $4, $5) \
              RETURNING {SOURCE}"
-            ))
+            )))
             .bind(LogSourceUuid::new())
             .bind(machine)
             .bind(kind)
@@ -128,7 +130,8 @@ impl LogStore for SqliteStore {
              LIMIT ${limit_at}"
         );
         run!(&self.pool, |p| {
-            let mut query = sqlx::query_as(&sql).bind(machine).bind(q.source).bind(q.since).bind(q.after);
+            let mut query =
+                sqlx::query_as(sqlx::AssertSqlSafe(&*sql)).bind(machine).bind(q.source).bind(q.since).bind(q.after);
             if let Some(t) = &term {
                 query = query.bind(t);
             }

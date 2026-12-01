@@ -56,7 +56,10 @@ pub async fn memory() -> Db {
 async fn postgres(url: &str, max: u32) -> Db {
     let admin = sqlx::PgPool::connect(url).await.expect("admin connect");
     let name = format!("intf_t_{}", uuid::Uuid::now_v7().simple());
-    sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.expect("a fresh database");
+    sqlx::query(sqlx::AssertSqlSafe(&*format!("CREATE DATABASE {name}")))
+        .execute(&admin)
+        .await
+        .expect("a fresh database");
     admin.close().await;
     let base = url.rsplit_once('/').map_or(url, |(b, _)| b);
     let pool =

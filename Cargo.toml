@@ -5,37 +5,37 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.99"
 publish = false
 license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 # Toolkit, pinned to one commit so builds are reproducible. Bump deliberately.
-auth = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-command = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-crypt = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-configured = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-mail = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-db = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-passkeys = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-route = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-csrf = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-factor2 = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-inertia = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-securecookie = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-session = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-validate = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-socialite = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-teams = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-vite = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
-throttle = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "aaa85bd" }
+auth = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+command = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+crypt = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+configured = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+mail = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+db = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+passkeys = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+route = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+csrf = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+factor2 = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+inertia = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+securecookie = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+session = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+validate = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+socialite = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+teams = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+vite = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
+throttle = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 
 clap = { version = "4", features = ["derive"] }
 ipnet = { version = "2", features = ["serde"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "postgres", "macros", "migrate"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "postgres", "macros", "migrate"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
@@ -63,6 +63,9 @@ unnested_or_patterns = "warn"
 dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"
+# New in 1.99. Its one hit is the agent's fake log ticker (`for n in 0u64..`), which can't
+# wrap in practice; allowed here so crates/agent stays unchanged during the Laravel migration.
+for_unbounded_range = "allow"
 
 # macOS 27's `strip` corrupts proc-macro dylibs in release builds (dlopen: "mis-aligned
 # LINKEDIT string pool"). Build tools stay unstripped; the binaries we ship are unaffected.

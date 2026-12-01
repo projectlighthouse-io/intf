@@ -57,12 +57,12 @@ impl UserStore {
     /// The user linked to this provider account.
     pub async fn by_social(&self, provider: &str, provider_id: &str) -> Result<Option<User>, sqlx::Error> {
         store::run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {USER} \
              FROM users u \
              JOIN social_accounts s ON s.user_id = u.id \
              WHERE s.provider = $1 AND s.provider_id = $2"
-            ))
+            )))
             .bind(provider)
             .bind(provider_id)
             .fetch_optional(p)

@@ -51,11 +51,11 @@ impl ActivityStore for SqliteStore {
                 Actor::System => ("system", None, e.machine_id),
             };
             let (action, data) = e.activity.to_columns().map_err(|err| StoreError::Corrupt(err.to_string()))?;
-            let row = sqlx::query_as::<_, EventRow>(&format!(
+            let row = sqlx::query_as::<_, EventRow>(sqlx::AssertSqlSafe(&*format!(
             "INSERT INTO activity_events (uuid, team_id, pool_id, machine_id, actor_kind, actor_user_id, action, data, ip, created_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
              RETURNING {EVENT}"
-        ))
+        )))
         .bind(ActivityEventUuid::new())
         .bind(e.team_id)
         .bind(e.pool_id)
@@ -80,7 +80,7 @@ impl ActivityStore for SqliteStore {
         limit: u32,
     ) -> StoreResult<Vec<ActivityEvent>> {
         run!(&self.pool, |p| {
-            let rows = sqlx::query_as::<_, EventRow>(&format!(
+            let rows = sqlx::query_as::<_, EventRow>(sqlx::AssertSqlSafe(&*format!(
                 // The pool's events, and its team's own (sign-ins, two-factor, tokens), which have no pool.
                 "SELECT {EVENT} \
              FROM activity_events \
@@ -88,7 +88,7 @@ impl ActivityStore for SqliteStore {
                AND (CAST($2 AS BIGINT) IS NULL OR id < $2) \
              ORDER BY id DESC \
              LIMIT $3"
-            ))
+            )))
             .bind(pool)
             .bind(before)
             .bind(i64::from(limit))
@@ -101,11 +101,13 @@ impl ActivityStore for SqliteStore {
 
     async fn activity_event(&self, uuid: ActivityEventUuid) -> StoreResult<Option<ActivityEvent>> {
         run!(&self.pool, |p| {
-            let row = sqlx::query_as::<_, EventRow>(&format!("SELECT {EVENT} FROM activity_events WHERE uuid = $1"))
-                .bind(uuid)
-                .fetch_optional(p)
-                .await
-                .map_err(db)?;
+            let row = sqlx::query_as::<_, EventRow>(sqlx::AssertSqlSafe(&*format!(
+                "SELECT {EVENT} FROM activity_events WHERE uuid = $1"
+            )))
+            .bind(uuid)
+            .fetch_optional(p)
+            .await
+            .map_err(db)?;
             row.map(event).transpose()
         })
     }
@@ -159,13 +161,13 @@ impl ActivityStore for SqliteStore {
         limit: u32,
     ) -> StoreResult<Vec<ActivityEvent>> {
         run!(&self.pool, |p| {
-            let rows = sqlx::query_as::<_, EventRow>(&format!(
+            let rows = sqlx::query_as::<_, EventRow>(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {EVENT} \
              FROM activity_events \
              WHERE team_id = $1 AND (CAST($2 AS BIGINT) IS NULL OR id < $2) \
              ORDER BY id DESC \
              LIMIT $3"
-            ))
+            )))
             .bind(team)
             .bind(before)
             .bind(i64::from(limit))

@@ -43,11 +43,11 @@ impl AlertStore for SqliteStore {
             deleted: bool,
         }
         let row: Option<Row> = run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {CHANNEL}, deleted_at IS NOT NULL AS deleted \
              FROM alert_channels \
              WHERE id = $1"
-            ))
+            )))
             .bind(channel)
             .fetch_optional(p)
             .await
@@ -58,12 +58,12 @@ impl AlertStore for SqliteStore {
 
     async fn alert_channels(&self, pool: PoolId) -> StoreResult<Vec<AlertChannel>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {CHANNEL} \
              FROM alert_channels \
              WHERE pool_id = $1 AND deleted_at IS NULL \
              ORDER BY id"
-            ))
+            )))
             .bind(pool)
             .fetch_all(p)
             .await
@@ -73,11 +73,11 @@ impl AlertStore for SqliteStore {
 
     async fn alert_channel(&self, pool: PoolId, uuid: AlertChannelUuid) -> StoreResult<AlertChannel> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {CHANNEL} \
              FROM alert_channels \
              WHERE uuid = $1 AND pool_id = $2 AND deleted_at IS NULL"
-            ))
+            )))
             .bind(uuid)
             .bind(pool)
             .fetch_one(p)
@@ -88,11 +88,11 @@ impl AlertStore for SqliteStore {
 
     async fn create_alert_channel(&self, new: NewChannel, now: Timestamp) -> StoreResult<AlertChannel> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "INSERT INTO alert_channels (uuid, pool_id, kind, name, config, created_by, created_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7) \
              RETURNING {CHANNEL}"
-            ))
+            )))
             .bind(AlertChannelUuid::new())
             .bind(new.pool_id)
             .bind(new.kind)
@@ -309,7 +309,13 @@ impl AlertStore for SqliteStore {
              RETURNING {DELIVERY}"
         );
         run!(&self.pool, |p| {
-            sqlx::query_as(&sql).bind(now).bind(Timestamp(now.0 + hold)).bind(limit).fetch_all(p).await.map_err(db)
+            sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
+                .bind(now)
+                .bind(Timestamp(now.0 + hold))
+                .bind(limit)
+                .fetch_all(p)
+                .await
+                .map_err(db)
         })
     }
 
@@ -447,13 +453,13 @@ impl NotificationStore for SqliteStore {
         limit: i64,
     ) -> StoreResult<Vec<Notification>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {NOTIFICATION} \
              FROM notifications \
              WHERE user_id = $1 AND (CAST($2 AS BIGINT) IS NULL OR id < (SELECT id FROM notifications WHERE uuid = $3)) \
              ORDER BY id DESC \
              LIMIT $4"
-            ))
+            )))
             .bind(user)
             .bind(before.map(|_| 1_i64))
             .bind(before)

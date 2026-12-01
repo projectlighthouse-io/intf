@@ -55,7 +55,7 @@ macro_rules! text_column {
         {
             fn encode_by_ref(
                 &self,
-                buf: &mut <DB as sqlx::Database>::ArgumentBuffer<'q>,
+                buf: &mut <DB as sqlx::Database>::ArgumentBuffer,
             ) -> Result<IsNull, BoxDynError> {
                 <String as Encode<'q, DB>>::encode(self.to_string(), buf)
             }
@@ -324,7 +324,7 @@ macro_rules! unsigned_column {
         {
             fn encode_by_ref(
                 &self,
-                buf: &mut <DB as sqlx::Database>::ArgumentBuffer<'q>,
+                buf: &mut <DB as sqlx::Database>::ArgumentBuffer,
             ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
                 <$wide>::from(self.0).encode_by_ref(buf)
             }

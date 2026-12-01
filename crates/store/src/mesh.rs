@@ -77,14 +77,14 @@ impl MeshLinkStore for SqliteStore {
     async fn links(&self, pool: PoolId) -> StoreResult<Vec<MeshLink>> {
         run!(&self.pool, |p| {
             // A removed machine's links go with it.
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {LINK} \
              FROM mesh_links \
              WHERE pool_id = $1 \
                AND machine_a_id IN (SELECT id FROM machines WHERE removed_at IS NULL) \
                AND machine_b_id IN (SELECT id FROM machines WHERE removed_at IS NULL) \
              ORDER BY machine_a_id, machine_b_id"
-            ))
+            )))
             .bind(pool)
             .fetch_all(p)
             .await
@@ -96,9 +96,9 @@ impl MeshLinkStore for SqliteStore {
 impl MetricsStore for SqliteStore {
     async fn record_metric(&self, m: MachineMetric) -> StoreResult<()> {
         run!(&self.pool, |p| {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(&*format!(
                 "INSERT INTO machine_metrics ({METRIC}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING"
-            ))
+            )))
             .bind(m.machine_id)
             .bind(m.recorded_at)
             .bind(m.cpu_pct)
@@ -185,9 +185,9 @@ impl MetricsStore for SqliteStore {
 
     async fn metrics(&self, machine: MachineId, since: Timestamp) -> StoreResult<Vec<MachineMetric>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {METRIC} FROM machine_metrics WHERE machine_id = $1 AND recorded_at >= $2 ORDER BY recorded_at"
-            ))
+            )))
             .bind(machine)
             .bind(since)
             .fetch_all(p)
@@ -218,11 +218,11 @@ impl PingStore for SqliteStore {
         now: Timestamp,
     ) -> StoreResult<PingRun> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
             "INSERT INTO ping_runs (uuid, from_machine_id, to_machine_id, requested_by, sent, received, created_at) \
              VALUES ($1, $2, $3, $4, $5, 0, $6) \
              RETURNING {PING}"
-        ))
+        )))
         .bind(PingRunUuid::new())
         .bind(from)
         .bind(to)
@@ -245,12 +245,12 @@ impl PingStore for SqliteStore {
             let got: Vec<f64> = replies.iter().flatten().copied().collect();
             #[allow(clippy::cast_precision_loss)] // at most 10 packets
             let avg = (!got.is_empty()).then(|| got.iter().sum::<f64>() / got.len() as f64);
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "UPDATE ping_runs \
              SET sent = $1, received = $2, avg_ms = $3, replies = $4 \
              WHERE id = $5 AND replies IS NULL AND (CAST($6 AS BIGINT) IS NULL OR from_machine_id = $6) \
              RETURNING {PING}"
-            ))
+            )))
             .bind(i64::try_from(replies.len()).unwrap_or(i64::MAX))
             .bind(i64::try_from(got.len()).unwrap_or(i64::MAX))
             .bind(avg)
@@ -265,11 +265,11 @@ impl PingStore for SqliteStore {
 
     async fn unanswered_pings(&self, now: Timestamp, grace: i64) -> StoreResult<Vec<PingRun>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {PING} \
              FROM ping_runs \
              WHERE replies IS NULL AND created_at + sent + $2 <= $1"
-            ))
+            )))
             .bind(now)
             .bind(grace)
             .fetch_all(p)
@@ -280,11 +280,13 @@ impl PingStore for SqliteStore {
 
     async fn latest_ping(&self, to: MachineId) -> StoreResult<Option<PingRun>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!("SELECT {PING} FROM ping_runs WHERE to_machine_id = $1 ORDER BY id DESC LIMIT 1"))
-                .bind(to)
-                .fetch_optional(p)
-                .await
-                .map_err(db)
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
+                "SELECT {PING} FROM ping_runs WHERE to_machine_id = $1 ORDER BY id DESC LIMIT 1"
+            )))
+            .bind(to)
+            .fetch_optional(p)
+            .await
+            .map_err(db)
         })
     }
 }
@@ -298,9 +300,9 @@ impl TerminalStore for SqliteStore {
         now: Timestamp,
     ) -> StoreResult<TerminalSession> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
             "INSERT INTO terminal_sessions (uuid, machine_id, user_id, unix_user, started_at) VALUES ($1, $2, $3, $4, $5) RETURNING {TERMINAL}"
-        ))
+        )))
         .bind(TerminalSessionUuid::new())
         .bind(machine)
         .bind(user)
@@ -334,7 +336,7 @@ impl TerminalStore for SqliteStore {
 
     async fn terminal(&self, uuid: TerminalSessionUuid) -> StoreResult<Option<TerminalSession>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!("SELECT {TERMINAL} FROM terminal_sessions WHERE uuid = $1"))
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!("SELECT {TERMINAL} FROM terminal_sessions WHERE uuid = $1")))
                 .bind(uuid)
                 .fetch_optional(p)
                 .await
@@ -344,9 +346,9 @@ impl TerminalStore for SqliteStore {
 
     async fn open_terminals(&self, user: UserId) -> StoreResult<Vec<TerminalSession>> {
         run!(&self.pool, |p| {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {TERMINAL} FROM terminal_sessions WHERE user_id = $1 AND ended_at IS NULL ORDER BY id DESC"
-            ))
+            )))
             .bind(user)
             .fetch_all(p)
             .await

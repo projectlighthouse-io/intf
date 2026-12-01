@@ -9,6 +9,17 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Maintenance windows per machine: until a time or until ended, with a note. No alert opens,
+  closes or fires while one lasts. "Isolate" keeps only the machine's link to the hub (its
+  firewall accepts only the hub; every other machine stops accepting it). A badge shows on the
+  machine page, the overview and the network map.
+- Restart a machine's agent (WireGuard stays up) or reboot the machine: owners and admins, in
+  sudo mode, with the machine's name typed back.
+- Agent self-update, groundwork: agents verify a release's SHA-256 and its ed25519 signature
+  against the key built into them (`crates/agent/release.pub`), swap their binary, and roll back
+  if the new one doesn't reach the panel within 60 s. The panel rolls a version out one machine
+  at a time, the hub last, and stops at the first machine that doesn't come back. Not usable
+  yet: no release key is set (agents refuse every update), and the Updates page isn't built.
 - Metrics history: network traffic per machine, minute rollups kept 14 days and hour rollups a
   year (raw samples now 48 hours). The machine page charts CPU, memory and network in/out over
   1 hour, 24 hours, 7 days or 30 days, as plain SVG.

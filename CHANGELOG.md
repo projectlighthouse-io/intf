@@ -9,6 +9,22 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Alerts. Per pool: machine offline (after N minutes without a heartbeat) and back online,
+  hub unreachable, link down, firewall failed, CPU/memory/disk over a threshold for N minutes,
+  join failed, new machine joined, and agent outdated. Each fires once when it starts and once
+  when it ends.
+- Alert channels: email, Discord, Slack, ntfy and a generic webhook (JSON, signed: verify
+  `X-Intf-Signature: sha256=<hex>` = HMAC-SHA256 of `"<X-Intf-Timestamp>.<body>"` with the
+  channel's `whsec_…` secret, shown once). Channel settings are encrypted with `APP_KEY`.
+  "Send test" on each channel. HTTP channels may only reach public addresses; set
+  `[alerts] allow_private_targets = true` to post to a local test server.
+- Deliveries go through a queue with retries (30 s, doubling, six tries); the Alerts page shows
+  what failed and why.
+- The bell: a panel with the latest notifications, mark read, and a notifications page. Alerts
+  that are on always reach the bell of everyone in the team.
+- The activity feed says which channels an offline or back-online alert went to, and points
+  out sign-ins from a browser the person hadn't used before (also sent to their bell).
+- `[rate_limits] alert_test` limits "Send test" (default 5 per minute per user).
 - Access rules (zero trust). A pool either allows all mesh traffic (the default, and what
   existing pools keep) or runs default-deny, where only traffic a rule allows gets through.
   Rules allow only, have no order, and go from any machine, one machine or a label to the

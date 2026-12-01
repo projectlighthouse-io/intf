@@ -9,6 +9,20 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Access rules (zero trust). A pool either allows all mesh traffic (the default, and what
+  existing pools keep) or runs default-deny, where only traffic a rule allows gets through.
+  Rules allow only, have no order, and go from any machine, one machine or a label to the
+  same, for TCP, UDP, ICMP or any protocol, on ports or port ranges.
+- Each machine enforces its own inbound rules on the mesh interface: nftables on Linux (its
+  own `inet intf` table, replaced in one transaction), a pf anchor (`com.apple/intf`) on a Mac.
+  Replies to a machine's own connections always get back in; everything else is dropped and
+  counted. A machine that can't apply its rules takes its mesh down (fails closed) and reports
+  why. On a Mac pf must already be on (`sudo pfctl -E`); intf doesn't switch it on.
+- A Rules tab per pool: add, edit and delete rules, a "can A reach B on port P?" checker, each
+  machine's firewall state and dropped packets, and the default-deny switch (sudo mode, after
+  showing which machines would be cut off from each other).
+- The network map greys out links no rule lets traffic use and shows dropped packets.
+- Rule changes and default-deny switches are in the activity log, under Security.
 - Every page bound to real data: shared props (user, team, pools, commit, panel host,
   command palette), pool overview (capacity, mesh health, machines, links, offline
   machines), network map, and the activity feed with filters and "load older".

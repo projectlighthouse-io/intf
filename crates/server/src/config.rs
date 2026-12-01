@@ -130,7 +130,7 @@ pub struct AgentsConfig {
     /// How often the server checks for both.
     #[serde(with = "configured::duration")]
     pub check_every: Duration,
-    /// Health samples older than this are deleted.
+    /// Raw health samples older than this are deleted (rollups stay longer).
     #[serde(with = "configured::duration")]
     pub metrics_retention: Duration,
     /// A terminal nobody typed in for this long is closed.
@@ -144,7 +144,7 @@ impl Default for AgentsConfig {
             offline_after: Duration::from_secs(60),
             handshake_timeout: Duration::from_secs(25),
             check_every: Duration::from_secs(5),
-            metrics_retention: Duration::from_secs(7 * 86_400),
+            metrics_retention: Duration::from_secs(48 * 3600),
             terminal_idle: Duration::from_secs(15 * 60),
         }
     }

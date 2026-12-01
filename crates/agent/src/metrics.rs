@@ -17,6 +17,10 @@ pub trait Source: Send {
     fn sample(&mut self) -> proto::Metrics;
     /// Hardware and OS.
     fn facts(&self) -> proto::Facts;
+    /// Bytes received and sent so far on the machine's own interfaces (counters).
+    fn net(&self) -> Option<(u64, u64)> {
+        None
+    }
 }
 
 /// The source for a driver: the same config name that picks WireGuard.
@@ -24,35 +28,50 @@ pub fn source(driver: DriverName) -> Box<dyn Source> {
     match driver {
         DriverName::Linux => Box::new(Proc::new()),
         DriverName::MacOs => Box::new(Darwin),
-        DriverName::Fake => Box::new(Fake),
+        DriverName::Fake => Box::new(Fake::default()),
     }
 }
 
-/// Samples a [`Source`] at each heartbeat.
-pub struct Sampler(Arc<Mutex<Box<dyn Source>>>);
+/// Samples a [`Source`] at each heartbeat. Network counters become the bytes moved since
+/// the previous sample.
+pub struct Sampler {
+    source: Arc<Mutex<Box<dyn Source>>>,
+    prev_net: Option<(u64, u64)>,
+}
 
 impl Sampler {
     pub(crate) fn new(source: Box<dyn Source>) -> Self {
-        Self(Arc::new(Mutex::new(source)))
+        Self { source: Arc::new(Mutex::new(source)), prev_net: None }
     }
 
     /// A sample now.
     pub async fn sample(&mut self) -> proto::Metrics {
-        let source = Arc::clone(&self.0);
-        let sampled = tokio::task::spawn_blocking(move || source.lock().map(|mut s| s.sample()).unwrap_or_default());
-        sampled.await.unwrap_or_default()
+        let source = Arc::clone(&self.source);
+        let sampled =
+            tokio::task::spawn_blocking(move || source.lock().map(|mut s| (s.sample(), s.net())).unwrap_or_default());
+        let (mut m, net) = sampled.await.unwrap_or_default();
+        if let (Some((rx0, tx0)), Some((rx1, tx1))) = (self.prev_net, net) {
+            // A counter that went backwards was reset (interface replaced): count from zero.
+            m.net_rx_bytes = Some(if rx1 >= rx0 { rx1 - rx0 } else { rx1 });
+            m.net_tx_bytes = Some(if tx1 >= tx0 { tx1 - tx0 } else { tx1 });
+        }
+        self.prev_net = net;
+        m
     }
 
     /// Hardware and OS.
     pub async fn facts(&self) -> proto::Facts {
-        let source = Arc::clone(&self.0);
+        let source = Arc::clone(&self.source);
         let read = tokio::task::spawn_blocking(move || source.lock().map(|s| s.facts()).unwrap_or_default());
         read.await.unwrap_or_default()
     }
 }
 
 /// Fixed numbers, touching nothing.
-pub struct Fake;
+#[derive(Default)]
+pub struct Fake {
+    ticks: std::sync::atomic::AtomicU64,
+}
 
 impl Source for Fake {
     fn sample(&mut self) -> proto::Metrics {
@@ -63,7 +82,15 @@ impl Source for Fake {
             disk_used_bytes: Some(8 << 30),
             temp_c: Some(48.0),
             swap_used_bytes: Some(0),
+            net_rx_bytes: None,
+            net_tx_bytes: None,
         }
+    }
+
+    fn net(&self) -> Option<(u64, u64)> {
+        // Counters that grow by 1 KB in and 2 KB out between any two samples.
+        let n = self.ticks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Some((n * 1024, n * 2048))
     }
 
     fn facts(&self) -> proto::Facts {
@@ -119,7 +146,13 @@ impl Source for Proc {
             temp_c: read("/sys/class/thermal/thermal_zone0/temp")
                 .and_then(|t| t.trim().parse::<f64>().ok())
                 .map(|m| m / 1000.0),
+            net_rx_bytes: None,
+            net_tx_bytes: None,
         }
+    }
+
+    fn net(&self) -> Option<(u64, u64)> {
+        read("/proc/net/dev").map(|d| proc_net(&d))
     }
 
     fn facts(&self) -> proto::Facts {
@@ -153,7 +186,13 @@ impl Source for Darwin {
             disk_used_bytes: disk(DARWIN_DATA).map(|d| d.used),
             temp_c: None,
             swap_used_bytes: run("sysctl", &["-n", "vm.swapusage"]).and_then(|o| swapusage(&o)),
+            net_rx_bytes: None,
+            net_tx_bytes: None,
         }
+    }
+
+    fn net(&self) -> Option<(u64, u64)> {
+        run("netstat", &["-ibn"]).map(|o| netstat(&o))
     }
 
     fn facts(&self) -> proto::Facts {
@@ -168,6 +207,40 @@ impl Source for Darwin {
             booted_at: sysctl("kern.boottime").and_then(|b| boottime(&b)),
         }
     }
+}
+
+/// Interfaces left out of the network totals: loopback, and the mesh itself (its traffic
+/// already crosses a physical interface).
+fn skip_interface(name: &str) -> bool {
+    name.starts_with("lo") || name.starts_with("utun") || name.starts_with("wg") || name == wg::linux::INTERFACE
+}
+
+/// Received and sent bytes summed over `/proc/net/dev`.
+fn proc_net(dev: &str) -> (u64, u64) {
+    dev.lines()
+        .filter_map(|l| l.split_once(':'))
+        .filter(|(name, _)| !skip_interface(name.trim()))
+        .filter_map(|(_, rest)| {
+            let f: Vec<u64> = rest.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+            Some((*f.first()?, *f.get(8)?))
+        })
+        .fold((0, 0), |(rx, tx), (r, t)| (rx + r, tx + t))
+}
+
+/// Received and sent bytes summed over `netstat -ibn`'s link rows (counted from the right:
+/// the address column is empty for some interfaces).
+fn netstat(out: &str) -> (u64, u64) {
+    out.lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            let name = f.first()?.trim_end_matches('*');
+            if !f.get(2)?.starts_with("<Link#") || skip_interface(name) || f.len() < 8 {
+                return None;
+            }
+            Some((f[f.len() - 5].parse::<u64>().ok()?, f[f.len() - 2].parse::<u64>().ok()?))
+        })
+        .fold((0, 0), |(rx, tx), (r, t)| (rx + r, tx + t))
 }
 
 fn read(path: &str) -> Option<String> {
@@ -303,6 +376,29 @@ mod tests {
         assert_eq!(boottime("{ sec = 1700000000, usec = 12345 } Thu Nov 30 10:00:00 2026"), Some(1_700_000_000));
         let d = df("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 2000 500 1500 25% /\n");
         assert!(d.is_some_and(|d| d.total == 2000 * 1024 && d.used == 500 * 1024));
+    }
+
+    #[test]
+    fn network_counters_parse_without_loopback_or_mesh() {
+        let dev = "Inter-|   Receive |  Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes ...\n\
+                       lo: 500 5 0 0 0 0 0 0 500 5 0 0 0 0 0 0\n\
+                     eth0: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0\n\
+                    intf0: 300 3 0 0 0 0 0 0 400 4 0 0 0 0 0 0\n";
+        assert_eq!(proc_net(dev), (1000, 2000));
+        let ns = "Name Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll\n\
+                  lo0 16384 <Link#1> 10 0 900 10 0 900 0\n\
+                  en0 1500 <Link#11> aa:bb:cc:dd:ee:ff 50 0 7000 40 0 3000 0\n\
+                  en0 1500 192.168.1 192.168.1.10 50 - 7000 40 - 3000 -\n\
+                  utun4 1380 <Link#20> 5 0 100 5 0 100 0\n";
+        assert_eq!(netstat(ns), (7000, 3000));
+    }
+
+    #[tokio::test]
+    async fn network_is_reported_as_bytes_since_the_last_sample() {
+        let mut s = Sampler::new(source(DriverName::Fake));
+        assert_eq!(s.sample().await.net_rx_bytes, None, "nothing to compare with yet");
+        let m = s.sample().await;
+        assert_eq!((m.net_rx_bytes, m.net_tx_bytes), (Some(1024), Some(2048)));
     }
 
     #[tokio::test]

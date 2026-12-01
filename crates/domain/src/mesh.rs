@@ -99,6 +99,50 @@ pub struct MachineMetric {
     pub temp_c: Option<f64>,
     /// Swap in use.
     pub swap_used_bytes: Option<Bytes>,
+    /// Bytes received since the previous sample.
+    pub net_rx_bytes: Option<Bytes>,
+    /// Bytes sent since the previous sample.
+    pub net_tx_bytes: Option<Bytes>,
+}
+
+/// How much time one rollup covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type, Serialize, Deserialize)]
+#[sqlx(type_name = "TEXT", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum RollupSize {
+    /// One minute, from raw samples.
+    Minute,
+    /// One hour, from minute rollups.
+    Hour,
+}
+
+impl RollupSize {
+    /// Its length in seconds.
+    pub fn secs(self) -> i64 {
+        match self {
+            Self::Minute => 60,
+            Self::Hour => 3600,
+        }
+    }
+}
+
+/// A machine's samples summed up over a minute or an hour.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct MetricRollup {
+    /// Start of the bucket.
+    pub bucket_at: Timestamp,
+    /// Mean CPU busy.
+    pub cpu_avg: Option<f64>,
+    /// Highest CPU busy.
+    pub cpu_max: Option<f64>,
+    /// Mean memory in use.
+    pub mem_used_avg: Option<Bytes>,
+    /// Most disk in use.
+    pub disk_used_max: Option<Bytes>,
+    /// Bytes received during the bucket.
+    pub net_rx_bytes: Option<Bytes>,
+    /// Bytes sent during the bucket.
+    pub net_tx_bytes: Option<Bytes>,
 }
 
 /// Why an agent's connection ended.

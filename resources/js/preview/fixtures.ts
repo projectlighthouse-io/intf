@@ -202,6 +202,25 @@ function series(ys: number[]): number[] {
   return ys.map((y) => ((32 - y) / 32) * 100)
 }
 
+/** 24 hours of 15-minute points: a daily CPU hump, steady memory, a backup's burst of traffic, and a gap. */
+function dayHistory() {
+  const to = Math.floor(Date.parse(NOW) / 1000 / 900) * 900 + 900
+  const from = to - 86_400
+  const points = Array.from({ length: 96 }, (_, i) => {
+    const at = from + i * 900
+    const cpu = 18 + 14 * Math.sin((i / 96) * Math.PI * 2) + (i % 7) * 1.3
+    const burst = i >= 8 && i <= 11
+    return {
+      at,
+      cpu: Math.round(cpu * 10) / 10,
+      mem_pct: 40 + (i % 5),
+      rx_bps: burst ? 2.4e6 : 18_000 + (i % 9) * 3_000,
+      tx_bps: burst ? 9.5e6 : 6_000 + (i % 4) * 1_500,
+    }
+  }).filter((_, i) => i < 60 || i > 63)
+  return { range: '24h' as const, step_s: 900, from, to, points }
+}
+
 export const piDetail = {
   pool,
   machine: {
@@ -277,6 +296,7 @@ export const piDetail = {
     { value: 'control-plane', label: 'control plane' },
   ],
   open: null,
+  history: dayHistory(),
 }
 
 // 24-bit colour escapes for the sample terminal session.

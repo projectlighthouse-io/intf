@@ -246,6 +246,13 @@ pub struct Metrics {
     /// Swap in use.
     #[serde(default)]
     pub swap_used_bytes: Option<u64>,
+    /// Bytes received on the machine's network interfaces (not loopback or the mesh)
+    /// since the previous sample.
+    #[serde(default)]
+    pub net_rx_bytes: Option<u64>,
+    /// Bytes sent, the same way.
+    #[serde(default)]
+    pub net_tx_bytes: Option<u64>,
 }
 
 /// What WireGuard knows about one peer.

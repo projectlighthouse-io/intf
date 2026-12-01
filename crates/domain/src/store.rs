@@ -336,6 +336,30 @@ pub trait MetricsStore {
 
     /// Delete samples older than `before`; returns how many.
     fn prune_metrics(&self, before: Timestamp) -> impl Future<Output = StoreResult<u64>> + Send;
+
+    /// (Re)compute every machine's `size` rollups for buckets starting in `[from, to)`:
+    /// minutes from raw samples, hours from minutes. Safe to repeat. Returns how many rows.
+    fn roll_up(
+        &self,
+        size: crate::mesh::RollupSize,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> impl Future<Output = StoreResult<u64>> + Send;
+
+    /// A machine's `size` rollups since `since`, oldest first.
+    fn rollups(
+        &self,
+        machine: MachineId,
+        size: crate::mesh::RollupSize,
+        since: Timestamp,
+    ) -> impl Future<Output = StoreResult<Vec<crate::mesh::MetricRollup>>> + Send;
+
+    /// Delete `size` rollups older than `before`; returns how many.
+    fn prune_rollups(
+        &self,
+        size: crate::mesh::RollupSize,
+        before: Timestamp,
+    ) -> impl Future<Output = StoreResult<u64>> + Send;
 }
 
 /// Ping runs.

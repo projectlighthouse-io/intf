@@ -282,6 +282,15 @@ async fn machine_page_shows_metrics_links_and_peers() {
     assert_eq!(props["resources"]["memory"]["swap_used_bytes"], 0);
     // 512 MiB of 4 GiB, as a percent for the 0..100 chart.
     assert_eq!(props["resources"]["memory"]["series"][0], 12.5);
+    assert_eq!(props["history"]["range"], "24h");
+    // An hour of raw samples, and the network the fake agent reports (1 KB in per sample).
+    let hour = m.s.t.visit(&format!("{}?range=1h", m.path(&m.pi))).await.json();
+    assert_eq!(hour["props"]["history"]["points"][0]["cpu"], 12.5);
+    // After a watch pass the minute rollups feed the 24-hour chart.
+    let now = Timestamp::now();
+    server::agents::watch::tick(&m.s.t.app, now, now).await.expect("tick");
+    let day = m.s.t.visit(&m.path(&m.pi)).await.json();
+    assert_eq!(day["props"]["history"]["points"][0]["cpu"], 12.5);
     assert_eq!(props["peers"][0]["name"], "droplet");
     assert_eq!(props["peers"][0]["relation"], "connects_out");
     assert_eq!(props["ping_sources"][0]["label"], "droplet (hub)");

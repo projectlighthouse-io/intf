@@ -1,6 +1,9 @@
 use domain::{
     ids::{MachineId, PingRunId, PingRunUuid, PoolId, TerminalSessionId, TerminalSessionUuid, UserId},
-    mesh::{LinkPath, MachineMetric, MachinePair, MeshLink, PingRun, TerminalEndReason, TerminalSession},
+    mesh::{
+        LinkPath, MachineMetric, MachinePair, MeshLink, MetricRollup, PingRun, RollupSize, TerminalEndReason,
+        TerminalSession,
+    },
     store::{MeshLinkStore, MetricsStore, PingStore, StoreResult, TerminalStore},
     time::Timestamp,
     types::{Bytes, Millis},
@@ -14,8 +17,8 @@ const LINK: &str =
     "id, pool_id, machine_a_id, machine_b_id, path, last_handshake_at, latency_ms, rx_bytes, tx_bytes, updated_at";
 
 /// Every column `MachineMetric` reads.
-const METRIC: &str =
-    "machine_id, recorded_at, cpu_pct, load_1m, mem_used_bytes, disk_used_bytes, temp_c, swap_used_bytes";
+const METRIC: &str = "machine_id, recorded_at, cpu_pct, load_1m, mem_used_bytes, disk_used_bytes, temp_c, swap_used_bytes, \
+     net_rx_bytes, net_tx_bytes";
 
 /// Every column `PingRun` reads.
 const PING: &str =
@@ -94,7 +97,7 @@ impl MetricsStore for SqliteStore {
     async fn record_metric(&self, m: MachineMetric) -> StoreResult<()> {
         run!(&self.pool, |p| {
             sqlx::query(&format!(
-                "INSERT INTO machine_metrics ({METRIC}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING"
+                "INSERT INTO machine_metrics ({METRIC}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING"
             ))
             .bind(m.machine_id)
             .bind(m.recorded_at)
@@ -104,10 +107,79 @@ impl MetricsStore for SqliteStore {
             .bind(m.disk_used_bytes)
             .bind(m.temp_c)
             .bind(m.swap_used_bytes)
+            .bind(m.net_rx_bytes)
+            .bind(m.net_tx_bytes)
             .execute(p)
             .await
             .map_err(db)?;
             Ok(())
+        })
+    }
+
+    async fn roll_up(&self, size: RollupSize, from: Timestamp, to: Timestamp) -> StoreResult<u64> {
+        // Both databases: integer division buckets, CAST keeps Postgres from returning NUMERIC.
+        let sql = match size {
+            RollupSize::Minute => {
+                "INSERT INTO metric_rollups (machine_id, size, bucket_at, cpu_avg, cpu_max, mem_used_avg, \
+                 disk_used_max, net_rx_bytes, net_tx_bytes) \
+             SELECT machine_id, 'minute', recorded_at - (recorded_at % 60), CAST(AVG(cpu_pct) AS DOUBLE PRECISION), \
+                 MAX(cpu_pct), CAST(AVG(mem_used_bytes) AS BIGINT), MAX(disk_used_bytes), \
+                 CAST(SUM(net_rx_bytes) AS BIGINT), CAST(SUM(net_tx_bytes) AS BIGINT) \
+             FROM machine_metrics \
+             WHERE recorded_at >= $1 AND recorded_at < $2 \
+             GROUP BY machine_id, recorded_at - (recorded_at % 60) \
+             ON CONFLICT (machine_id, size, bucket_at) DO UPDATE SET cpu_avg = excluded.cpu_avg, \
+                 cpu_max = excluded.cpu_max, mem_used_avg = excluded.mem_used_avg, \
+                 disk_used_max = excluded.disk_used_max, net_rx_bytes = excluded.net_rx_bytes, \
+                 net_tx_bytes = excluded.net_tx_bytes"
+            }
+            RollupSize::Hour => {
+                "INSERT INTO metric_rollups (machine_id, size, bucket_at, cpu_avg, cpu_max, mem_used_avg, \
+                 disk_used_max, net_rx_bytes, net_tx_bytes) \
+             SELECT machine_id, 'hour', bucket_at - (bucket_at % 3600), CAST(AVG(cpu_avg) AS DOUBLE PRECISION), \
+                 MAX(cpu_max), CAST(AVG(mem_used_avg) AS BIGINT), MAX(disk_used_max), \
+                 CAST(SUM(net_rx_bytes) AS BIGINT), CAST(SUM(net_tx_bytes) AS BIGINT) \
+             FROM metric_rollups \
+             WHERE size = 'minute' AND bucket_at >= $1 AND bucket_at < $2 \
+             GROUP BY machine_id, bucket_at - (bucket_at % 3600) \
+             ON CONFLICT (machine_id, size, bucket_at) DO UPDATE SET cpu_avg = excluded.cpu_avg, \
+                 cpu_max = excluded.cpu_max, mem_used_avg = excluded.mem_used_avg, \
+                 disk_used_max = excluded.disk_used_max, net_rx_bytes = excluded.net_rx_bytes, \
+                 net_tx_bytes = excluded.net_tx_bytes"
+            }
+        };
+        run!(&self.pool, |p| {
+            let done = sqlx::query(sql).bind(from).bind(to).execute(p).await.map_err(db)?;
+            Ok(done.rows_affected())
+        })
+    }
+
+    async fn rollups(&self, machine: MachineId, size: RollupSize, since: Timestamp) -> StoreResult<Vec<MetricRollup>> {
+        run!(&self.pool, |p| {
+            sqlx::query_as(
+                "SELECT bucket_at, cpu_avg, cpu_max, mem_used_avg, disk_used_max, net_rx_bytes, net_tx_bytes \
+             FROM metric_rollups \
+             WHERE machine_id = $1 AND size = $2 AND bucket_at >= $3 \
+             ORDER BY bucket_at",
+            )
+            .bind(machine)
+            .bind(size)
+            .bind(since)
+            .fetch_all(p)
+            .await
+            .map_err(db)
+        })
+    }
+
+    async fn prune_rollups(&self, size: RollupSize, before: Timestamp) -> StoreResult<u64> {
+        run!(&self.pool, |p| {
+            let done = sqlx::query("DELETE FROM metric_rollups WHERE size = $1 AND bucket_at < $2")
+                .bind(size)
+                .bind(before)
+                .execute(p)
+                .await
+                .map_err(db)?;
+            Ok(done.rows_affected())
         })
     }
 

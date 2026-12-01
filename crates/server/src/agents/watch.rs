@@ -13,11 +13,39 @@ use domain::{
     types::{Endpoint, Secs},
 };
 
+use std::time::Duration;
+
+use domain::mesh::RollupSize;
+
 use crate::{lease::Lease, state::App};
 
 /// Seconds a ping may run past its last packet before it ends with every packet lost
 /// (the agent dropped, or moved to another instance mid-deploy).
 const PING_GRACE: i64 = 5;
+
+/// Minute rollups are kept this long.
+const MINUTES_KEPT: Duration = Duration::from_secs(14 * 86_400);
+
+/// Hour rollups are kept this long.
+const HOURS_KEPT: Duration = Duration::from_secs(365 * 86_400);
+
+/// Sum recent samples into minutes and minutes into hours (the current, unfinished ones
+/// too, so charts reach now), then drop what is past its retention.
+// ponytail: recomputes the last 10 minutes and 2 hours on every pass, for every machine.
+// Cheap at homelab sizes; track a high-water mark if fleets grow to thousands.
+async fn roll_up(app: &App, now: Timestamp, raw_kept: Duration) -> Result<(), StoreError> {
+    let minute = now.0 - now.0.rem_euclid(60);
+    let hour = now.0 - now.0.rem_euclid(3600);
+    app.store.roll_up(RollupSize::Minute, Timestamp(minute - 600), Timestamp(minute + 60)).await?;
+    app.store.roll_up(RollupSize::Hour, Timestamp(hour - 3600), Timestamp(hour + 3600)).await?;
+    let pruned = app.store.prune_metrics(now.minus(raw_kept)).await?
+        + app.store.prune_rollups(RollupSize::Minute, now.minus(MINUTES_KEPT)).await?
+        + app.store.prune_rollups(RollupSize::Hour, now.minus(HOURS_KEPT)).await?;
+    if pruned > 0 {
+        tracing::debug!(rows = pruned, "pruned old metrics");
+    }
+    Ok(())
+}
 
 /// Run forever. Spawned by `serve`.
 pub async fn run(app: App) {
@@ -55,10 +83,7 @@ pub async fn run(app: App) {
 /// `offline_after` (and joins a full `handshake_timeout`) to reconnect. Public for tests.
 pub async fn tick(app: &App, now: Timestamp, started: Timestamp) -> Result<(), StoreError> {
     let cfg = &app.cfg.agents;
-    let pruned = app.store.prune_metrics(now.minus(cfg.metrics_retention)).await?;
-    if pruned > 0 {
-        tracing::debug!(samples = pruned, "pruned old metrics");
-    }
+    roll_up(app, now, cfg.metrics_retention).await?;
     for run in app.store.unanswered_pings(now, PING_GRACE).await? {
         let lost = vec![None; usize::try_from(run.sent).unwrap_or(0)];
         if app.store.finish_ping(run.id, None, &lost).await?.is_some() {

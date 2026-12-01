@@ -16,6 +16,7 @@ pub mod embedded;
 pub mod error;
 pub mod error_pages;
 pub mod handlers;
+pub mod history;
 pub mod lease;
 pub mod mailer;
 pub mod mesh;

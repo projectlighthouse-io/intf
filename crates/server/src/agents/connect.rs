@@ -229,6 +229,8 @@ async fn record_metrics(app: &App, machine: &Machine, m: &proto::Metrics, now: T
         disk_used_bytes: bytes(m.disk_used_bytes),
         temp_c: m.temp_c,
         swap_used_bytes: bytes(m.swap_used_bytes),
+        net_rx_bytes: bytes(m.net_rx_bytes),
+        net_tx_bytes: bytes(m.net_tx_bytes),
     };
     if let Err(e) = app.store.record_metric(sample).await {
         tracing::error!(error = %e, "recording metrics");

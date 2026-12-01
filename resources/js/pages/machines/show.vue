@@ -9,6 +9,7 @@ import AppLayout from '../../layouts/AppLayout.vue'
 import Breadcrumbs from '../../components/Breadcrumbs.vue'
 import Button from '../../components/Button.vue'
 import EditMachineDialog from '../../components/EditMachineDialog.vue'
+import HistoryChart from '../../components/HistoryChart.vue'
 import Icon from '../../components/Icon.vue'
 import IconTile from '../../components/IconTile.vue'
 import LogPanel from '../../components/LogPanel.vue'
@@ -23,7 +24,7 @@ import { kindNoun } from '../../lib/join'
 import { kindIcon, statusLabel, statusTone } from '../../lib/machines'
 import { useFeatures, useShared } from '../../lib/shared'
 import type { LogLine } from '../../types/join'
-import type { MachineDetail, PeerRow, Resources } from '../../types/models'
+import type { History, HistoryRange, MachineDetail, PeerRow, Resources } from '../../types/models'
 
 type Dialog = 'edit' | 'remove' | 'ping'
 
@@ -37,6 +38,7 @@ const props = defineProps<{
   ping: PingRun | null
   ping_sources: Array<{ value: string; label: string }>
   open: Dialog | null
+  history: History
 }>()
 
 const features = useFeatures()
@@ -51,6 +53,25 @@ const base = computed(() => `/pools/${props.pool.uuid}`)
 const url = computed(() => `${base.value}/machines/${props.machine.uuid}`)
 const m = computed(() => props.machine)
 const r = computed(() => props.resources)
+
+const ranges: HistoryRange[] = ['1h', '24h', '7d', '30d']
+const rangeLabel: Record<HistoryRange, string> = { '1h': '1 hour', '24h': '24 hours', '7d': '7 days', '30d': '30 days' }
+const loadingRange = ref(false)
+
+function setRange(range: HistoryRange) {
+  loadingRange.value = true
+  router.reload({ data: { range }, only: ['history'], onFinish: () => (loadingRange.value = false) })
+}
+
+const h = computed(() => props.history)
+const series = (pick: (p: History['points'][number]) => number | null) =>
+  h.value.points.map((p) => [p.at, pick(p)] as [number, number | null])
+
+function rate(bps: number): string {
+  if (bps >= 1e6) return `${(bps / 1e6).toFixed(1)} MB/s`
+  if (bps >= 1e3) return `${(bps / 1e3).toFixed(1)} KB/s`
+  return `${Math.round(bps)} B/s`
+}
 
 function close() {
   dialog.value = null
@@ -141,6 +162,39 @@ function peerNote(p: PeerRow): string {
               <div class="chart"><Sparkline :values="r.temperature.series" /></div>
               <div class="note">{{ r.temperature.throttled ? 'Throttling' : 'No throttling' }}</div>
             </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>History</h2>
+            <div role="tablist" aria-label="Range" class="segments" :class="{ loading: loadingRange }">
+              <button
+                v-for="key in ranges"
+                :key="key"
+                role="tab"
+                type="button"
+                :aria-selected="h.range === key"
+                :aria-label="rangeLabel[key]"
+                :class="{ current: h.range === key }"
+                @click="setRange(key)"
+              >
+                {{ key }}
+              </button>
+            </div>
+          </div>
+          <div class="history">
+            <HistoryChart label="CPU" :values="series((p) => p.cpu)" :from="h.from" :to="h.to" :step="h.step_s" :max="100" :format="(v) => `${Math.round(v)}%`" />
+            <HistoryChart label="Memory" :values="series((p) => p.mem_pct)" :from="h.from" :to="h.to" :step="h.step_s" :max="100" :format="(v) => `${Math.round(v)}%`" />
+            <HistoryChart
+              label="Network in · out"
+              :values="series((p) => p.rx_bps)"
+              :other="series((p) => p.tx_bps)"
+              :from="h.from"
+              :to="h.to"
+              :step="h.step_s"
+              :format="rate"
+            />
           </div>
         </section>
 
@@ -499,5 +553,47 @@ dd {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+.history {
+  padding: 16px 24px 24px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+}
+
+@media (max-width: 900px) {
+  .history {
+    grid-template-columns: 1fr;
+  }
+}
+
+.segments {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.segments button {
+  border: 0;
+  background: var(--white);
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.segments button + button {
+  border-left: 1px solid var(--line);
+}
+
+.segments button.current {
+  background: var(--tint);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.segments.loading {
+  opacity: 0.6;
 }
 </style>

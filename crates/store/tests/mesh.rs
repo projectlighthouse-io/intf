@@ -43,6 +43,8 @@ async fn metrics_series_and_retention() {
             disk_used_bytes: None,
             temp_c: None,
             swap_used_bytes: Some(Bytes(2)),
+            net_rx_bytes: Some(Bytes(100)),
+            net_tx_bytes: None,
         };
         db.store.record_metric(sample.clone()).await.expect("record");
         db.store.record_metric(sample).await.expect("same second ignored");
@@ -50,6 +52,49 @@ async fn metrics_series_and_retention() {
     assert_eq!(db.store.metrics(m.id, Timestamp(NOW.0 - 50)).await.expect("series").len(), 2);
     assert_eq!(db.store.prune_metrics(Timestamp(NOW.0 - 50)).await.expect("prune"), 1);
     assert_eq!(db.store.metrics(m.id, Timestamp(0)).await.expect("series").len(), 2);
+}
+
+#[tokio::test]
+async fn rollups_sum_minutes_then_hours_and_can_be_redone() {
+    use domain::mesh::RollupSize;
+    let db = memory().await;
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
+    let m = db.store.add_machine(new_machine(p.id, "a", 1), NOW).await.expect("a");
+    // Two samples in each of two minutes of the same hour.
+    let hour: i64 = 1_800_000_000; // on an hour boundary
+    for (at, cpu, rx) in [(hour + 5, 10.0, 100), (hour + 35, 30.0, 300), (hour + 65, 50.0, 50), (hour + 95, 70.0, 50)] {
+        let sample = MachineMetric {
+            machine_id: m.id,
+            recorded_at: Timestamp(at),
+            cpu_pct: Some(cpu),
+            load_1m: None,
+            mem_used_bytes: Some(Bytes(1000)),
+            disk_used_bytes: Some(Bytes(at)),
+            temp_c: None,
+            swap_used_bytes: None,
+            net_rx_bytes: Some(Bytes(rx)),
+            net_tx_bytes: None,
+        };
+        db.store.record_metric(sample).await.expect("record");
+    }
+    let (from, to) = (Timestamp(hour), Timestamp(hour + 3600));
+    assert_eq!(db.store.roll_up(RollupSize::Minute, from, to).await.expect("minutes"), 2);
+    assert_eq!(db.store.roll_up(RollupSize::Minute, from, to).await.expect("again"), 2, "redone, not duplicated");
+    let minutes = db.store.rollups(m.id, RollupSize::Minute, Timestamp(0)).await.expect("minutes");
+    assert_eq!(minutes.len(), 2);
+    assert_eq!(
+        (minutes[0].cpu_avg, minutes[0].cpu_max, minutes[0].net_rx_bytes),
+        (Some(20.0), Some(30.0), Some(Bytes(400)))
+    );
+    assert_eq!((minutes[1].disk_used_max, minutes[1].net_tx_bytes), (Some(Bytes(hour + 95)), None));
+
+    assert_eq!(db.store.roll_up(RollupSize::Hour, from, to).await.expect("hours"), 1);
+    let hours = db.store.rollups(m.id, RollupSize::Hour, Timestamp(0)).await.expect("hours");
+    assert_eq!((hours[0].bucket_at, hours[0].cpu_avg, hours[0].cpu_max), (Timestamp(hour), Some(40.0), Some(70.0)));
+    assert_eq!((hours[0].mem_used_avg, hours[0].net_rx_bytes), (Some(Bytes(1000)), Some(Bytes(500))));
+
+    assert_eq!(db.store.prune_rollups(RollupSize::Minute, Timestamp(hour + 60)).await.expect("prune"), 1);
+    assert_eq!(db.store.rollups(m.id, RollupSize::Hour, Timestamp(0)).await.expect("hours").len(), 1, "hours kept");
 }
 
 #[tokio::test]

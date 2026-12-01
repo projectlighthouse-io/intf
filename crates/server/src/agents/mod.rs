@@ -17,6 +17,13 @@ use crate::{
     state::App,
 };
 
+/// Read an agent's message. Laravel for Rust turns on serde_json's `arbitrary_precision` for
+/// the whole binary, and with it `from_str` can't read a float inside a tagged enum (heartbeat
+/// metrics, ping times: "invalid type: map, expected f64"). Going through `Value` reads them.
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+    serde_json::from_value(serde_json::from_str(text)?)
+}
+
 /// Reaching agents and terminals through the [`Bus`], wherever their sockets are. Cheap
 /// to clone.
 #[derive(Clone)]
@@ -94,5 +101,16 @@ pub async fn push_pool(app: &App, pool: PoolId) {
     .await;
     if let Err(e) = result {
         tracing::error!(error = %e, pool = pool.0, "pushing configs");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn floats_in_agent_messages_parse() {
+        let beat = r#"{"type":"heartbeat","peers":[],"addresses":[],"metrics":{"cpu_pct":12.5,"load_1m":1e-7,"mem_used_bytes":100,"disk_used_bytes":5,"temp_c":null}}"#;
+        assert!(
+            matches!(super::parse::<proto::AgentMessage>(beat), Ok(proto::AgentMessage::Heartbeat { metrics: Some(m), .. }) if m.cpu_pct == Some(12.5))
+        );
     }
 }

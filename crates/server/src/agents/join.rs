@@ -44,7 +44,7 @@ pub async fn join(cx: Cx<App>, ip: ClientIp, ws: WebSocketUpgrade) -> Response<B
 
 async fn handle(app: App, ip: ClientIp, mut socket: WebSocket) {
     let reply = match tokio::time::timeout(FIRST_MESSAGE, socket.next()).await {
-        Ok(Some(Ok(Message::Text(text)))) => match serde_json::from_str::<proto::Join>(&text) {
+        Ok(Some(Ok(Message::Text(text)))) => match super::parse::<proto::Join>(&text) {
             Ok(join) => join_machine(&app, ip, join).await,
             Err(_) => refused("bad_request", "That isn't a join request.", None),
         },

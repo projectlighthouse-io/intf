@@ -7,7 +7,7 @@ use std::{collections::HashMap, sync::Mutex, time::Duration};
 use http_body_util::BodyExt;
 use route::{
     Routes,
-    http::{HeaderMap, Request, Response, StatusCode, header},
+    http::{HeaderMap, Request, StatusCode, header},
 };
 use server::{
     config::{AppConfig, Config, CryptConfig, DatabaseConfig, LogFormat, LoggingConfig, ServerConfig},
@@ -79,6 +79,9 @@ pub struct TestApp {
     /// Every mail the app sent.
     pub mail: mail::MemoryMailer,
     pub routes: Routes,
+    /// Laravel's router in front of `routes`, as `intf serve` runs it. `request` and friends go
+    /// through it.
+    pub web: laravel::axum::Router,
     cookies: Mutex<HashMap<String, String>>,
 }
 
@@ -168,7 +171,8 @@ impl TestApp {
         let version = vite::Vite::load(app.cfg.server.root.join("public"), &["resources/js/app.ts"])
             .map(|v| v.manifest_hash().to_owned())
             .unwrap_or_default();
-        Self { version, app, mail, routes, cookies: Mutex::new(HashMap::new()) }
+        let web = server::serve::laravel(routes.clone()).await.expect("laravel");
+        Self { version, app, mail, routes, web, cookies: Mutex::new(HashMap::new()) }
     }
 
     /// Serve the app on a local port, as `intf serve` would. Returns `http://127.0.0.1:port`.
@@ -277,16 +281,17 @@ impl TestApp {
         };
         let mut req = req.body(body).expect("request");
         req.extensions_mut().insert(route::ClientAddr("127.0.0.1:50000".parse().expect("addr")));
-        let res = self.routes.handle(req).await;
-        self.keep_cookies(&res);
+        let req = req.map(laravel::axum::body::Body::new);
+        let res = tower::ServiceExt::oneshot(self.web.clone(), req).await.unwrap_or_else(|e| match e {});
+        self.keep_cookies(res.headers());
         let (parts, body) = res.into_parts();
         let body = body.collect().await.expect("body").to_bytes().to_vec();
         Res { status: parts.status, headers: parts.headers, body }
     }
 
-    fn keep_cookies(&self, res: &Response<route::Body>) {
+    fn keep_cookies(&self, headers: &route::http::HeaderMap) {
         let mut jar = self.cookies.lock().expect("lock");
-        for v in res.headers().get_all(header::SET_COOKIE) {
+        for v in headers.get_all(header::SET_COOKIE) {
             let Some((pair, attrs)) = v.to_str().ok().map(|s| s.split_once(';').unwrap_or((s, ""))) else {
                 continue;
             };

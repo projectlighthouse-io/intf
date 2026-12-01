@@ -108,7 +108,7 @@ async fn run(app: App, ip: ClientIp, machine: Machine, mut socket: WebSocket) {
                     break;
                 }
                 incoming = socket.next() => match incoming {
-                    Some(Ok(Message::Text(text))) => match serde_json::from_str::<proto::AgentMessage>(&text) {
+                    Some(Ok(Message::Text(text))) => match super::parse::<proto::AgentMessage>(&text) {
                         Ok(msg) => handle(&app, ip, &machine, msg, &mut budget).await,
                         Err(e) => tracing::warn!(error = %e, "unreadable agent message"),
                     },

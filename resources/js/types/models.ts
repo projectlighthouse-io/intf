@@ -67,7 +67,11 @@ export type LinkPath = "via_hub" | "direct" | "relayed";
 /**
  * The machine, as the page shows it.
  */
-export type MachineDetail = { uuid: MachineUuid, name: string, hostname: string, kind: MachineKind, status: MachineStatus, hardware: string, memory_total_bytes: number | null, location: string | null, mesh_ip: string, uptime_seconds: number | null, seen_from: string | null, behind_nat: boolean, public_key: string, arch: string, os: string, kernel: string, agent_version: string, labels: Array<Slug>, note: string | null, is_hub: boolean, can_be_hub: boolean, };
+export type MachineDetail = { 
+/**
+ * Its maintenance window, when in one.
+ */
+maintenance: MaintenanceView | null, uuid: MachineUuid, name: string, hostname: string, kind: MachineKind, status: MachineStatus, hardware: string, memory_total_bytes: number | null, location: string | null, mesh_ip: string, uptime_seconds: number | null, seen_from: string | null, behind_nat: boolean, public_key: string, arch: string, os: string, kernel: string, agent_version: string, labels: Array<Slug>, note: string | null, is_hub: boolean, can_be_hub: boolean, };
 
 /**
  * Hardware line on a machine row.
@@ -82,12 +86,25 @@ export type MachineKind = "linux" | "mac" | "raspberry_pi";
 /**
  * One machine on the overview.
  */
-export type MachineRow = { uuid: MachineUuid, name: string, kind: MachineKind, status: MachineStatus, labels: Array<Slug>, is_hub: boolean, location: string | null, public_ip: string | null, behind_nat: boolean, mesh_ip: string, facts: MachineFacts, usage: Usage, };
+export type MachineRow = { uuid: MachineUuid, name: string, kind: MachineKind, status: MachineStatus, labels: Array<Slug>, is_hub: boolean, location: string | null, public_ip: string | null, behind_nat: boolean, mesh_ip: string, facts: MachineFacts, usage: Usage, maintenance: MaintenanceView | null, };
 
 /**
  * Where a machine is in its life.
  */
 export type MachineStatus = "joining" | "online" | "offline" | "join_failed" | "removed";
+
+/**
+ * A machine's maintenance window, for its badge.
+ */
+export type MaintenanceView = { 
+/**
+ * Ends by itself then; `None`: until turned off.
+ */
+until: Rfc3339 | null, note: string | null, 
+/**
+ * Only its hub link carries traffic.
+ */
+isolated: boolean, };
 
 /**
  * Memory now and over the last hour.

@@ -27,6 +27,8 @@ pub struct Host {
     pub terminal_users: Vec<String>,
     /// The config name it was made from; picks the metrics source too.
     pub driver: DriverName,
+    /// What the `fake` driver was asked to do instead of restarting or rebooting.
+    pub fake_actions: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
 }
 
 /// Real or fake.
@@ -52,6 +54,38 @@ impl Host {
             mode,
             terminal_users,
             driver,
+            fake_actions: std::sync::Arc::default(),
+        }
+    }
+
+    /// Restart the agent: exit, and systemd or launchd starts it again (both units restart
+    /// it always). WireGuard stays up meanwhile. The fake driver only notes it.
+    pub fn restart_agent(&self) {
+        match self.mode {
+            Mode::System => {
+                tracing::warn!("restarting: asked by the panel");
+                std::process::exit(0);
+            }
+            Mode::Fake => {
+                self.fake_actions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push("restart_agent");
+            }
+        }
+    }
+
+    /// Reboot the machine. The fake driver only notes it.
+    pub async fn reboot(&self) {
+        match self.mode {
+            Mode::System => {
+                tracing::warn!("rebooting: asked by the panel");
+                let (program, args): (&str, &[&str]) =
+                    if cfg!(target_os = "macos") { ("shutdown", &["-r", "now"]) } else { ("systemctl", &["reboot"]) };
+                if let Err(e) = tokio::process::Command::new(program).args(args).status().await {
+                    tracing::error!(error = %e, "reboot");
+                }
+            }
+            Mode::Fake => {
+                self.fake_actions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push("reboot");
+            }
         }
     }
 

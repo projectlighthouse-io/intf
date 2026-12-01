@@ -53,6 +53,8 @@ pub struct PoolLink {
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export, export_to = "models.ts")]
 pub struct MachineDetail {
+    /// Its maintenance window, when in one.
+    maintenance: Option<crate::handlers::pool_pages::MaintenanceView>,
     uuid: MachineUuid,
     name: String,
     hostname: String,
@@ -333,6 +335,7 @@ async fn show_page(
     let fact =
         |f: fn(&domain::machines::MachineFacts) -> Option<String>| facts.as_ref().and_then(f).unwrap_or_default();
     let machine = MachineDetail {
+        maintenance: crate::handlers::pool_pages::maintenance(&me.machine),
         uuid: m.uuid,
         name: m.name.to_string(),
         hostname: format!("{}.{}.intf", m.name, pool.slug),

@@ -214,3 +214,42 @@ async fn edit_machine_and_labels() {
     assert_eq!(labels, ["home", "storage"]);
     assert!(matches!(db.store.edit_machine(a.id, edit("mac")).await, Err(StoreError::Taken("name"))));
 }
+
+#[tokio::test]
+async fn maintenance_starts_changes_and_ends_by_itself() {
+    use domain::{machines::Maintenance, store::MaintenanceStore};
+    let db = memory().await;
+    let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
+    let m = db.store.add_machine(new_machine(p.id, "pi", 1), NOW).await.expect("pi");
+    assert!(!m.in_maintenance(NOW));
+    let until = Timestamp(NOW.0 + 3600);
+    let window = Maintenance { until: Some(until), note: Some("disk swap".into()), isolated: true };
+    db.store.set_maintenance(m.id, Some(window.clone()), NOW).await.expect("start");
+    db.store
+        .set_maintenance(m.id, Some(Maintenance { note: None, ..window }), Timestamp(NOW.0 + 10))
+        .await
+        .expect("change");
+    let got = db.store.machine(p.id, m.uuid).await.expect("machine");
+    assert_eq!(
+        (got.maintenance_since, got.maintenance_until, got.maintenance_note.clone(), got.isolated),
+        (Some(NOW), Some(until), None, true),
+        "started stays"
+    );
+    assert!(got.is_isolated(NOW) && !got.in_maintenance(until), "over at its end time");
+
+    assert!(db.store.end_expired_maintenance(Timestamp(until.0 - 1)).await.expect("db").is_empty());
+    assert_eq!(db.store.end_expired_maintenance(until).await.expect("db"), vec![(m.id, p.id)]);
+    let got = db.store.machine(p.id, m.uuid).await.expect("machine");
+    assert_eq!((got.maintenance_since, got.isolated), (None, false));
+
+    db.store
+        .set_maintenance(m.id, Some(Maintenance { until: None, note: None, isolated: false }), NOW)
+        .await
+        .expect("open-ended");
+    assert!(
+        db.store.end_expired_maintenance(Timestamp(i64::MAX / 2)).await.expect("db").is_empty(),
+        "no end time: stays"
+    );
+    db.store.set_maintenance(m.id, None, NOW).await.expect("end");
+    assert!(!db.store.machine(p.id, m.uuid).await.expect("machine").in_maintenance(NOW));
+}

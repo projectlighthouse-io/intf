@@ -68,6 +68,10 @@ async fn evaluate_pool(app: &App, pool: &Pool, now: Timestamp) -> StoreResult<()
     let online_rule = rules.iter().find(|r| r.kind == AlertKind::MachineOnline);
     for rule in rules.iter().filter(|r| !r.kind.is_event() && r.kind != AlertKind::MachineOnline) {
         for m in &machines {
+            // Maintenance silences everything: nothing opens, nothing closes, until it's over.
+            if m.machine.in_maintenance(now) {
+                continue;
+            }
             let opened = open.iter().find(|(r, id, _)| *r == rule.id && *id == m.machine.id).map(|(.., at)| *at);
             let holds = if rule.enabled { condition(app, pool, rule, m, &firewalls, now).await? } else { None };
             match (holds, opened) {

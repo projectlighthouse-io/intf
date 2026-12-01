@@ -350,6 +350,8 @@ async fn handle(
                 "config applied"
             );
         }
+        proto::ServerMessage::RestartAgent => host.restart_agent(),
+        proto::ServerMessage::Reboot => host.reboot().await,
         proto::ServerMessage::LogSources { sources } => {
             host.logs.apply(&sources);
         }

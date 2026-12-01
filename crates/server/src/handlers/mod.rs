@@ -10,6 +10,7 @@ pub mod accounts;
 pub mod add_machine;
 pub mod alerts;
 pub mod api_tokens;
+pub mod fleet;
 pub mod join_tokens;
 pub mod logs;
 pub mod machines;

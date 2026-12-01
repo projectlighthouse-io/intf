@@ -84,6 +84,37 @@ pub struct Machine {
     pub created_by: Option<UserId>,
     /// Created.
     pub created_at: Timestamp,
+    /// In maintenance since; `None` when not in maintenance.
+    pub maintenance_since: Option<Timestamp>,
+    /// When maintenance ends by itself; `None`: until it's turned off.
+    pub maintenance_until: Option<Timestamp>,
+    /// Why, e.g. "disk swap".
+    pub maintenance_note: Option<String>,
+    /// While in maintenance, only its link to the hub carries traffic.
+    pub isolated: bool,
+}
+
+impl Machine {
+    /// Whether it's in maintenance at `now`.
+    pub fn in_maintenance(&self, now: Timestamp) -> bool {
+        self.maintenance_since.is_some() && self.maintenance_until.is_none_or(|u| u.0 > now.0)
+    }
+
+    /// Whether only its hub link carries traffic at `now`.
+    pub fn is_isolated(&self, now: Timestamp) -> bool {
+        self.isolated && self.in_maintenance(now)
+    }
+}
+
+/// Maintenance to start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Maintenance {
+    /// Ends by itself then; `None`: until turned off.
+    pub until: Option<Timestamp>,
+    /// Why.
+    pub note: Option<String>,
+    /// Keep only the hub link.
+    pub isolated: bool,
 }
 
 /// Written on every heartbeat; its own narrow row so those writes don't touch `machines`.

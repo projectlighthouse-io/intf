@@ -30,6 +30,7 @@ const memPct = computed(() => percentOf(props.machine.usage.mem_used_bytes, prop
         <div class="name-line">
           <span class="name">{{ machine.name }}</span>
           <Pill v-if="machine.is_hub" tone="accent">hub</Pill>
+          <Pill v-if="machine.maintenance" tone="warn">maintenance</Pill>
           <Pill v-if="machine.public_ip">public</Pill>
           <Pill v-for="label in machine.labels" :key="label">{{ label }}</Pill>
         </div>

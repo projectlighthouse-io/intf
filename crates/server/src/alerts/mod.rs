@@ -83,6 +83,9 @@ pub async fn event(
 ) {
     let result = async {
         let now = Timestamp::now();
+        if machine.in_maintenance(now) {
+            return Ok(());
+        }
         let rules = app.store.alert_rules(pool.id, AlertKind::defaults, now).await?;
         // Events don't stay open, so they keep no alert state.
         let Some(rule) = rules.into_iter().find(|r| r.kind == kind && r.enabled) else { return Ok(()) };

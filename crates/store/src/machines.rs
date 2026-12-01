@@ -15,7 +15,8 @@ use crate::{BeginWrite, SqliteStore, db, one_row, unique};
 
 /// Every column `Machine` reads, prefixed for joins.
 const MACHINE: &str = "m.id, m.uuid, m.pool_id, m.name, m.kind, m.status, m.note, m.location, m.mesh_ip, \
-                       m.wg_public_key, m.joined_at, m.removed_at, m.created_by, m.created_at";
+                       m.wg_public_key, m.joined_at, m.removed_at, m.created_by, m.created_at, m.maintenance_since, \
+                       m.maintenance_until, m.maintenance_note, m.isolated";
 
 /// The presence columns read alongside a machine. None clash with `machines` columns.
 const PRESENCE: &str =
@@ -376,6 +377,56 @@ impl MachineStore for SqliteStore {
                 .fetch_optional(p)
                 .await
                 .map_err(db)
+        })
+    }
+}
+
+impl domain::store::MaintenanceStore for SqliteStore {
+    async fn set_maintenance(
+        &self,
+        machine: MachineId,
+        maintenance: Option<domain::machines::Maintenance>,
+        now: Timestamp,
+    ) -> StoreResult<()> {
+        run!(&self.pool, |p| {
+            let done = match &maintenance {
+                Some(m) => sqlx::query(
+                    "UPDATE machines \
+                 SET maintenance_since = COALESCE(maintenance_since, $1), maintenance_until = $2, \
+                     maintenance_note = $3, isolated = $4 \
+                 WHERE id = $5 AND removed_at IS NULL",
+                )
+                .bind(now)
+                .bind(m.until)
+                .bind(&m.note)
+                .bind(m.isolated)
+                .bind(machine),
+                None => sqlx::query(
+                    "UPDATE machines \
+                 SET maintenance_since = NULL, maintenance_until = NULL, maintenance_note = NULL, isolated = FALSE \
+                 WHERE id = $1 AND removed_at IS NULL",
+                )
+                .bind(machine),
+            }
+            .execute(p)
+            .await
+            .map_err(db)?;
+            one_row(done.rows_affected())
+        })
+    }
+
+    async fn end_expired_maintenance(&self, now: Timestamp) -> StoreResult<Vec<(MachineId, PoolId)>> {
+        run!(&self.pool, |p| {
+            sqlx::query_as(
+                "UPDATE machines \
+             SET maintenance_since = NULL, maintenance_until = NULL, maintenance_note = NULL, isolated = FALSE \
+             WHERE maintenance_since IS NOT NULL AND maintenance_until <= $1 AND removed_at IS NULL \
+             RETURNING id, pool_id",
+            )
+            .bind(now)
+            .fetch_all(p)
+            .await
+            .map_err(db)
         })
     }
 }

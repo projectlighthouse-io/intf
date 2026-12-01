@@ -6,8 +6,8 @@ use domain::{
     join::{JoinError, JoinErrorKind, JoinStep, StepStatus},
     machines::MachineStatus,
     store::{
-        AgentConnectionStore, JoinAttemptStore, LogStore, MachineStore, MetricsStore, PingStore, PoolStore, StoreError,
-        TerminalStore,
+        AgentConnectionStore, JoinAttemptStore, LogStore, MachineStore, MaintenanceStore, MetricsStore, PingStore,
+        PoolStore, StoreError, TerminalStore,
     },
     time::Timestamp,
     types::{Endpoint, Secs},
@@ -92,6 +92,14 @@ pub async fn run(app: App) {
 pub async fn tick(app: &App, now: Timestamp, started: Timestamp) -> Result<(), StoreError> {
     let cfg = &app.cfg.agents;
     roll_up(app, now, cfg.metrics_retention).await?;
+    for (machine, pool) in app.store.end_expired_maintenance(now).await? {
+        let Some(pool) = app.store.pool_by_id(pool).await? else { continue };
+        tracing::info!(machine = machine.0, "maintenance over");
+        let ended = Activity::MaintenanceEnded { expired: true };
+        crate::activity::machine(app, &pool, machine, Actor::System, ended).await;
+        // An isolated machine gets its links back.
+        crate::agents::push_pool(app, pool.id).await;
+    }
     for run in app.store.unanswered_pings(now, PING_GRACE).await? {
         let lost = vec![None; usize::try_from(run.sent).unwrap_or(0)];
         if app.store.finish_ping(run.id, None, &lost).await?.is_some() {

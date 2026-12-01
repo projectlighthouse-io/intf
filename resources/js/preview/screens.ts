@@ -164,6 +164,11 @@ export const screens: Screen[] = [
   },
   { key: 'MachineDetail', group: 'Machines', component: 'machines/show', url: `${poolUrl}/machines/${piDetail.machine.uuid}`, props: piDetail },
   {
+    key: 'MachineMaintenance', group: 'Machines', component: 'machines/show', url: `${poolUrl}/machines/${piDetail.machine.uuid}`,
+    props: { ...piDetail, machine: { ...piDetail.machine, maintenance: { until: at('18:00:00'), note: 'swapping the SD card', isolated: true } } },
+    fill: [['[aria-label="More machine actions"]', '@click']],
+  },
+  {
     // An idle 1-core droplet, as real ones report: CPU well under 1%, steady memory, no sensors.
     key: 'MachineIdle', group: 'Machines', component: 'machines/show', url: `${poolUrl}/machines/${piDetail.machine.uuid}`,
     props: {

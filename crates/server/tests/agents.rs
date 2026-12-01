@@ -234,6 +234,7 @@ struct Mesh {
     hub: domain::machines::Machine,
     pi: domain::machines::Machine,
     hub_fake: Fake,
+    pi_host: agent::Host,
     _stops: Vec<oneshot::Sender<()>>,
 }
 
@@ -246,7 +247,7 @@ async fn mesh() -> Mesh {
     let (pi_host, pi_fake) = fake();
     let pi_state = agent::join(&s.opts(&token, "pi", vec![]), &pi_host).await.expect("pi");
     pi_fake.handshake(Timestamp::now().secs());
-    let stops = vec![s.run(hub_state, hub_host, public()), s.run(pi_state, pi_host, vec![])];
+    let stops = vec![s.run(hub_state, hub_host, public()), s.run(pi_state, pi_host.clone(), vec![])];
     eventually("both online", async || {
         s.machine("droplet").await.machine.status == MachineStatus::Online
             && s.machine("pi").await.machine.status == MachineStatus::Online
@@ -254,7 +255,7 @@ async fn mesh() -> Mesh {
     .await;
     let hub = s.machine("droplet").await.machine;
     let pi = s.machine("pi").await.machine;
-    Mesh { s, hub, pi, hub_fake, _stops: stops }
+    Mesh { s, hub, pi, hub_fake, pi_host, _stops: stops }
 }
 
 impl Mesh {
@@ -687,4 +688,63 @@ async fn a_chatty_machine_is_held_to_its_log_budget() {
     .await;
     let lines = s.t.visit(&path).await.json()["props"]["logs"]["lines"].as_array().map(Vec::len);
     assert_eq!(lines, Some(3), "only the budget is kept");
+}
+
+#[tokio::test]
+async fn maintenance_silences_alerts_and_actions_need_the_name() {
+    use domain::{
+        machines::PresenceUpdate,
+        store::{MaintenanceStore, NotificationStore},
+    };
+    let m = mesh().await;
+    let path = m.path(&m.pi);
+    let hub_path = m.path(&m.hub);
+    let res = m.s.t.post_json(&format!("{hub_path}/maintenance"), json!({ "isolate": true })).await;
+    assert_eq!(res.status, route::http::StatusCode::UNPROCESSABLE_ENTITY, "the hub can't be isolated");
+    assert!(
+        m.s.t
+            .post(&format!("{path}/maintenance"), json!({ "minutes": 60, "note": "disk swap" }))
+            .await
+            .status
+            .is_redirection()
+    );
+    let page = m.s.t.visit(&path).await.json();
+    assert_eq!(page["props"]["machine"]["maintenance"]["note"], "disk swap");
+    assert!(
+        m.s.t.visit(&format!("/pools/{}", m.s.pool.uuid)).await.json()["props"]["machines"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .any(|r| r["maintenance"].is_object()),
+        "the badge on the overview"
+    );
+
+    // Powered off during maintenance: nothing is sent, nothing rings.
+    let long_ago = Timestamp(Timestamp::now().0 - 600);
+    let update = PresenceUpdate { wg_endpoint: None, public_ip: None, behind_nat: true, last_handshake_at: None };
+    drop(m._stops);
+    m.s.t.app.store.record_presence(m.pi.id, update, long_ago).await.expect("presence");
+    m.s.t.app.store.mark_stale_offline(Timestamp(Timestamp::now().0 - 60)).await.expect("offline");
+    server::alerts::evaluate::tick(&m.s.t.app, Timestamp::now()).await.expect("tick");
+    assert!(m.s.t.app.store.notifications(domain::ids::UserId(1), None, 10).await.expect("bell").is_empty());
+    // Over: the alert fires.
+    m.s.t.app.store.set_maintenance(m.pi.id, None, Timestamp::now()).await.expect("end");
+    server::alerts::evaluate::tick(&m.s.t.app, Timestamp::now()).await.expect("tick");
+    assert_eq!(
+        m.s.t.app.store.notifications(domain::ids::UserId(1), None, 10).await.expect("bell")[0].title,
+        "pi went offline"
+    );
+}
+
+#[tokio::test]
+async fn restart_and_reboot_need_sudo_and_the_name_typed_back() {
+    let m = mesh().await;
+    let path = m.path(&m.pi);
+    m.s.t.post("/account/confirm-password", json!({ "password": common::PASSWORD })).await;
+    let wrong = m.s.t.post_json(&format!("{path}/restart-agent"), json!({ "confirm": "droplet" })).await;
+    assert_eq!(wrong.status, route::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(m.s.t.post(&format!("{path}/restart-agent"), json!({ "confirm": "pi" })).await.status.is_redirection());
+    assert!(m.s.t.post(&format!("{path}/reboot"), json!({ "confirm": "pi" })).await.status.is_redirection());
+    eventually("the agent was asked", async || m.pi_host.fake_actions.lock().expect("lock").len() == 2).await;
+    assert_eq!(*m.pi_host.fake_actions.lock().expect("lock"), ["restart_agent", "reboot"]);
 }

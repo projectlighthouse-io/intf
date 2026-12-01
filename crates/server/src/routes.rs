@@ -116,6 +116,10 @@ pub fn register(r: &mut Router<App>) {
         r.delete(m, machines::destroy).name("machines.destroy");
         r.post(&format!("{m}/pings"), machines::ping).name("machines.pings.store");
         r.post(&format!("{m}/log-sources"), handlers::logs::store).name("log-sources.store");
+        r.post(&format!("{m}/maintenance"), handlers::fleet::start).name("maintenance.start");
+        r.delete(&format!("{m}/maintenance"), handlers::fleet::end).name("maintenance.end");
+        r.post(&format!("{m}/restart-agent"), handlers::fleet::restart_agent).name("machines.restart-agent");
+        r.post(&format!("{m}/reboot"), handlers::fleet::reboot).name("machines.reboot");
         r.delete(&format!("{m}/log-sources/{{source}}"), handlers::logs::destroy).name("log-sources.destroy");
         r.get(&format!("{m}/terminal"), terminals::open).name("terminals.open");
         r.get(&format!("{m}/terminal/{{session}}"), terminals::show).name("terminals.show");

@@ -49,7 +49,26 @@ pub fn firewall_for(
     machines: &[MachineWithPresence],
     access: &Access,
 ) -> Option<proto::Firewall> {
-    let inbound = domain::access::inbound(pool.access_mode, &access.rules, &access.members(machines), machine.id)?;
+    let now = domain::time::Timestamp::now();
+    let isolated: Vec<MachineId> =
+        machines.iter().filter(|m| m.machine.is_isolated(now)).map(|m| m.machine.id).collect();
+    let everyone = |from: MachineId| Inbound { from, protocol: Protocol::Any, ports: Vec::new() };
+    let inbound = if isolated.contains(&machine.id) {
+        // In isolation: only the hub may reach it.
+        pool.hub_machine_id.filter(|h| *h != machine.id).map(everyone).into_iter().collect()
+    } else {
+        match domain::access::inbound(pool.access_mode, &access.rules, &access.members(machines), machine.id) {
+            Some(allowed) => allowed.into_iter().filter(|i| !isolated.contains(&i.from)).collect(),
+            // Allow-all, unless someone is isolated: then everyone but them.
+            None if isolated.is_empty() => return None,
+            None => machines
+                .iter()
+                .map(|m| m.machine.id)
+                .filter(|id| *id != machine.id && !isolated.contains(id))
+                .map(everyone)
+                .collect::<Vec<_>>(),
+        }
+    };
     let ip = |id: MachineId| machines.iter().find(|m| m.machine.id == id).map(|m| m.machine.mesh_ip.0);
     let allow: Vec<proto::Allow> = inbound
         .iter()
@@ -166,6 +185,10 @@ mod tests {
             removed_at: None,
             created_by: None,
             created_at: Timestamp(0),
+            maintenance_since: None,
+            maintenance_until: None,
+            maintenance_note: None,
+            isolated: false,
         };
         let presence = MachinePresence {
             machine_id: MachineId(id),
@@ -209,5 +232,28 @@ mod tests {
     fn without_a_hub_there_are_no_peers() {
         let ms = [machine(2, None)];
         assert!(config_for(&pool(None), &ms[0].machine, &ms, &Access::default()).peers.is_empty());
+    }
+
+    #[test]
+    fn an_isolated_machine_keeps_only_its_hub_link() {
+        let mut ms = vec![machine(1, Some("203.0.113.10")), machine(2, None), machine(3, None)];
+        ms[2].machine.maintenance_since = Some(Timestamp(0));
+        ms[2].machine.isolated = true;
+        let pool = pool(Some(1));
+        let ip = |n: u8| -> std::net::IpAddr { format!("10.80.1.{n}").parse().expect("ip") };
+        let from =
+            |cfg: proto::Config| cfg.firewall.expect("rules").allow.into_iter().map(|a| a.from).collect::<Vec<_>>();
+        assert_eq!(
+            from(config_for(&pool, &ms[2].machine, &ms, &Access::default())),
+            [ip(1)],
+            "only the hub reaches it"
+        );
+        assert_eq!(
+            from(config_for(&pool, &ms[1].machine, &ms, &Access::default())),
+            [ip(1)],
+            "the others stop taking its traffic"
+        );
+        ms[2].machine.isolated = false;
+        assert!(config_for(&pool, &ms[1].machine, &ms, &Access::default()).firewall.is_none(), "allow-all again");
     }
 }

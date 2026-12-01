@@ -93,6 +93,26 @@ pub struct Usage {
     mem_total_bytes: Option<i64>,
 }
 
+/// A machine's maintenance window, for its badge.
+#[derive(Serialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "models.ts")]
+pub struct MaintenanceView {
+    /// Ends by itself then; `None`: until turned off.
+    until: Option<Rfc3339>,
+    note: Option<String>,
+    /// Only its hub link carries traffic.
+    isolated: bool,
+}
+
+/// `machine`'s window, when it's in one now.
+pub(crate) fn maintenance(machine: &domain::machines::Machine) -> Option<MaintenanceView> {
+    machine.in_maintenance(Timestamp::now()).then(|| MaintenanceView {
+        until: machine.maintenance_until.map(Rfc3339),
+        note: machine.maintenance_note.clone(),
+        isolated: machine.isolated,
+    })
+}
+
 /// One machine on the overview.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export, export_to = "models.ts")]
@@ -109,6 +129,7 @@ pub struct MachineRow {
     mesh_ip: String,
     facts: RowFacts,
     usage: Usage,
+    maintenance: Option<MaintenanceView>,
 }
 
 /// Used and total.
@@ -224,6 +245,7 @@ pub async fn show(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<ShowP
             disk.used += l.and_then(|l| l.disk_used_bytes).map_or(0, |b| b.0);
             disk.total += f.and_then(|f| f.disk_bytes).map_or(0, |b| b.0);
             MachineRow {
+                maintenance: maintenance(&m.machine),
                 uuid: m.machine.uuid,
                 name: m.machine.name.to_string(),
                 kind: m.machine.kind,
@@ -339,6 +361,7 @@ pub struct Node {
     site: Option<String>,
     /// Packets its firewall dropped for no rule, since its agent started.
     dropped: i64,
+    maintenance: Option<MaintenanceView>,
 }
 
 /// A link on the map.
@@ -416,6 +439,7 @@ pub async fn network(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<Ne
             up: m.machine.status == MachineStatus::Online,
             site: None,
             dropped: firewalls.iter().find(|f| f.machine_id == m.machine.id).map_or(0, |f| f.dropped_packets),
+            maintenance: maintenance(&m.machine),
         })
         .collect();
     let hub_endpoint = s.hub().and_then(|h| h.presence.public_ip).map(|ip| format!("{ip}:{}", s.pool.wg_port.0));
@@ -635,7 +659,11 @@ fn category(a: &Activity) -> Option<ActivityFilter> {
         | Activity::MachineOnline { .. }
         | Activity::MachineOffline { .. }
         | Activity::MachineRenamed { .. }
-        | Activity::MachineRemoved => ActivityFilter::Machines,
+        | Activity::MachineRemoved
+        | Activity::MaintenanceStarted { .. }
+        | Activity::MaintenanceEnded { .. }
+        | Activity::AgentRestartRequested
+        | Activity::RebootRequested => ActivityFilter::Machines,
         Activity::HubChanged { .. }
         | Activity::PoolKeysRotated
         | Activity::PingSent { .. }
@@ -769,6 +797,20 @@ async fn view(app: &App, machines: &[MachineWithPresence], e: ActivityEvent) -> 
         Activity::ApiTokenCreated { name } => other(format!("created API token “{name}”"), Tone::Idle),
         Activity::ApiTokenRevoked => other("revoked an API token".into(), Tone::Idle),
         Activity::TeamCreated => other("created the team".into(), Tone::Ink),
+        Activity::MaintenanceStarted { until, isolated } => {
+            let until = until.map_or_else(
+                || " until it's turned off".to_owned(),
+                |t| format!(" until {} UTC", t.to_rfc3339().get(11..16).unwrap_or_default()),
+            );
+            let isolated = if *isolated { ", isolated to its hub link" } else { "" };
+            other(format!("put a machine in maintenance{until}{isolated}"), Tone::Warn)
+        }
+        Activity::MaintenanceEnded { expired: true } => {
+            other("ended a machine's maintenance at its end time".into(), Tone::Idle)
+        }
+        Activity::AgentRestartRequested => other("restarted a machine's agent".into(), Tone::Idle),
+        Activity::RebootRequested => other("rebooted a machine".into(), Tone::Warn),
+        Activity::MaintenanceEnded { expired: false } => other("took a machine out of maintenance".into(), Tone::Idle),
         Activity::AccessRuleAdded { name, .. } => other(format!("added access rule “{name}”"), Tone::Ink),
         Activity::AccessRuleChanged { name, .. } => other(format!("changed access rule “{name}”"), Tone::Idle),
         Activity::AccessRuleDeleted { name } => other(format!("deleted access rule “{name}”"), Tone::Warn),

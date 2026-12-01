@@ -190,6 +190,26 @@ pub enum Activity {
         /// Its name.
         name: String,
     },
+    /// A machine went into maintenance (or its window changed).
+    #[serde(rename = "machine.maintenance_started")]
+    MaintenanceStarted {
+        /// When it ends by itself.
+        until: Option<Timestamp>,
+        /// Only its hub link carries traffic.
+        isolated: bool,
+    },
+    /// Someone restarted a machine's agent.
+    #[serde(rename = "machine.agent_restarted")]
+    AgentRestartRequested,
+    /// Someone rebooted a machine.
+    #[serde(rename = "machine.reboot_requested")]
+    RebootRequested,
+    /// A machine came out of maintenance.
+    #[serde(rename = "machine.maintenance_ended")]
+    MaintenanceEnded {
+        /// Its end time came, rather than someone ending it.
+        expired: bool,
+    },
     /// The pool switched between allowing everything and default-deny.
     #[serde(rename = "pool.access_mode_changed")]
     AccessModeChanged {

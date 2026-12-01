@@ -55,6 +55,7 @@ export const droplet: MachineRow = {
   mesh_ip: '10.80.0.1',
   facts: { hardware: 'DigitalOcean droplet', arch: 'x86_64', os: 'Ubuntu 24.04', vm: null },
   usage: { cpu_pct: 18, mem_used_bytes: 2.08e9, mem_total_bytes: 4e9 },
+  maintenance: null,
 }
 
 export const macMini: MachineRow = {
@@ -70,6 +71,7 @@ export const macMini: MachineRow = {
   mesh_ip: '10.80.0.2',
   facts: { hardware: 'Mac mini M2', arch: 'arm64', os: 'macOS 15', vm: 'intf-vm' },
   usage: { cpu_pct: 9, mem_used_bytes: 6.4e9, mem_total_bytes: 16e9 },
+  maintenance: null,
 }
 
 export const pi: MachineRow = {
@@ -85,6 +87,7 @@ export const pi: MachineRow = {
   mesh_ip: '10.80.0.3',
   facts: { hardware: 'Raspberry Pi 4', arch: 'arm64', os: 'Debian 12', vm: null },
   usage: { cpu_pct: 31, mem_used_bytes: 3.3e9, mem_total_bytes: 8e9 },
+  maintenance: null,
 }
 
 export const machines = [droplet, macMini, pi]
@@ -224,6 +227,7 @@ function dayHistory() {
 export const piDetail = {
   pool,
   machine: {
+    maintenance: null,
     uuid: pi.uuid,
     name: 'pi-4',
     hostname: 'pi-4.sam-home.intf',
@@ -351,6 +355,7 @@ export const network = {
     up: true,
     site: m.behind_nat ? 'home' : null,
     dropped: 0,
+    maintenance: null,
   })),
   links: [
     { a: pi.uuid, b: droplet.uuid, a_name: 'pi-4', b_name: 'do-lon1-01', up: true, path: 'direct' as const, busy: true, allowed: true, endpoints: ['81.2.3.4:41641'], latency_ms: 14, tx_bytes: 4.2e6, rx_bytes: 1.1e6, last_handshake_at: secondsAgo(12) },

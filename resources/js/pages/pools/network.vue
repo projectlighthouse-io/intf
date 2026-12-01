@@ -143,6 +143,7 @@ const mapLabel = computed(() =>
             <StatusDot :tone="node.up ? 'ok' : 'warn'" :live="node.is_hub && node.up" />
             <span class="strong">{{ node.name }}</span>
             <span v-if="node.is_hub" class="mono tag">hub</span>
+            <span v-if="node.maintenance" class="mono tag maint">{{ node.maintenance.isolated ? 'isolated' : 'maintenance' }}</span>
           </div>
           <div v-if="node.dropped" class="mono addr dropped">{{ node.dropped.toLocaleString('en') }} dropped</div>
           <div class="mono addr muted">
@@ -434,5 +435,8 @@ h2 {
   .node.hub {
     min-width: 0;
   }
+}
+.tag.maint {
+  color: var(--warn-text);
 }
 </style>

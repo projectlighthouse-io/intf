@@ -22,6 +22,21 @@ pub async fn pool(cx: &App, pool: &Pool, user: i64, ip: Option<ClientIp>, activi
     write(cx, pool.team_id, Some(pool.id), user, ip, activity).await;
 }
 
+/// An event about a machine, by a person.
+pub async fn machine_by(cx: &App, pool: &Pool, machine: MachineId, user: i64, ip: ClientIp, activity: Activity) {
+    let event = NewActivity {
+        team_id: pool.team_id,
+        pool_id: Some(pool.id),
+        machine_id: Some(machine),
+        actor: Actor::User(UserId(user)),
+        activity,
+        ip: Some(IpAddress(ip.0)),
+    };
+    if let Err(e) = cx.store.record(event, Timestamp::now()).await {
+        tracing::error!(error = %e, "activity log");
+    }
+}
+
 /// An event about a machine, by its agent or by the control plane itself. Returns its id,
 /// for alerts that report it.
 pub async fn machine(

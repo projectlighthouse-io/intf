@@ -331,6 +331,10 @@ pub enum ServerMessage {
         /// The session.
         session: Uuid,
     },
+    /// Restart the agent (the service manager starts it again). The mesh stays up.
+    RestartAgent,
+    /// Reboot the machine.
+    Reboot,
     /// The logs to ship, replacing the previous list. Sent after the first config and
     /// whenever the list changes.
     LogSources {
@@ -475,6 +479,8 @@ impl ServerMessage {
             Self::TerminalResize { .. } => "terminal_resize",
             Self::TerminalClose { .. } => "terminal_close",
             Self::LogSources { .. } => "log_sources",
+            Self::RestartAgent => "restart_agent",
+            Self::Reboot => "reboot",
         }
     }
 }

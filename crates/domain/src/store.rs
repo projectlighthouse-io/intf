@@ -690,3 +690,20 @@ pub trait LogStore {
     /// Delete a pool's lines logged before `before`; returns how many.
     fn prune_logs(&self, pool: PoolId, before: Timestamp) -> impl Future<Output = StoreResult<u64>> + Send;
 }
+
+/// Maintenance windows.
+pub trait MaintenanceStore {
+    /// Put `machine` in maintenance (or change its window); `None` ends it.
+    fn set_maintenance(
+        &self,
+        machine: MachineId,
+        maintenance: Option<crate::machines::Maintenance>,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// End every window whose end time has passed; returns those machines and their pools.
+    fn end_expired_maintenance(
+        &self,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<Vec<(MachineId, PoolId)>>> + Send;
+}

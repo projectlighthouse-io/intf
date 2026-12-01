@@ -1,0 +1,2 @@
+# The ed25519 public key agent releases are signed with, base64 (32 bytes).
+# Empty: this agent refuses every update. See docs/releases.md.

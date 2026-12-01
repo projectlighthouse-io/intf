@@ -228,6 +228,13 @@ pub enum AgentMessage {
         /// Why, for the person.
         reason: String,
     },
+    /// An offered update couldn't be installed; the agent carries on as it was.
+    UpdateFailed {
+        /// The version offered.
+        version: String,
+        /// Why.
+        error: String,
+    },
     /// Log lines, at most [`MAX_LOG_BATCH`] in one message.
     Logs {
         /// Per source.
@@ -333,6 +340,8 @@ pub enum ServerMessage {
     },
     /// Restart the agent (the service manager starts it again). The mesh stays up.
     RestartAgent,
+    /// Install this release and restart into it.
+    Update(UpdateOffer),
     /// Reboot the machine.
     Reboot,
     /// The logs to ship, replacing the previous list. Sent after the first config and
@@ -341,6 +350,19 @@ pub enum ServerMessage {
         /// Every source the machine should tail.
         sources: Vec<LogSource>,
     },
+}
+
+/// A release for the agent to install.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateOffer {
+    /// Its version.
+    pub version: String,
+    /// Where to download the binary, on the panel, e.g. `/agent/linux-arm64/intf-agent`.
+    pub path: String,
+    /// SHA-256 of the binary, hex.
+    pub sha256: String,
+    /// ed25519 signature over that digest, base64.
+    pub signature: String,
 }
 
 /// A log to tail.
@@ -463,6 +485,7 @@ impl AgentMessage {
             Self::TerminalOutput { .. } => "terminal_output",
             Self::TerminalClosed { .. } => "terminal_closed",
             Self::Logs { .. } => "logs",
+            Self::UpdateFailed { .. } => "update_failed",
         }
     }
 }
@@ -480,6 +503,7 @@ impl ServerMessage {
             Self::TerminalClose { .. } => "terminal_close",
             Self::LogSources { .. } => "log_sources",
             Self::RestartAgent => "restart_agent",
+            Self::Update(_) => "agent_update",
             Self::Reboot => "reboot",
         }
     }

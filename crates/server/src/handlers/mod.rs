@@ -22,6 +22,7 @@ pub mod social;
 pub mod teams;
 pub mod terminals;
 pub mod two_factor;
+pub mod updates;
 
 use auth::Auth;
 use route::{

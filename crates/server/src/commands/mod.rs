@@ -42,6 +42,7 @@ fn serve(routes: Routes) -> impl AsyncFnOnce(&App, ServeArgs) -> Result<(), AppE
         tokio::spawn(crate::backup::daily(app.clone()));
         tokio::spawn(crate::alerts::evaluate::run(app.clone()));
         tokio::spawn(crate::alerts::deliver::run(app.clone()));
+        tokio::spawn(crate::releases::run(app.clone()));
         let stop = {
             let app = app.clone();
             async move {

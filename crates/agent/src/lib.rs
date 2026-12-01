@@ -9,6 +9,7 @@ pub mod metrics;
 pub mod ping;
 pub mod state;
 pub mod terminal;
+pub mod update;
 
 use std::{collections::HashMap, future::Future, time::Duration};
 
@@ -20,6 +21,8 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest, http::HeaderValue},
 };
 use wg::{PrivateKey, WireGuard};
+
+use crate::host::Mode;
 
 pub use host::Host;
 pub use state::State;
@@ -263,7 +266,7 @@ async fn session(
 
     let hello = proto::AgentMessage::Hello {
         protocol: proto::VERSION,
-        agent_version: env!("CARGO_PKG_VERSION").to_owned(),
+        agent_version: host.version(),
         facts: sampler.facts().await,
         terminal_users: host.terminal_users.clone(),
     };
@@ -310,7 +313,7 @@ async fn session(
                 Some(Ok(Message::Text(text))) => {
                     heard = tokio::time::Instant::now();
                     let msg = parse::<proto::ServerMessage>(&text)?;
-                    if let Some(reason) = handle(msg, key, host, &out, &mut terminals).await? {
+                    if let Some(reason) = handle(msg, key, host, &out, &mut terminals, &state.server).await? {
                         return Err(Error::Removed(reason));
                     }
                 }
@@ -330,6 +333,7 @@ async fn handle(
     host: &Host,
     out: &mpsc::Sender<proto::AgentMessage>,
     terminals: &mut HashMap<uuid::Uuid, terminal::Handle>,
+    server: &str,
 ) -> Result<Option<String>, Error> {
     tracing::debug!(kind = msg.kind(), "server message");
     match msg {
@@ -349,8 +353,23 @@ async fn handle(
                 rules = config.firewall.as_ref().map(|f| f.allow.len()),
                 "config applied"
             );
+            // Reached the panel and working: a just-installed version stays.
+            if !host.update_committed.swap(true, std::sync::atomic::Ordering::SeqCst)
+                && host.mode == Mode::System
+                && let Ok(exe) = std::env::current_exe()
+            {
+                update::commit(&exe);
+            }
         }
         proto::ServerMessage::RestartAgent => host.restart_agent(),
+        proto::ServerMessage::Update(offer) => match update::install(host, server, &offer).await {
+            // Only the fake driver gets here: reconnect as the new version.
+            Ok(()) => return Err(Error::Protocol(format!("updated to {}; reconnecting", offer.version))),
+            Err(error) => {
+                tracing::warn!(version = %offer.version, %error, "refused the update");
+                let _ = out.send(proto::AgentMessage::UpdateFailed { version: offer.version, error }).await;
+            }
+        },
         proto::ServerMessage::Reboot => host.reboot().await,
         proto::ServerMessage::LogSources { sources } => {
             host.logs.apply(&sources);

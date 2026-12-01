@@ -87,6 +87,8 @@ pub fn register(r: &mut Router<App>) {
         r.get("/pools/{pool}/settings/rotate-keys", pools::settings_rotate).name("pools.settings.rotate");
         r.patch("/pools/{pool}/settings", pools::update).name("pools.update");
         r.delete("/pools/{pool}", pools::destroy).name("pools.destroy");
+        r.get("/pools/{pool}/updates", handlers::updates::index).name("updates.index");
+        r.post("/pools/{pool}/agent-rollouts", handlers::updates::store).name("agent-rollouts.store");
         r.get("/pools/{pool}/rules", access_rules::index).name("rules.index");
         r.post("/pools/{pool}/rules", access_rules::store).name("rules.store");
         r.patch("/pools/{pool}/rules/{rule}", access_rules::update).name("rules.update");

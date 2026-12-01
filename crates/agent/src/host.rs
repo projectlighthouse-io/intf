@@ -27,6 +27,12 @@ pub struct Host {
     pub terminal_users: Vec<String>,
     /// The config name it was made from; picks the metrics source too.
     pub driver: DriverName,
+    /// The release key updates must be signed with; `None`: updates are refused.
+    pub release_key: Option<Vec<u8>>,
+    /// The version it reports. The binary's own, except the fake driver's after an update.
+    pub version: std::sync::Arc<std::sync::Mutex<String>>,
+    /// Set once the panel sent a config: a freshly installed version has proven itself.
+    pub update_committed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// What the `fake` driver was asked to do instead of restarting or rebooting.
     pub fake_actions: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
 }
@@ -55,7 +61,22 @@ impl Host {
             terminal_users,
             driver,
             fake_actions: std::sync::Arc::default(),
+            release_key: crate::update::built_in_key(),
+            version: std::sync::Arc::new(std::sync::Mutex::new(env!("CARGO_PKG_VERSION").to_owned())),
+            update_committed: std::sync::Arc::default(),
         }
+    }
+
+    /// Trust `key` for updates instead of the built-in one (tests).
+    #[must_use]
+    pub fn with_release_key(mut self, key: Vec<u8>) -> Self {
+        self.release_key = Some(key);
+        self
+    }
+
+    /// The version it reports.
+    pub fn version(&self) -> String {
+        self.version.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// Restart the agent: exit, and systemd or launchd starts it again (both units restart

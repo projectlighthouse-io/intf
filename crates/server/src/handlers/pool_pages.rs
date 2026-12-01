@@ -663,7 +663,9 @@ fn category(a: &Activity) -> Option<ActivityFilter> {
         | Activity::MaintenanceStarted { .. }
         | Activity::MaintenanceEnded { .. }
         | Activity::AgentRestartRequested
-        | Activity::RebootRequested => ActivityFilter::Machines,
+        | Activity::RebootRequested
+        | Activity::AgentUpdated { .. } => ActivityFilter::Machines,
+        Activity::RolloutStarted { .. } => ActivityFilter::Mesh,
         Activity::HubChanged { .. }
         | Activity::PoolKeysRotated
         | Activity::PingSent { .. }
@@ -808,6 +810,10 @@ async fn view(app: &App, machines: &[MachineWithPresence], e: ActivityEvent) -> 
         Activity::MaintenanceEnded { expired: true } => {
             other("ended a machine's maintenance at its end time".into(), Tone::Idle)
         }
+        Activity::RolloutStarted { version, machines } => {
+            other(format!("started updating {machines} agents to {version}"), Tone::Ink)
+        }
+        Activity::AgentUpdated { version } => other(format!("agent updated to {version}"), Tone::Ok),
         Activity::AgentRestartRequested => other("restarted a machine's agent".into(), Tone::Idle),
         Activity::RebootRequested => other("rebooted a machine".into(), Tone::Warn),
         Activity::MaintenanceEnded { expired: false } => other("took a machine out of maintenance".into(), Tone::Idle),

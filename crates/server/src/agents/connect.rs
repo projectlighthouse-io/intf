@@ -162,6 +162,10 @@ async fn handle(
     let now = Timestamp::now();
     tracing::debug!(kind = msg.kind(), "agent message");
     match msg {
+        proto::AgentMessage::UpdateFailed { version, error } => {
+            tracing::warn!(%version, %error, "agent refused an update");
+            crate::releases::refused(app, machine, &version, &error).await;
+        }
         proto::AgentMessage::Logs { batches } => super::logs::ingest(app, machine, batches, budget).await,
         proto::AgentMessage::PingResult { id, replies } => ping_result(app, machine, id, &replies).await,
         proto::AgentMessage::TerminalOutput { session, data } => match STANDARD.decode(data.0) {

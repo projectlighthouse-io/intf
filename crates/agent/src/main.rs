@@ -99,6 +99,14 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     if !log_paths.is_empty() {
         host = host.with_log_paths(log_paths);
     }
+    // A version installed by an update must reach the panel in time, or it rolls back.
+    if host.mode == agent::host::Mode::System
+        && let Ok(exe) = std::env::current_exe()
+        && let Some(marker) = agent::update::pending(&exe, &host.version())
+    {
+        tracing::info!(from = %marker.from, to = %marker.to, "new version: proving itself");
+        agent::update::arm_watchdog(&host, exe, marker);
+    }
     if !host.wg.is_real() {
         tracing::warn!("driver `fake`: the agent touches nothing on this machine. Never use this in production.");
     }

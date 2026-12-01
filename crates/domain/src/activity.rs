@@ -198,6 +198,20 @@ pub enum Activity {
         /// Only its hub link carries traffic.
         isolated: bool,
     },
+    /// Someone started rolling an agent version out to a pool.
+    #[serde(rename = "pool.agent_rollout_started")]
+    RolloutStarted {
+        /// The version.
+        version: String,
+        /// How many machines.
+        machines: usize,
+    },
+    /// A machine's agent came back on a new version.
+    #[serde(rename = "machine.agent_updated")]
+    AgentUpdated {
+        /// The version.
+        version: String,
+    },
     /// Someone restarted a machine's agent.
     #[serde(rename = "machine.agent_restarted")]
     AgentRestartRequested,

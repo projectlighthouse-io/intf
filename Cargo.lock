@@ -67,6 +67,7 @@ dependencies = [
  "if-addrs",
  "proto",
  "pty-process",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

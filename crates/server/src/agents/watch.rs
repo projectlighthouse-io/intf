@@ -10,11 +10,13 @@ use domain::{
     types::{Endpoint, Secs},
 };
 
-use crate::state::App;
+use crate::{lease::Lease, state::App};
 
 /// Run forever. Spawned by `serve`.
 pub async fn run(app: App) {
     let started = Timestamp::now();
+    // ponytail: one instance, so every open terminal and connection is this process's
+    // leftover. Several instances would close only rows of instances that stopped beating.
     if let Err(e) = app.store.close_all_terminals(Timestamp::now()).await {
         tracing::error!(error = %e, "closing old terminals");
     }
@@ -26,6 +28,15 @@ pub async fn run(app: App) {
     let mut every = tokio::time::interval(app.cfg.agents.check_every);
     loop {
         every.tick().await;
+        // Held for this pass only; another instance may run the next one.
+        let _held = match app.lease.try_acquire("agent_watch").await {
+            Ok(Some(held)) => held,
+            Ok(None) => continue,
+            Err(e) => {
+                tracing::error!(error = %e, "agent watch lease");
+                continue;
+            }
+        };
         if let Err(e) = tick(&app, Timestamp::now(), started).await {
             tracing::error!(error = %e, "agent watch");
         }

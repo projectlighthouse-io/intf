@@ -271,6 +271,14 @@ pub async fn daily(app: App) {
         let today = now - now.rem_euclid(86_400);
         let next = if today + at > now { today + at } else { today + 86_400 + at };
         tokio::time::sleep(Duration::from_secs(u64::try_from(next - now).unwrap_or(60))).await;
+        let _held = match crate::lease::Lease::try_acquire(&app.lease, "backup").await {
+            Ok(Some(held)) => held,
+            Ok(None) => continue,
+            Err(e) => {
+                tracing::error!(error = %e, "backup lease");
+                continue;
+            }
+        };
         if let Err(e) = run(&app.pool, &app.cfg.backup).await {
             tracing::error!(error = %e, "daily backup");
         }

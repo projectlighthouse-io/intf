@@ -24,6 +24,8 @@ pub struct App {
     pub limits: RateLimiter,
     /// Connected agents.
     pub agents: crate::agents::Agents,
+    /// Who runs each background job.
+    pub lease: crate::lease::LocalLease,
     /// Outgoing mail.
     pub mailer: Arc<dyn mail::Mailer>,
     /// Two-factor sign-in.
@@ -55,6 +57,7 @@ impl App {
             store,
             limits,
             agents: crate::agents::Agents::default(),
+            lease: crate::lease::LocalLease::default(),
             mailer,
             two_factor,
             passkeys,

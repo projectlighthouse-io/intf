@@ -69,6 +69,9 @@ internal_id!(
     ActivityEventId => "activity_events",
     NotificationId => "notifications",
     AccessRuleId => "access_rules",
+    AlertChannelId => "alert_channels",
+    AlertRuleId => "alert_rules",
+    AlertDeliveryId => "alert_deliveries",
 );
 
 public_id!(
@@ -83,4 +86,6 @@ public_id!(
     ActivityEventUuid => "activity_events",
     NotificationUuid => "notifications",
     AccessRuleUuid => "access_rules",
+    AlertChannelUuid => "alert_channels",
+    AlertDeliveryUuid => "alert_deliveries",
 );

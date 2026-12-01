@@ -20,6 +20,7 @@ macro_rules! run {
 
 mod access;
 mod activity;
+mod alerts;
 mod connections;
 mod join;
 mod machines;

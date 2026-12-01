@@ -9,9 +9,14 @@ use std::future::Future;
 use crate::{
     access::{AccessMode, AccessRule, FirewallState, RuleSpec},
     activity::{ActivityEvent, NewActivity},
+    alerts::{
+        AlertChannel, AlertKind, AlertRule, Delivery, NewDelivery, NewNotification, Notification, RuleDefaults,
+        RuleSettings,
+    },
     ids::{
-        AccessRuleId, AccessRuleUuid, ActivityEventId, AgentConnectionId, JoinAttemptId, JoinTokenId, JoinTokenUuid,
-        MachineId, MachineUuid, PingRunId, PoolId, PoolUuid, TeamId, TerminalSessionId, TerminalSessionUuid, UserId,
+        AccessRuleId, AccessRuleUuid, ActivityEventId, AgentConnectionId, AlertChannelId, AlertChannelUuid,
+        AlertDeliveryId, AlertRuleId, JoinAttemptId, JoinTokenId, JoinTokenUuid, MachineId, MachineUuid,
+        NotificationUuid, PingRunId, PoolId, PoolUuid, TeamId, TerminalSessionId, TerminalSessionUuid, UserId,
     },
     join::{JoinAttempt, JoinError, JoinErrorKind, JoinToken, NewJoinToken, StepState},
     machines::{Machine, MachineEdit, MachineFacts, MachineStatus, MachineWithPresence, NewMachine, PresenceUpdate},
@@ -454,4 +459,147 @@ pub trait AccessStore {
 
     /// The last firewall report of each of a pool's live machines that sent one.
     fn firewall_states(&self, pool: PoolId) -> impl Future<Output = StoreResult<Vec<FirewallState>>> + Send;
+}
+
+/// A new alert channel. `config` is already sealed.
+#[derive(Debug, Clone)]
+pub struct NewChannel {
+    /// Its pool.
+    pub pool_id: PoolId,
+    /// What it is.
+    pub kind: crate::alerts::ChannelKind,
+    /// What the page shows.
+    pub name: String,
+    /// Sealed settings.
+    pub config: Vec<u8>,
+    /// Who added it.
+    pub created_by: UserId,
+}
+
+/// Alert rules, channels, open alerts and the delivery queue.
+pub trait AlertStore {
+    /// A pool's live channels, oldest first.
+    fn alert_channels(&self, pool: PoolId) -> impl Future<Output = StoreResult<Vec<AlertChannel>>> + Send;
+
+    /// One of a pool's live channels.
+    fn alert_channel(
+        &self,
+        pool: PoolId,
+        uuid: AlertChannelUuid,
+    ) -> impl Future<Output = StoreResult<AlertChannel>> + Send;
+
+    /// Add a channel.
+    fn create_alert_channel(
+        &self,
+        new: NewChannel,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<AlertChannel>> + Send;
+
+    /// Remove a channel (kept for its delivery history) and take it off every rule.
+    fn delete_alert_channel(
+        &self,
+        channel: AlertChannelId,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// A pool's rules, one per kind: missing ones are made from `defaults` first.
+    fn alert_rules(
+        &self,
+        pool: PoolId,
+        defaults: fn(AlertKind) -> RuleDefaults,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<Vec<AlertRule>>> + Send;
+
+    /// Change a rule.
+    fn save_alert_rule(
+        &self,
+        rule: AlertRuleId,
+        settings: RuleSettings,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// Open an alert for `machine`. `false`: one is already open (nothing to send).
+    fn open_alert(
+        &self,
+        rule: AlertRuleId,
+        machine: MachineId,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<bool>> + Send;
+
+    /// Close the open alert for `machine`. `false`: none was open.
+    fn close_alert(
+        &self,
+        rule: AlertRuleId,
+        machine: MachineId,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<bool>> + Send;
+
+    /// The open alerts of a pool's rules: (rule, machine, opened at).
+    fn open_alerts(
+        &self,
+        pool: PoolId,
+    ) -> impl Future<Output = StoreResult<Vec<(AlertRuleId, MachineId, Timestamp)>>> + Send;
+
+    /// Queue a message.
+    fn enqueue_delivery(&self, new: NewDelivery, now: Timestamp) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// Claim up to `limit` messages that are due (or whose sender stopped before
+    /// `claimed_until`), each for `hold` seconds. Two senders never get the same one.
+    fn claim_deliveries(
+        &self,
+        now: Timestamp,
+        hold: i64,
+        limit: i64,
+    ) -> impl Future<Output = StoreResult<Vec<Delivery>>> + Send;
+
+    /// A claimed message went through.
+    fn delivery_sent(&self, delivery: AlertDeliveryId, now: Timestamp) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// A claimed message failed: try again at `retry_at`, or give up when `None`.
+    fn delivery_failed(
+        &self,
+        delivery: AlertDeliveryId,
+        error: &str,
+        retry_at: Option<Timestamp>,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// The channel kinds an activity event was sent to (or is being sent to).
+    fn delivered_to(
+        &self,
+        event: ActivityEventId,
+    ) -> impl Future<Output = StoreResult<Vec<crate::alerts::ChannelKind>>> + Send;
+
+    /// A pool's latest messages that gave up, newest first.
+    fn failed_deliveries(&self, pool: PoolId, limit: i64) -> impl Future<Output = StoreResult<Vec<Delivery>>> + Send;
+}
+
+/// In-app notifications.
+pub trait NotificationStore {
+    /// Give `users` the same notification.
+    fn notify(
+        &self,
+        users: &[UserId],
+        new: NewNotification,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// A user's notifications, newest first, `before` a given one.
+    fn notifications(
+        &self,
+        user: UserId,
+        before: Option<NotificationUuid>,
+        limit: i64,
+    ) -> impl Future<Output = StoreResult<Vec<Notification>>> + Send;
+
+    /// How many are unread.
+    fn unread_notifications(&self, user: UserId) -> impl Future<Output = StoreResult<i64>> + Send;
+
+    /// Mark one read (`Some`) or all of them (`None`).
+    fn mark_read(
+        &self,
+        user: UserId,
+        which: Option<NotificationUuid>,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
 }

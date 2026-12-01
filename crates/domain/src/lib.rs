@@ -7,6 +7,7 @@
 
 pub mod access;
 pub mod activity;
+pub mod alerts;
 pub mod ids;
 pub mod ipam;
 pub mod join;

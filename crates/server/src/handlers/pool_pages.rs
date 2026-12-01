@@ -486,15 +486,37 @@ pub struct MachineRef {
     name: String,
 }
 
-/// Where an alert went. Alerts ship later; always empty for now.
+/// Where an alert about the event went.
 #[derive(Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "activity.ts")]
 pub enum AlertChannel {
     /// By email.
-    #[serde(rename = "email")]
     Email,
     /// To a Discord webhook.
     Discord,
+    /// To a Slack webhook.
+    Slack,
+    /// To an ntfy topic.
+    Ntfy,
+    /// To a webhook.
+    Webhook,
+}
+
+/// The channels an event was alerted to (sent or still trying).
+async fn alerted(app: &App, event: domain::ids::ActivityEventId) -> Vec<AlertChannel> {
+    use domain::alerts::ChannelKind;
+    let kinds = domain::store::AlertStore::delivered_to(&app.store, event).await.unwrap_or_default();
+    kinds
+        .into_iter()
+        .map(|k| match k {
+            ChannelKind::Email => AlertChannel::Email,
+            ChannelKind::Discord => AlertChannel::Discord,
+            ChannelKind::Slack => AlertChannel::Slack,
+            ChannelKind::Ntfy => AlertChannel::Ntfy,
+            ChannelKind::Webhook => AlertChannel::Webhook,
+        })
+        .collect()
 }
 
 /// How someone signed in.
@@ -664,12 +686,12 @@ async fn view(app: &App, machines: &[MachineWithPresence], e: ActivityEvent) -> 
             offline_s: offline_since.map(|t| (e.created_at.0 - t.0).max(0)),
             via: None,
             reason: None,
-            alerted: vec![],
+            alerted: alerted(app, e.id).await,
         },
         Activity::MachineOffline { last_handshake_at } => EventBody::MachineOffline {
             silent_s: last_handshake_at.map_or(0, |t| (e.created_at.0 - t.0).max(0)),
             last_endpoint: None,
-            alerted: vec![],
+            alerted: alerted(app, e.id).await,
         },
         Activity::MachineJoined { token } => {
             let mesh_ip = e
@@ -719,7 +741,17 @@ async fn view(app: &App, machines: &[MachineWithPresence], e: ActivityEvent) -> 
             };
             other(text.into(), Tone::Idle)
         }
-        Activity::SignedIn { method } => other(
+        Activity::SignedIn { method, device: Some(device), new_device: true } => EventBody::SignedInNewDevice {
+            device: device.clone(),
+            place: e.ip.map(|ip| ip.to_string()).unwrap_or_default(),
+            method: match method {
+                domain::activity::SignInMethod::Password => SignInMethod::Password,
+                domain::activity::SignInMethod::Passkey => SignInMethod::Passkey,
+                domain::activity::SignInMethod::Github => SignInMethod::Github,
+                domain::activity::SignInMethod::Google => SignInMethod::Google,
+            },
+        },
+        Activity::SignedIn { method, .. } => other(
             match method {
                 domain::activity::SignInMethod::Password => "signed in to the panel".into(),
                 domain::activity::SignInMethod::Passkey => "signed in to the panel with a passkey".into(),

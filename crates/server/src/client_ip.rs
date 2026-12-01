@@ -23,6 +23,23 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     }
 }
 
+/// Who is asking: the client IP and the `User-Agent`. The user agent is for telling one
+/// browser from another, never for trusting anything.
+pub struct Visitor {
+    /// See [`ClientIp`].
+    pub ip: ClientIp,
+    /// The raw header, cut to 512 characters.
+    pub user_agent: Option<String>,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Visitor {
+    async fn from_request_parts(parts: &mut Parts, app: &std::sync::Arc<S>) -> Result<Self, Response<Body>> {
+        let ip = ClientIp::from_request_parts(parts, app).await?;
+        let ua = parts.headers.get(route::http::header::USER_AGENT).and_then(|v| v.to_str().ok());
+        Ok(Self { ip, user_agent: ua.map(|s| s.chars().take(512).collect()) })
+    }
+}
+
 /// Resolve the client IP and store it as [`ClientIp`]. For `tower::util::MapRequestLayer`.
 ///
 /// `ClientAddr` is rewritten to the client's address too: toolkit layers (login

@@ -172,4 +172,13 @@ async fn notifications_unread_and_read() {
     db.store.mark_read(db.user, None, at(4)).await.expect("read all");
     assert_eq!(db.store.unread_notifications(db.user).await.expect("count"), 0);
     assert_eq!(db.store.notifications(db.user, None, 10).await.expect("list")[0].tone, NotificationTone::Warn);
+
+    use domain::store::ActivityStore;
+    assert_eq!(
+        db.store.remember_device(db.user, "Firefox on macOS", NOW).await.expect("db"),
+        (true, true),
+        "the first one"
+    );
+    assert_eq!(db.store.remember_device(db.user, "Firefox on macOS", NOW).await.expect("db"), (false, false));
+    assert_eq!(db.store.remember_device(db.user, "Safari on iOS", NOW).await.expect("db"), (true, false), "a new one");
 }

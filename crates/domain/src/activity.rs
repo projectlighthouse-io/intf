@@ -37,6 +37,12 @@ pub enum Activity {
     SignedIn {
         /// How.
         method: SignInMethod,
+        /// The browser, e.g. "Firefox on macOS". Missing in events from before it was kept.
+        #[serde(default)]
+        device: Option<String>,
+        /// From a browser this person hadn't signed in from before.
+        #[serde(default)]
+        new_device: bool,
     },
     /// Someone signed out.
     #[serde(rename = "auth.signed_out")]

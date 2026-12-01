@@ -133,11 +133,11 @@ pub async fn login(
     cx: Cx<App>,
     auth: Auth<User>,
     session: Session,
-    ip: ClientIp,
+    who: crate::client_ip::Visitor,
     input: Valid<Json<UsePasskey>>,
 ) -> Result<Redirect> {
-    let used = cx.passkeys.finish_login(&session, Some(ip.0), &input.credential).await.map_err(failed)?;
-    crate::activity::account(&cx, used.user_id, Some(ip), Activity::SignedIn { method: SignInMethod::Passkey }).await;
+    let used = cx.passkeys.finish_login(&session, Some(who.ip.0), &input.credential).await.map_err(failed)?;
+    crate::activity::signed_in(&cx, used.user_id, &who, SignInMethod::Passkey).await;
     log_in(&cx, &auth, used.user_id, false).await
 }
 

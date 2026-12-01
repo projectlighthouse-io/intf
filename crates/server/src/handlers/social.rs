@@ -4,14 +4,13 @@
 use std::collections::BTreeMap;
 
 use auth::{Auth, RecentlyConfirmed};
-use domain::activity::{Activity, SignInMethod};
+use domain::activity::SignInMethod;
 use factor2::Device;
 use route::{Cx, Path, Redirect};
 use session::Session;
 use socialite::SocialCallback;
 
 use crate::{
-    client_ip::ClientIp,
     social::{SocialError, UnlinkError},
     state::App,
     users::{User, UserStore},
@@ -21,7 +20,7 @@ use crate::{
 /// the email, not the second factor.
 pub async fn callback(
     cx: Cx<App>,
-    ip: ClientIp,
+    who: crate::client_ip::Visitor,
     auth: Auth<User>,
     session: Session,
     device: Device,
@@ -81,7 +80,7 @@ pub async fn callback(
         }
     }
     let method = if social.provider == "google" { SignInMethod::Google } else { SignInMethod::Github };
-    crate::activity::account(&cx, user.id, Some(ip), Activity::SignedIn { method }).await;
+    crate::activity::signed_in(&cx, user.id, &who, method).await;
     auth.login(&user);
     Redirect::to(auth.intended("/"))
 }

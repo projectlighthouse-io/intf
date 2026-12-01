@@ -62,6 +62,36 @@ async fn write(cx: &App, team: TeamId, pool: Option<PoolId>, user: i64, ip: Opti
     }
 }
 
+/// Someone signed in. A browser they hadn't used before (and not their very first) is
+/// marked in the feed and put in their own bell.
+pub async fn signed_in(cx: &App, user: i64, who: &crate::client_ip::Visitor, method: domain::activity::SignInMethod) {
+    let ip = who.ip;
+    use domain::{
+        alerts::{NewNotification, NotificationTone},
+        store::NotificationStore,
+    };
+    let device = crate::handlers::account::describe_user_agent(who.user_agent.as_deref().unwrap_or_default());
+    let now = Timestamp::now();
+    let (new, first) = cx.store.remember_device(UserId(user), &device, now).await.unwrap_or_else(|e| {
+        tracing::error!(error = %e, "known devices");
+        (false, false)
+    });
+    let new_device = new && !first;
+    account(cx, user, Some(ip), Activity::SignedIn { method, device: Some(device.clone()), new_device }).await;
+    if new_device {
+        let note = NewNotification {
+            activity_event_id: None,
+            title: "Signed in from a new device".into(),
+            body: Some(format!("{device} from {}. Not you? Sign it out on your account page.", ip.0)),
+            link: Some("/account".into()),
+            tone: NotificationTone::Warn,
+        };
+        if let Err(e) = cx.store.notify(&[UserId(user)], note, now).await {
+            tracing::error!(error = %e, "new device notification");
+        }
+    }
+}
+
 /// An account event (sign-in, password, two-factor, ...) in the log of the user's current
 /// team. Skipped while they have none: there's no log to put it in yet.
 pub async fn account(cx: &App, user: i64, ip: Option<ClientIp>, activity: Activity) {

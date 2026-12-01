@@ -6,7 +6,7 @@ use domain::{
     types::IpAddress,
 };
 
-use crate::{SqliteStore, db};
+use crate::{BeginWrite, SqliteStore, db};
 
 /// Every column an `ActivityEvent` reads.
 const EVENT: &str = "id, uuid, team_id, pool_id, machine_id, actor_kind, actor_user_id, action, data, ip, created_at";
@@ -107,6 +107,30 @@ impl ActivityStore for SqliteStore {
                 .await
                 .map_err(db)?;
             row.map(event).transpose()
+        })
+    }
+
+    async fn remember_device(&self, user: UserId, device: &str, now: Timestamp) -> StoreResult<(bool, bool)> {
+        run!(&self.pool, |p| {
+            let mut tx = p.begin_write().await?;
+            let known: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM known_devices WHERE user_id = $1")
+                .bind(user)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db)?;
+            let done = sqlx::query(
+                "INSERT INTO known_devices (user_id, device, first_seen_at) \
+             VALUES ($1, $2, $3) \
+             ON CONFLICT (user_id, device) DO NOTHING",
+            )
+            .bind(user)
+            .bind(device)
+            .bind(now)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+            tx.commit().await.map_err(db)?;
+            Ok((done.rows_affected() == 1, known == 0))
         })
     }
 

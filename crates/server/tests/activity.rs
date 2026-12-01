@@ -38,7 +38,12 @@ async fn account_actions_are_logged_once_there_is_a_team() {
         [
             Activity::TeamCreated,
             Activity::SignedOut,
-            Activity::SignedIn { method: SignInMethod::Password },
+            // The first browser someone signs in from isn't "new".
+            Activity::SignedIn {
+                method: SignInMethod::Password,
+                device: Some("Unknown browser".into()),
+                new_device: false
+            },
             Activity::PasswordChanged
         ]
     );

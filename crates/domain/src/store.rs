@@ -417,6 +417,15 @@ pub trait ActivityStore {
         uuid: crate::ids::ActivityEventUuid,
     ) -> impl Future<Output = StoreResult<Option<ActivityEvent>>> + Send;
 
+    /// Note that `user` signed in from `device`. Returns `(new, first)`: whether it's a
+    /// device not seen before, and whether it's their very first.
+    fn remember_device(
+        &self,
+        user: UserId,
+        device: &str,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<(bool, bool)>> + Send;
+
     /// The latest event about `machine` with this `action` (e.g. `machine.offline`).
     fn latest_machine_event(
         &self,

@@ -52,7 +52,7 @@ fn trust_days(cx: &App) -> u64 {
 /// The auth layer throttles failures per email and IP (`[rate_limits] login`).
 pub async fn login(
     cx: Cx<App>,
-    ip: ClientIp,
+    who: crate::client_ip::Visitor,
     auth: Auth<User>,
     session: Session,
     device: Device,
@@ -75,7 +75,7 @@ pub async fn login(
         tf.begin(&session, user.id, input.remember).map_err(failed)?;
         return Ok(Redirect::to_route("two-factor.login"));
     }
-    crate::activity::account(&cx, user.id, Some(ip), Activity::SignedIn { method: SignInMethod::Password }).await;
+    crate::activity::signed_in(&cx, user.id, &who, SignInMethod::Password).await;
     if input.remember {
         auth.login_remember(&user);
     } else {
@@ -108,7 +108,7 @@ pub async fn challenge(
     auth: Auth<User>,
     session: Session,
     device: Device,
-    ip: ClientIp,
+    who: crate::client_ip::Visitor,
     input: Valid<Json<Challenge>>,
 ) -> Result<Response<Body>> {
     let tf = &cx.two_factor;
@@ -117,8 +117,7 @@ pub async fn challenge(
         (None, code) => Code::Totp(code.as_deref().unwrap_or_default()),
     };
     let field = if input.backup_code.is_some() { "backup_code" } else { "code" };
-    let ip_addr = ip;
-    let ip = Some(ip.0);
+    let ip = Some(who.ip.0);
     let passed = match tf.challenge(&session, ip, code).await {
         Ok(passed) => passed,
         Err(ChallengeError::NoPending) => return Ok(Redirect::to_route("login").into_response()),
@@ -132,7 +131,7 @@ pub async fn challenge(
     let Some(user) = users.find(passed.user_id).await.map_err(server_error)? else {
         return Ok(Redirect::to_route("login").into_response());
     };
-    crate::activity::account(&cx, user.id, Some(ip_addr), Activity::SignedIn { method: SignInMethod::Password }).await;
+    crate::activity::signed_in(&cx, user.id, &who, SignInMethod::Password).await;
     if passed.remember {
         auth.login_remember(&user);
     } else {

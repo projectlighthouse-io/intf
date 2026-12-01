@@ -707,3 +707,42 @@ pub trait MaintenanceStore {
         now: Timestamp,
     ) -> impl Future<Output = StoreResult<Vec<(MachineId, PoolId)>>> + Send;
 }
+
+/// Agent rollouts.
+pub trait RolloutStore {
+    /// Start rolling `version` out to `machines` in this order. Machines already in a
+    /// rollout of it are left as they are. Returns how many were added.
+    fn start_rollout(
+        &self,
+        version: &str,
+        machines: &[MachineId],
+        by: UserId,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<u64>> + Send;
+
+    /// Every step of rollouts still going (some step pending or updating), in order.
+    fn active_rollout_steps(&self) -> impl Future<Output = StoreResult<Vec<crate::rollouts::RolloutStep>>> + Send;
+
+    /// A pool's machines' steps for `version`.
+    fn rollout_steps(
+        &self,
+        pool: PoolId,
+        version: &str,
+    ) -> impl Future<Output = StoreResult<Vec<crate::rollouts::RolloutStep>>> + Send;
+
+    /// Move a step from one status to another. `false`: it wasn't in `from` any more
+    /// (someone else moved it).
+    fn move_rollout_step(
+        &self,
+        version: &str,
+        machine: MachineId,
+        from: crate::rollouts::RolloutStatus,
+        to: crate::rollouts::RolloutStatus,
+        error: Option<&str>,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<bool>> + Send;
+
+    /// Fail every pending step of `version` with `error` (the rollout stops). Returns how many.
+    fn stop_rollout(&self, version: &str, error: &str, now: Timestamp)
+    -> impl Future<Output = StoreResult<u64>> + Send;
+}

@@ -27,6 +27,7 @@ mod logs;
 mod machines;
 mod mesh;
 mod pools;
+mod rollouts;
 mod teams;
 
 use std::future::Future;

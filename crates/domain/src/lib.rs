@@ -15,6 +15,7 @@ pub mod logs;
 pub mod machines;
 pub mod mesh;
 pub mod pools;
+pub mod rollouts;
 pub mod store;
 pub mod time;
 pub mod types;

@@ -11,6 +11,7 @@ pub mod alerts;
 pub mod ids;
 pub mod ipam;
 pub mod join;
+pub mod logs;
 pub mod machines;
 pub mod mesh;
 pub mod pools;

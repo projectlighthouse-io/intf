@@ -32,6 +32,8 @@ pub struct Pool {
     pub hub_machine_id: Option<MachineId>,
     /// What happens to traffic no access rule mentions.
     pub access_mode: crate::access::AccessMode,
+    /// Log lines older than this many days are deleted.
+    pub log_retention_days: i32,
     /// Last WireGuard key rotation.
     pub keys_rotated_at: Option<Timestamp>,
     /// Created.

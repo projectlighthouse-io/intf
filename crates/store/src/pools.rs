@@ -11,7 +11,7 @@ use crate::{BeginWrite, SqliteStore, db, one_row, unique};
 
 /// Every column `Pool` reads.
 const POOL: &str = "id, uuid, team_id, name, slug, description, mesh_cidr, wg_port, keepalive_secs, \
-                    hub_machine_id, access_mode, keys_rotated_at, created_at, deleted_at";
+                    hub_machine_id, access_mode, log_retention_days, keys_rotated_at, created_at, deleted_at";
 
 impl PoolStore for SqliteStore {
     async fn create_pool(&self, new: NewPool, now: Timestamp) -> StoreResult<Pool> {

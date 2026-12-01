@@ -652,3 +652,41 @@ pub trait NotificationStore {
         now: Timestamp,
     ) -> impl Future<Output = StoreResult<()>> + Send;
 }
+
+/// Log sources and their lines.
+pub trait LogStore {
+    /// A machine's sources, oldest first.
+    fn log_sources(&self, machine: MachineId) -> impl Future<Output = StoreResult<Vec<crate::logs::LogSource>>> + Send;
+
+    /// Add a source. `Taken("target")` if the machine already has it.
+    fn create_log_source(
+        &self,
+        machine: MachineId,
+        kind: crate::logs::LogSourceKind,
+        target: &str,
+        now: Timestamp,
+    ) -> impl Future<Output = StoreResult<crate::logs::LogSource>> + Send;
+
+    /// Remove a source and its lines.
+    fn delete_log_source(&self, source: crate::ids::LogSourceId) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// Keep lines for `source`; `dropped` more were lost on the way. `error` is what the
+    /// agent says about reading it (`None`: it reads fine).
+    fn append_logs(
+        &self,
+        source: crate::ids::LogSourceId,
+        lines: &[crate::logs::NewLogLine],
+        dropped: i64,
+        error: Option<&str>,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+
+    /// A machine's lines matching `q`, newest first.
+    fn logs(
+        &self,
+        machine: MachineId,
+        q: &crate::logs::LogQuery,
+    ) -> impl Future<Output = StoreResult<Vec<crate::logs::LogLine>>> + Send;
+
+    /// Delete a pool's lines logged before `before`; returns how many.
+    fn prune_logs(&self, pool: PoolId, before: Timestamp) -> impl Future<Output = StoreResult<u64>> + Send;
+}

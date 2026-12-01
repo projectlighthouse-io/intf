@@ -143,6 +143,7 @@ mod tests {
             keepalive_secs: Secs(25),
             hub_machine_id: hub.map(MachineId),
             access_mode: domain::access::AccessMode::AllowAll,
+            log_retention_days: 7,
             keys_rotated_at: None,
             created_at: Timestamp(0),
             deleted_at: None,

@@ -72,6 +72,8 @@ internal_id!(
     AlertChannelId => "alert_channels",
     AlertRuleId => "alert_rules",
     AlertDeliveryId => "alert_deliveries",
+    LogSourceId => "log_sources",
+    LogLineId => "log_lines",
 );
 
 public_id!(
@@ -88,4 +90,5 @@ public_id!(
     AccessRuleUuid => "access_rules",
     AlertChannelUuid => "alert_channels",
     AlertDeliveryUuid => "alert_deliveries",
+    LogSourceUuid => "log_sources",
 );

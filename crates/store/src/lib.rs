@@ -23,6 +23,7 @@ mod activity;
 mod alerts;
 mod connections;
 mod join;
+mod logs;
 mod machines;
 mod mesh;
 mod pools;

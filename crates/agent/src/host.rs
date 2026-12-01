@@ -7,6 +7,7 @@ use std::net::IpAddr;
 use wg::{Driver, DriverName};
 
 use crate::{
+    firewall::Firewall,
     metrics::{self, Sampler},
     ping, terminal,
 };
@@ -16,6 +17,8 @@ use crate::{
 pub struct Host {
     /// WireGuard.
     pub wg: Driver,
+    /// The mesh interface's firewall.
+    pub firewall: Firewall,
     /// Real or fake effects for ping, terminal and metrics.
     pub mode: Mode,
     /// Unix users terminals may run as (`INTF_TERMINAL_USERS`). Empty: terminals off.
@@ -40,7 +43,7 @@ impl Host {
             DriverName::Linux | DriverName::MacOs => Mode::System,
             DriverName::Fake => Mode::Fake,
         };
-        Self { wg: Driver::new(driver), mode, terminal_users, driver }
+        Self { wg: Driver::new(driver), firewall: Firewall::new(driver), mode, terminal_users, driver }
     }
 
     /// Ping `target` `count` times: round trip in ms per packet, `None` if lost.

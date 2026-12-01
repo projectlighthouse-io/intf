@@ -114,6 +114,56 @@ pub struct Config {
     pub forward: bool,
     /// Who to talk to.
     pub peers: Vec<Peer>,
+    /// What the machine accepts over the mesh. `None`: everything (allow-all pools), and
+    /// the agent removes its firewall tables.
+    #[serde(default)]
+    pub firewall: Option<Firewall>,
+}
+
+/// Inbound traffic a machine accepts on its mesh interface. Everything else coming in is
+/// dropped and counted; replies to its own connections always get back in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Firewall {
+    /// Names this set of rules; the agent reports which one it applied.
+    pub version: u64,
+    /// What gets through.
+    pub allow: Vec<Allow>,
+}
+
+/// One kind of traffic from one machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Allow {
+    /// The sender's mesh address.
+    pub from: IpAddr,
+    /// Over what.
+    pub protocol: Protocol,
+    /// Destination port ranges, inclusive; empty = all. Only for TCP and UDP.
+    pub ports: Vec<(u16, u16)>,
+}
+
+/// A protocol a firewall rule names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    /// TCP.
+    Tcp,
+    /// UDP.
+    Udp,
+    /// ICMP (ping).
+    Icmp,
+    /// Everything.
+    Any,
+}
+
+/// What the agent last did with its firewall.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirewallStatus {
+    /// The [`Firewall::version`] in force; `None` when no rules are (allow-all).
+    pub applied: Option<u64>,
+    /// Why the last rules couldn't be applied; the mesh is down until they are.
+    pub error: Option<String>,
+    /// Packets dropped for no rule since the agent started.
+    pub dropped: u64,
 }
 
 /// One WireGuard peer.
@@ -153,6 +203,9 @@ pub enum AgentMessage {
         addresses: Vec<IpAddr>,
         /// Load right now; `None` where the agent can't read it.
         metrics: Option<Metrics>,
+        /// The firewall; `None` from agents that predate access rules.
+        #[serde(default)]
+        firewall: Option<FirewallStatus>,
     },
     /// The answer to a [`ServerMessage::Ping`].
     PingResult {
@@ -271,8 +324,12 @@ mod tests {
 
     #[test]
     fn messages_are_tagged_json() {
-        let hb =
-            AgentMessage::Heartbeat { peers: vec![], addresses: vec!["10.0.0.2".parse().expect("ip")], metrics: None };
+        let hb = AgentMessage::Heartbeat {
+            peers: vec![],
+            addresses: vec!["10.0.0.2".parse().expect("ip")],
+            metrics: None,
+            firewall: Some(FirewallStatus::default()),
+        };
         let json = serde_json::to_value(&hb).expect("json");
         assert_eq!(json["type"], "heartbeat");
         assert_eq!(serde_json::from_value::<AgentMessage>(json).expect("back"), hb);
@@ -285,9 +342,14 @@ mod tests {
             listen_port: 51820,
             forward: false,
             peers: vec![],
+            firewall: None,
         });
         let json = serde_json::to_string(&cfg).expect("json");
         assert!(json.contains(r#""type":"config""#) && json.contains(r#""address":"10.80.1.3/24""#), "{json}");
+
+        // An older panel's config, without a firewall: allow-all.
+        let old = r#"{"type":"config","address":"10.80.1.3/24","listen_port":0,"forward":false,"peers":[]}"#;
+        assert!(matches!(serde_json::from_str(old), Ok(ServerMessage::Config(Config { firewall: None, .. }))));
     }
 }
 

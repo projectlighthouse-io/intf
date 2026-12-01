@@ -166,10 +166,13 @@ async fn handle(app: &App, ip: ClientIp, machine: &Machine, msg: proto::AgentMes
                 tracing::error!(error = %e, "saving facts");
             }
         }
-        proto::AgentMessage::Heartbeat { peers, addresses, metrics } => {
+        proto::AgentMessage::Heartbeat { peers, addresses, metrics, firewall } => {
             heartbeat(app, ip, machine, &peers, &addresses, now).await;
             if let Some(m) = metrics {
                 record_metrics(app, machine, &m, now).await;
+            }
+            if let Some(f) = firewall {
+                record_firewall(app, machine, f, now).await;
             }
         }
     }
@@ -191,6 +194,25 @@ async fn ping_result(app: &App, machine: &Machine, id: u64, replies: &[Option<f6
         if let Err(e) = app.store.set_latency(pair, domain::types::Millis(mean)).await {
             tracing::error!(error = %e, "link latency");
         }
+    }
+}
+
+/// What the agent's firewall is doing. Versions are 63-bit (see `mesh::firewall_for`); 0
+/// means "no rules in force" (allow-all).
+async fn record_firewall(app: &App, machine: &Machine, f: proto::FirewallStatus, now: Timestamp) {
+    if let Some(e) = &f.error {
+        tracing::warn!(error = %e, "agent's firewall failed closed");
+    }
+    let state = domain::access::FirewallState {
+        machine_id: machine.id,
+        rules_version: f.applied.and_then(|v| i64::try_from(v).ok()).unwrap_or(0),
+        applied_at: f.applied.map(|_| now),
+        error: f.error.map(|e| e.chars().take(500).collect()),
+        dropped_packets: i64::try_from(f.dropped).unwrap_or(i64::MAX),
+        updated_at: now,
+    };
+    if let Err(e) = domain::store::AccessStore::save_firewall_state(&app.store, state).await {
+        tracing::error!(error = %e, "recording the firewall");
     }
 }
 

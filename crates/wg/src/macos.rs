@@ -133,6 +133,7 @@ mod tests {
             listen_port: 51820,
             forward: false,
             peers: vec![],
+            firewall: None,
         };
         let key = PrivateKey::generate().expect("rng");
         MacOs::with_runner(rec.clone()).apply(&key, &config).await.expect("apply");
@@ -164,6 +165,7 @@ mod tests {
             listen_port: 51820,
             forward: false,
             peers: vec![],
+            firewall: None,
         };
         let key = PrivateKey::generate().expect("rng");
         let wg = MacOs::with_runner(rec.clone());

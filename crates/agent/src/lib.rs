@@ -2,6 +2,7 @@
 //! plane, applies the WireGuard config it is sent and reports a heartbeat.
 
 pub mod facts;
+pub mod firewall;
 pub mod host;
 pub mod metrics;
 pub mod ping;
@@ -287,7 +288,8 @@ async fn session(
                     Vec::new()
                 });
                 let metrics = Some(sampler.sample().await);
-                let msg = proto::AgentMessage::Heartbeat { peers, addresses: addresses(), metrics };
+                let firewall = Some(host.firewall.status().await);
+                let msg = proto::AgentMessage::Heartbeat { peers, addresses: addresses(), metrics, firewall };
                 socket.send(Message::text(json(&msg)?)).await?;
             }
             Some(msg) = outbox.recv() => {
@@ -325,10 +327,24 @@ async fn handle(
     match msg {
         proto::ServerMessage::Config(config) => {
             host.wg.apply(key, &config).await?;
-            tracing::info!(peers = config.peers.len(), "config applied");
+            // ponytail: the rules follow WireGuard by milliseconds (pf needs the utun name
+            // WireGuard picks). Tightened rules on a live mesh only ever add peers late.
+            if let Err(e) = host.firewall.apply(config.firewall.as_ref()).await {
+                // Fail closed: no mesh until the rules are in force. The heartbeat reports
+                // why, and the next config tries again.
+                tracing::error!(error = %e, "firewall rules couldn't be applied; mesh down");
+                let _ = host.wg.down().await;
+                return Ok(None);
+            }
+            tracing::info!(
+                peers = config.peers.len(),
+                rules = config.firewall.as_ref().map(|f| f.allow.len()),
+                "config applied"
+            );
         }
         proto::ServerMessage::Goodbye { reason } => {
             let _ = host.wg.down().await;
+            let _ = host.firewall.apply(None).await;
             return Ok(Some(reason));
         }
         proto::ServerMessage::Ping { id, target, count } => {
@@ -422,6 +438,7 @@ mod hub_wait_tests {
             listen_port: 51820,
             forward: false,
             peers: vec![hub],
+            firewall: None,
         };
         fake.apply(&PrivateKey::generate().expect("key"), &config).await.expect("apply");
         let fake = fake.clone();

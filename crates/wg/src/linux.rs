@@ -196,6 +196,7 @@ mod tests {
                 allowed_ips: vec!["10.80.1.0/24".parse().expect("net")],
                 keepalive: Some(25),
             }],
+            firewall: None,
         }
     }
 

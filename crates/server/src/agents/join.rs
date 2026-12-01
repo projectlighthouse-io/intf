@@ -251,7 +251,8 @@ pub(super) async fn config(app: &App, pool: domain::ids::PoolId, machine: &Machi
     let loaded = async {
         let pool = app.store.pool_by_id(pool).await?.ok_or(StoreError::NotFound)?;
         let machines = app.store.machines(pool.id).await?;
-        Ok::<_, StoreError>(mesh::config_for(&pool, machine, &machines))
+        let access = mesh::Access::load(&app.store, pool.id).await?;
+        Ok::<_, StoreError>(mesh::config_for(&pool, machine, &machines, &access))
     };
     loaded.await.unwrap_or_else(|e| {
         tracing::error!(error = %e, "building a config");
@@ -260,6 +261,7 @@ pub(super) async fn config(app: &App, pool: domain::ids::PoolId, machine: &Machi
             listen_port: 51820,
             forward: false,
             peers: vec![],
+            firewall: None,
         }
     })
 }

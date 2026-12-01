@@ -81,9 +81,10 @@ pub async fn push_pool(app: &App, pool: PoolId) {
     let result = async {
         let Some(pool) = app.store.pool_by_id(pool).await? else { return Ok(()) };
         let machines = app.store.machines(pool.id).await?;
+        let access = mesh::Access::load(&app.store, pool.id).await?;
         for m in &machines {
             if app.agents.is_connected(m.machine.id).await {
-                let config = mesh::config_for(&pool, &m.machine, &machines);
+                let config = mesh::config_for(&pool, &m.machine, &machines, &access);
                 app.agents.send(m.machine.id, proto::ServerMessage::Config(config)).await;
             }
         }

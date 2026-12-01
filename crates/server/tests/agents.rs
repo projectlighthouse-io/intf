@@ -514,3 +514,77 @@ async fn draining_turns_ready_off_and_sends_agents_away() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn access_rules_reach_the_agents_firewalls_and_fail_closed() {
+    use domain::{
+        access::{AccessMode, Protocol, RuleSpec, Selector},
+        store::AccessStore,
+    };
+    let s = Setup::new().await;
+    let token = s.token(5).await;
+    let (hub_host, hub_wg) = fake();
+    let hub_state = agent::join(&s.opts(&token, "droplet", public()), &hub_host).await.expect("hub");
+    hub_wg.handshake(Timestamp::now().secs());
+    let (pi_host, pi_wg) = fake();
+    let pi_state = agent::join(&s.opts(&token, "pi", vec![]), &pi_host).await.expect("pi");
+    pi_wg.handshake(Timestamp::now().secs());
+    let _stops = [s.run(hub_state, hub_host.clone(), public()), s.run(pi_state, pi_host.clone(), vec![])];
+    let (hub, pi) = (s.machine("droplet").await.machine, s.machine("pi").await.machine);
+    let pi_fw = pi_host.firewall.fake().expect("fake firewall");
+    let hub_fw = hub_host.firewall.fake().expect("fake firewall");
+    eventually("allow-all: no rules", async || {
+        s.t.app.store.firewall_states(s.pool.id).await.expect("states").len() == 2
+    })
+    .await;
+    assert!(pi_fw.lock().expect("lock").rules.is_none());
+
+    // Default-deny with one rule: the hub may ssh to the pi, nothing else.
+    s.t.app.store.set_access_mode(s.pool.id, AccessMode::DefaultDeny).await.expect("mode");
+    let spec = RuleSpec {
+        name: "ssh".into(),
+        from: Selector::Machine(hub.id),
+        to: Selector::Machine(pi.id),
+        protocol: Protocol::Tcp,
+        ports: vec!["22".parse().expect("port")],
+        enabled: true,
+    };
+    let by = domain::ids::UserId(1);
+    s.t.app.store.create_access_rule(s.pool.id, spec.clone(), by, Timestamp::now()).await.expect("rule");
+    server::agents::push_pool(&s.t.app, s.pool.id).await;
+    eventually("rules applied", async || pi_fw.lock().expect("lock").rules.is_some()).await;
+    let rules = pi_fw.lock().expect("lock").rules.clone().expect("rules");
+    assert_eq!(rules.allow.len(), 1);
+    assert_eq!((rules.allow[0].from, rules.allow[0].ports.clone()), (hub.mesh_ip.0, vec![(22, 22)]));
+    eventually("hub denies everything", async || {
+        hub_fw.lock().expect("lock").rules.as_ref().is_some_and(|r| r.allow.is_empty())
+    })
+    .await;
+    eventually("the pi reports the version", async || {
+        let states = s.t.app.store.firewall_states(s.pool.id).await.expect("states");
+        states
+            .iter()
+            .any(|f| f.machine_id == pi.id && f.rules_version == i64::try_from(rules.version).expect("63 bits"))
+    })
+    .await;
+
+    // The pi can't apply the next rules: it takes its mesh down and says why.
+    pi_fw.lock().expect("lock").fail_with = Some("nft: command not found".into());
+    s.t.app
+        .store
+        .create_access_rule(
+            s.pool.id,
+            RuleSpec { name: "ping".into(), protocol: Protocol::Icmp, ..spec },
+            by,
+            Timestamp::now(),
+        )
+        .await
+        .expect("rule");
+    server::agents::push_pool(&s.t.app, s.pool.id).await;
+    eventually("failed closed", async || {
+        let states = s.t.app.store.firewall_states(s.pool.id).await.expect("states");
+        !pi_wg.is_up()
+            && states.iter().any(|f| f.machine_id == pi.id && f.error.as_deref() == Some("nft: command not found"))
+    })
+    .await;
+}

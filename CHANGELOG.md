@@ -9,6 +9,17 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Metrics history: network traffic per machine, minute rollups kept 14 days and hour rollups a
+  year (raw samples now 48 hours). The machine page charts CPU, memory and network in/out over
+  1 hour, 24 hours, 7 days or 30 days, as plain SVG.
+- Logs: per machine, ship journald units (Linux) or files under allowed directories
+  (`INTF_LOG_PATHS` on the machine; `/var/log` by default, plus the usual Homebrew and Library
+  folders on a Mac). The agent spools while the panel is away and drops (counting) rather than
+  falling behind. Lines are full-text searchable (FTS5 on SQLite, `tsvector` on Postgres) and
+  kept per pool for N days (pool settings, 7 by default). The machine page shows them with
+  search, level, time range and a live tail.
+- `[agents] log_lines_per_minute` caps each machine's log volume (6000 by default); the rest is
+  dropped and counted on the source.
 - Alerts. Per pool: machine offline (after N minutes without a heartbeat) and back online,
   hub unreachable, link down, firewall failed, CPU/memory/disk over a threshold for N minutes,
   join failed, new machine joined, and agent outdated. Each fires once when it starts and once
@@ -86,6 +97,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Raw metric samples are kept 48 hours (`[agents] metrics_retention`, was 7 days); rollups keep
+  the history.
 - SQL style: keywords and functions uppercase, identifiers lowercase, one clause per line in multi-line
   queries. Existing migrations were rewritten (case only); databases from before need their recorded
   checksums refreshed (`.tinker/rechecksum.py`) or `make db-reset`.

@@ -441,6 +441,9 @@ pub async fn update(
         let from = pool.hub_machine_id.and_then(|id| all.iter().find(|x| x.machine.id == id)).map(|x| x.machine.uuid);
         crate::activity::pool(&cx, pool, user, Some(ip), Activity::HubChanged { from, to: m.uuid }).await;
         agents::push_pool(&cx, pool.id).await;
+    } else if pool.access_mode == domain::access::AccessMode::DefaultDeny {
+        // Labels pick which rules apply: firewalls may have changed.
+        agents::push_pool(&cx, pool.id).await;
     }
     Ok(Redirect::to(here(&access)))
 }

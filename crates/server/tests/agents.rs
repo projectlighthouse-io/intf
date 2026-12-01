@@ -568,6 +568,23 @@ async fn access_rules_reach_the_agents_firewalls_and_fail_closed() {
     })
     .await;
 
+    // A label edit changes which rules apply: the pi gets them without anyone touching rules.
+    let web = RuleSpec {
+        name: "web".into(),
+        to: Selector::Label("web".parse().expect("label")),
+        ports: vec!["80".parse().expect("port")],
+        ..spec.clone()
+    };
+    s.t.app.store.create_access_rule(s.pool.id, web, by, Timestamp::now()).await.expect("rule");
+    let path = format!("/pools/{}/machines/{}", s.pool.uuid, pi.uuid);
+    assert!(
+        s.t.request("PATCH", &path, Some(json!({ "name": "pi", "labels": ["web"] }))).await.status.is_redirection()
+    );
+    eventually("label rule applied", async || {
+        pi_fw.lock().expect("lock").rules.as_ref().is_some_and(|r| r.allow.iter().any(|a| a.ports == [(80, 80)]))
+    })
+    .await;
+
     // The pi can't apply the next rules: it takes its mesh down and says why.
     pi_fw.lock().expect("lock").fail_with = Some("nft: command not found".into());
     s.t.app

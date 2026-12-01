@@ -21,6 +21,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tracing::Instrument;
 
 use crate::{
+    bus,
     client_ip::ClientIp,
     rate_limit::{Feature, Subject},
     secrets,
@@ -73,7 +74,16 @@ async fn run(app: App, ip: ClientIp, machine: Machine, mut socket: WebSocket) {
         Ok(id) => id,
         Err(e) => return tracing::error!(error = %e, "recording the connection"),
     };
-    let (generation, mut outbox) = app.agents.register(machine.id);
+    let mut inbox = match app.agents.listen(machine.id, conn).await {
+        Ok(sub) => sub,
+        Err(e) => {
+            tracing::error!(error = %e, "listening for the agent's messages");
+            if let Err(e) = app.store.close_connection(conn, DisconnectReason::ServerRestart, Timestamp::now()).await {
+                tracing::error!(error = %e, "recording the disconnect");
+            }
+            return;
+        }
+    };
     tracing::info!("agent connected");
 
     let first = super::join::config(&app, machine.pool_id, &machine).await;
@@ -100,17 +110,24 @@ async fn run(app: App, ip: ClientIp, machine: Machine, mut socket: WebSocket) {
                     Some(Ok(Message::Close(_)) | Err(_)) | None => break,
                     Some(Ok(_)) => {}
                 },
-                outgoing = outbox.recv() => match outgoing {
-                    Some(msg) => {
+                outgoing = inbox.recv() => match outgoing {
+                    Some(bus::Message::ToAgent(msg)) => {
                         let bye = matches!(msg, proto::ServerMessage::Goodbye { .. });
                         if send(&mut socket, &msg).await.is_err() || bye {
                             if bye { reason = DisconnectReason::Removed; }
                             break;
                         }
                     }
-                    // Replaced by a newer connection from the same machine.
-                    None => {
+                    // A newer connection from the same machine took over.
+                    Some(bus::Message::Replaced { connection }) if connection != conn.0 => {
                         reason = DisconnectReason::Replaced;
+                        break;
+                    }
+                    Some(_) => {}
+                    // Fell too far behind (or the bus went away): the agent reconnects
+                    // and gets everything again.
+                    None => {
+                        tracing::warn!("agent too slow; dropping its connection");
                         break;
                     }
                 },
@@ -118,7 +135,7 @@ async fn run(app: App, ip: ClientIp, machine: Machine, mut socket: WebSocket) {
         }
     }
     let _ = socket.close(None).await;
-    app.agents.unregister(machine.id, generation);
+    drop(inbox);
     if let Err(e) = app.store.close_connection(conn, reason, Timestamp::now()).await {
         tracing::error!(error = %e, "recording the disconnect");
     }
@@ -134,13 +151,13 @@ async fn handle(app: &App, ip: ClientIp, machine: &Machine, msg: proto::AgentMes
     let now = Timestamp::now();
     tracing::debug!(kind = msg.kind(), "agent message");
     match msg {
-        proto::AgentMessage::PingResult { id, replies } => ping_result(app, id, &replies).await,
+        proto::AgentMessage::PingResult { id, replies } => ping_result(app, machine, id, &replies).await,
         proto::AgentMessage::TerminalOutput { session, data } => match STANDARD.decode(data.0) {
-            Ok(bytes) => app.agents.terminal_event(session, super::TerminalEvent::Output(bytes)),
+            Ok(bytes) => app.agents.terminal_event(session, bus::Message::TerminalOutput(bytes)).await,
             Err(_) => tracing::warn!(%session, "terminal output isn't base64"),
         },
         proto::AgentMessage::TerminalClosed { session, reason } => {
-            app.agents.terminal_event(session, super::TerminalEvent::Closed(reason));
+            app.agents.terminal_event(session, bus::Message::TerminalClosed(reason)).await;
         }
         proto::AgentMessage::Hello { facts, agent_version, terminal_users, .. } => {
             let mut facts = super::join::from_proto(machine, &facts, &agent_version, now);
@@ -158,14 +175,17 @@ async fn handle(app: &App, ip: ClientIp, machine: &Machine, msg: proto::AgentMes
     }
 }
 
-/// A ping came back: finish its run; a link's latency is the mean round trip.
-async fn ping_result(app: &App, id: u64, replies: &[Option<f64>]) {
-    let Some(pending) = app.agents.take_ping(id) else { return };
-    if let Err(e) = app.store.finish_ping(pending.run, replies).await {
-        tracing::error!(error = %e, "finishing a ping");
-    }
+/// A ping came back: `id` is its run. Finish the run if this machine sent it and it's
+/// still going (not timed out); a link's latency is the mean round trip.
+async fn ping_result(app: &App, machine: &Machine, id: u64, replies: &[Option<f64>]) {
+    let Ok(run) = i64::try_from(id).map(domain::ids::PingRunId) else { return };
+    let run = match app.store.finish_ping(run, Some(machine.id), replies).await {
+        Ok(Some(run)) => run,
+        Ok(None) => return tracing::debug!(run = run.0, "ping answered late, or not ours"),
+        Err(e) => return tracing::error!(error = %e, "finishing a ping"),
+    };
     let got: Vec<f64> = replies.iter().flatten().copied().collect();
-    if let (Some(pair), false) = (pending.pair, got.is_empty()) {
+    if let (Some(pair), false) = (domain::mesh::MachinePair::new(machine.id, run.to_machine_id), got.is_empty()) {
         #[allow(clippy::cast_precision_loss)] // at most 10 packets
         let mean = got.iter().sum::<f64>() / got.len() as f64;
         if let Err(e) = app.store.set_latency(pair, domain::types::Millis(mean)).await {

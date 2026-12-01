@@ -17,13 +17,12 @@ use route::{
     http::{Response, StatusCode},
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::{invalid, limited, server_error};
 use crate::{
     access::MachineAccess,
-    agents::TerminalEvent,
+    bus,
     client_ip::ClientIp,
     rate_limit::{Feature, Subject},
     state::App,
@@ -206,8 +205,7 @@ pub async fn close(
     // records nothing, so "closed" is logged once.
     let ended =
         cx.store.close_terminal(s.id, TerminalEndReason::Closed, Timestamp::now()).await.map_err(server_error)?;
-    cx.agents.send(access.machine.id, proto::ServerMessage::TerminalClose { session: s.uuid.0 });
-    cx.agents.detach_terminal(s.uuid.0);
+    cx.agents.send(access.machine.id, proto::ServerMessage::TerminalClose { session: s.uuid.0 }).await;
     if ended {
         record(
             &cx,
@@ -249,7 +247,7 @@ pub async fn socket(
     if s.ended_at.is_some() {
         return Err(StatusCode::GONE.into_response());
     }
-    if !cx.agents.is_connected(access.machine.id) {
+    if !cx.agents.is_connected(access.machine.id).await {
         return Err((StatusCode::CONFLICT, "the machine's agent isn't connected").into_response());
     }
     let app = (*cx).clone();
@@ -258,34 +256,45 @@ pub async fn socket(
 
 async fn bridge(app: App, access: MachineAccess, s: TerminalSession, mut socket: WebSocket) {
     let machine = access.machine.id;
-    let (tx, mut rx) = mpsc::channel::<TerminalEvent>(256);
-    app.agents.attach_terminal(s.uuid.0, tx);
-    app.agents.send(
-        machine,
-        proto::ServerMessage::TerminalOpen { session: s.uuid.0, user: s.unix_user.clone(), cols: 80, rows: 24 },
-    );
+    // Listen before opening, so no output is missed.
+    let mut events = match app.agents.terminal_events(s.uuid.0).await {
+        Ok(sub) => sub,
+        Err(e) => {
+            tracing::error!(error = %e, "listening for terminal output");
+            let _ = socket.close(None).await;
+            return;
+        }
+    };
+    app.agents
+        .send(
+            machine,
+            proto::ServerMessage::TerminalOpen { session: s.uuid.0, user: s.unix_user.clone(), cols: 80, rows: 24 },
+        )
+        .await;
 
     let idle = app.cfg.agents.terminal_idle;
     let mut deadline = tokio::time::Instant::now() + idle;
     let reason = loop {
         tokio::select! {
             () = tokio::time::sleep_until(deadline) => break TerminalEndReason::IdleTimeout,
-            event = rx.recv() => match event {
-                Some(TerminalEvent::Output(bytes)) => if socket.send(Message::binary(bytes)).await.is_err() { break TerminalEndReason::Disconnected },
-                Some(TerminalEvent::Closed(why)) => {
+            event = events.recv() => match event {
+                Some(bus::Message::TerminalOutput(bytes)) => if socket.send(Message::binary(bytes)).await.is_err() { break TerminalEndReason::Disconnected },
+                Some(bus::Message::TerminalClosed(why)) => {
                     let _ = socket.send(Message::text(format!("\r\n[{why}]\r\n"))).await;
                     break TerminalEndReason::Closed;
                 }
+                Some(_) => {}
+                // Fell too far behind: end it rather than show a terminal with holes.
                 None => break TerminalEndReason::Disconnected,
             },
             msg = socket.next() => match msg {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<FromBrowser>(&text) {
                     Ok(FromBrowser::Input { data }) => {
                         deadline = tokio::time::Instant::now() + idle;
-                        app.agents.send(machine, proto::ServerMessage::TerminalInput { session: s.uuid.0, data: STANDARD.encode(data.as_bytes()).into() });
+                        app.agents.send(machine, proto::ServerMessage::TerminalInput { session: s.uuid.0, data: STANDARD.encode(data.as_bytes()).into() }).await;
                     }
                     Ok(FromBrowser::Resize { cols, rows }) => {
-                        app.agents.send(machine, proto::ServerMessage::TerminalResize { session: s.uuid.0, cols: cols.clamp(10, 500), rows: rows.clamp(5, 200) });
+                        app.agents.send(machine, proto::ServerMessage::TerminalResize { session: s.uuid.0, cols: cols.clamp(10, 500), rows: rows.clamp(5, 200) }).await;
                     }
                     Err(_) => {}
                 },
@@ -295,9 +304,9 @@ async fn bridge(app: App, access: MachineAccess, s: TerminalSession, mut socket:
         }
     };
     if reason != TerminalEndReason::Closed {
-        app.agents.send(machine, proto::ServerMessage::TerminalClose { session: s.uuid.0 });
+        app.agents.send(machine, proto::ServerMessage::TerminalClose { session: s.uuid.0 }).await;
     }
-    app.agents.detach_terminal(s.uuid.0);
+    drop(events);
     let _ = socket.close(None).await;
     match app.store.close_terminal(s.id, reason, Timestamp::now()).await {
         Ok(true) => {

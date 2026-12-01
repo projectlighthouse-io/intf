@@ -55,6 +55,21 @@ impl AgentConnectionStore for SqliteStore {
         })
     }
 
+    async fn is_connected(&self, machine: MachineId) -> StoreResult<bool> {
+        run!(&self.pool, |p| {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) \
+             FROM agent_connections \
+             WHERE machine_id = $1 AND disconnected_at IS NULL",
+            )
+            .bind(machine)
+            .fetch_one(p)
+            .await
+            .map(|n| n > 0)
+            .map_err(db)
+        })
+    }
+
     async fn close_all_connections(&self, now: Timestamp) -> StoreResult<u64> {
         run!(&self.pool, |p| {
             let done = sqlx::query(

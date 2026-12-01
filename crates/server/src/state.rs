@@ -51,12 +51,13 @@ impl App {
         let two_factor = Arc::new(two_factor(&cfg, &pool, &limits)?);
         let passkeys = Arc::new(passkeys(&cfg, &pool, &limits)?);
         let store = store::SqlStore::new(pool.clone());
+        let agents = crate::agents::Agents::new(crate::bus::LocalBus::default(), store.clone());
         Ok(Self {
             cfg: Arc::new(cfg),
             pool,
             store,
             limits,
-            agents: crate::agents::Agents::default(),
+            agents,
             lease: crate::lease::LocalLease::default(),
             mailer,
             two_factor,

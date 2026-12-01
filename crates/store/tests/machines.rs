@@ -183,11 +183,14 @@ async fn agent_connections_open_and_close() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
     let m = db.store.add_machine(new_machine(p.id, "pi", 1), NOW).await.expect("pi");
+    assert!(!db.store.is_connected(m.id).await.expect("db"));
     let a = db.store.open_connection(m.id, Some("0.1.0".parse().expect("v")), None, NOW).await.expect("open");
     db.store.open_connection(m.id, None, None, NOW).await.expect("open");
     db.store.close_connection(a, DisconnectReason::NetworkLost, NOW).await.expect("close");
     assert!(db.store.close_connection(a, DisconnectReason::NetworkLost, NOW).await.is_err(), "closed once");
+    assert!(db.store.is_connected(m.id).await.expect("db"), "the other one is still open");
     assert_eq!(db.store.close_all_connections(NOW).await.expect("all"), 1);
+    assert!(!db.store.is_connected(m.id).await.expect("db"));
 }
 
 #[tokio::test]

@@ -18,7 +18,7 @@ use validate::Valid;
 use super::{invalid, limited, server_error};
 use crate::{
     access::MachineAccess,
-    agents::{self, PendingPing},
+    agents,
     client_ip::ClientIp,
     rate_limit::{Feature, Subject},
     requests::machines::{EditMachine, NewPing},
@@ -451,7 +451,7 @@ pub async fn destroy(cx: Cx<App>, ip: ClientIp, access: MachineAccess) -> Result
     let pool = &access.pool.pool;
     let m = &access.machine;
     cx.store.remove_machine(m.id, Timestamp::now()).await.map_err(store_error)?;
-    cx.agents.goodbye(m.id, "removed from the pool");
+    cx.agents.goodbye(m.id, "removed from the pool").await;
     agents::push_pool(&cx, pool.id).await;
     crate::activity::pool(&cx, pool, access.pool.user.id, Some(ip), Activity::MachineRemoved).await;
     Ok(Redirect::to(format!("/pools/{}", pool.uuid)))
@@ -472,7 +472,7 @@ pub async fn ping(cx: Cx<App>, ip: ClientIp, access: MachineAccess, input: Valid
         .iter()
         .find(|x| x.machine.uuid == from_uuid && x.machine.id != m.id)
         .ok_or_else(|| invalid("from", "Pick another machine in this pool."))?;
-    if !cx.agents.is_connected(from.machine.id) {
+    if !cx.agents.is_connected(from.machine.id).await {
         return Err(invalid("from", "That machine's agent isn't connected."));
     }
     let run = cx
@@ -480,21 +480,11 @@ pub async fn ping(cx: Cx<App>, ip: ClientIp, access: MachineAccess, input: Valid
         .start_ping(Some(from.machine.id), m.id, UserId(user), PING_COUNT, Timestamp::now())
         .await
         .map_err(server_error)?;
-    let id = cx.agents.expect_ping(PendingPing { run: run.id, pair: MachinePair::new(from.machine.id, m.id) });
-    cx.agents.send(from.machine.id, proto::ServerMessage::Ping { id, target: m.mesh_ip.0, count: PING_COUNT });
-    // No answer in time (the agent dropped, or moved to another instance mid-deploy): the
-    // run ends with every packet lost instead of "running" forever.
-    let app = (*cx).clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(u64::from(PING_COUNT) + 5)).await;
-        if app.agents.take_ping(id).is_some() {
-            tracing::warn!(run = run.id.0, "ping got no answer from the agent");
-            let lost = vec![None; usize::from(PING_COUNT)];
-            if let Err(e) = domain::store::PingStore::finish_ping(&app.store, run.id, &lost).await {
-                tracing::error!(error = %e, "closing an unanswered ping");
-            }
-        }
-    });
+    // The run's id is the correlation id: the answer finishes the run in the store, on
+    // whichever instance holds the agent's socket. No answer in time: the agent watch ends
+    // it with every packet lost.
+    let id = u64::try_from(run.id.0).map_err(server_error)?;
+    cx.agents.send(from.machine.id, proto::ServerMessage::Ping { id, target: m.mesh_ip.0, count: PING_COUNT }).await;
     let event = domain::activity::NewActivity {
         team_id: pool.team_id,
         pool_id: Some(pool.id),

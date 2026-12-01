@@ -6,6 +6,7 @@ pub mod agents;
 pub mod api_tokens;
 pub mod backend;
 pub mod backup;
+pub mod bus;
 pub mod client_ip;
 pub mod commands;
 pub mod config;

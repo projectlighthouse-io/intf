@@ -7,7 +7,7 @@ use domain::{
 };
 use sqlx::types::Json;
 
-use crate::{SqliteStore, db, one_row};
+use crate::{SqliteStore, db};
 
 /// Every column `MeshLink` reads.
 const LINK: &str =
@@ -163,23 +163,46 @@ impl PingStore for SqliteStore {
         })
     }
 
-    async fn finish_ping(&self, run: PingRunId, replies: &[Option<f64>]) -> StoreResult<()> {
+    async fn finish_ping(
+        &self,
+        run: PingRunId,
+        from: Option<MachineId>,
+        replies: &[Option<f64>],
+    ) -> StoreResult<Option<PingRun>> {
         run!(&self.pool, |p| {
             let got: Vec<f64> = replies.iter().flatten().copied().collect();
             #[allow(clippy::cast_precision_loss)] // at most 10 packets
             let avg = (!got.is_empty()).then(|| got.iter().sum::<f64>() / got.len() as f64);
-            let done = sqlx::query(
-            "UPDATE ping_runs SET sent = $1, received = $2, avg_ms = $3, replies = $4 WHERE id = $5 AND replies IS NULL",
-        )
-        .bind(i64::try_from(replies.len()).unwrap_or(i64::MAX))
-        .bind(i64::try_from(got.len()).unwrap_or(i64::MAX))
-        .bind(avg)
-        .bind(Json(replies))
-        .bind(run)
-        .execute(p)
-        .await
-        .map_err(db)?;
-            one_row(done.rows_affected())
+            sqlx::query_as(&format!(
+                "UPDATE ping_runs \
+             SET sent = $1, received = $2, avg_ms = $3, replies = $4 \
+             WHERE id = $5 AND replies IS NULL AND (CAST($6 AS BIGINT) IS NULL OR from_machine_id = $6) \
+             RETURNING {PING}"
+            ))
+            .bind(i64::try_from(replies.len()).unwrap_or(i64::MAX))
+            .bind(i64::try_from(got.len()).unwrap_or(i64::MAX))
+            .bind(avg)
+            .bind(Json(replies))
+            .bind(run)
+            .bind(from)
+            .fetch_optional(p)
+            .await
+            .map_err(db)
+        })
+    }
+
+    async fn unanswered_pings(&self, now: Timestamp, grace: i64) -> StoreResult<Vec<PingRun>> {
+        run!(&self.pool, |p| {
+            sqlx::query_as(&format!(
+                "SELECT {PING} \
+             FROM ping_runs \
+             WHERE replies IS NULL AND created_at + sent + $2 <= $1"
+            ))
+            .bind(now)
+            .bind(grace)
+            .fetch_all(p)
+            .await
+            .map_err(db)
         })
     }
 

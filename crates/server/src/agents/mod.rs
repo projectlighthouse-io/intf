@@ -5,131 +5,73 @@ pub mod connect;
 pub mod join;
 pub mod watch;
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
-};
-
 use domain::{
-    ids::{MachineId, PoolId},
-    store::{MachineStore, PoolStore},
+    ids::{AgentConnectionId, MachineId, PoolId},
+    store::{AgentConnectionStore, MachineStore, PoolStore},
 };
-use tokio::sync::mpsc;
 
-use crate::{mesh, state::App};
+use crate::{
+    bus::{Bus, BusError, LocalBus, Message, Subscription, Topic},
+    mesh,
+    state::App,
+};
 
-/// Messages queued per connection before the agent counts as too slow and is dropped.
-const QUEUE: usize = 16;
-
-/// One live connection, numbered so a stale one can't unregister its replacement.
-struct Conn {
-    generation: u64,
-    tx: mpsc::Sender<proto::ServerMessage>,
-}
-
-/// A ping waiting for its result.
-pub struct PendingPing {
-    /// The run to finish.
-    pub run: domain::ids::PingRunId,
-    /// The link it measures, for its latency.
-    pub pair: Option<domain::mesh::MachinePair>,
-}
-
-/// What a terminal's browser socket gets from the agent.
-pub enum TerminalEvent {
-    /// Output bytes.
-    Output(Vec<u8>),
-    /// The shell ended.
-    Closed(String),
-}
-
-/// Every connected agent, by machine, and what is waiting on them. Cheap to clone.
-// ponytail: in-process maps, so one server process. A shared bus (Redis, Postgres NOTIFY)
-// if intf ever runs several.
-#[derive(Clone, Default)]
+/// Reaching agents and terminals through the [`Bus`], wherever their sockets are. Cheap
+/// to clone.
+#[derive(Clone)]
 pub struct Agents {
-    conns: Arc<Mutex<HashMap<MachineId, Conn>>>,
-    next: Arc<std::sync::atomic::AtomicU64>,
-    pings: Arc<Mutex<HashMap<u64, PendingPing>>>,
-    terminals: Arc<Mutex<HashMap<uuid::Uuid, mpsc::Sender<TerminalEvent>>>>,
+    bus: LocalBus,
+    store: store::SqlStore,
 }
 
 impl Agents {
-    fn conns(&self) -> std::sync::MutexGuard<'_, HashMap<MachineId, Conn>> {
-        self.conns.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Agents reached over `bus`; who is connected comes from `store`.
+    pub fn new(bus: LocalBus, store: store::SqlStore) -> Self {
+        Self { bus, store }
     }
 
-    /// A new connection for `machine`. A previous one is dropped (its queue closes), so
-    /// one machine never has two.
-    pub fn register(&self, machine: MachineId) -> (u64, mpsc::Receiver<proto::ServerMessage>) {
-        let generation = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let (tx, rx) = mpsc::channel(QUEUE);
-        self.conns().insert(machine, Conn { generation, tx });
-        (generation, rx)
+    /// What `machine`'s connection `connection` must send its agent. Any older connection
+    /// from the same machine is told to close, so one machine never has two.
+    pub async fn listen(&self, machine: MachineId, connection: AgentConnectionId) -> Result<Subscription, BusError> {
+        let sub = self.bus.subscribe(Topic::Agent(machine.0)).await?;
+        self.bus.publish(Topic::Agent(machine.0), Message::Replaced { connection: connection.0 }).await?;
+        Ok(sub)
     }
 
-    /// Forget `machine`'s connection, if it's still this one.
-    pub fn unregister(&self, machine: MachineId, generation: u64) {
-        let mut conns = self.conns();
-        if conns.get(&machine).is_some_and(|c| c.generation == generation) {
-            conns.remove(&machine);
-        }
+    /// Whether `machine` has a connection open. A store error counts as not connected.
+    pub async fn is_connected(&self, machine: MachineId) -> bool {
+        self.store.is_connected(machine).await.unwrap_or_else(|e| {
+            tracing::error!(error = %e, machine = machine.0, "agent connected?");
+            false
+        })
     }
 
-    /// Whether `machine` is connected.
-    pub fn is_connected(&self, machine: MachineId) -> bool {
-        self.conns().contains_key(&machine)
-    }
-
-    /// Queue a message for `machine`, if connected. A full queue drops the connection:
-    /// the agent gets the whole config again when it reconnects.
-    pub fn send(&self, machine: MachineId, msg: proto::ServerMessage) {
+    /// Send `msg` to `machine`'s agent, if connected. An agent too slow to keep up is
+    /// dropped and gets the whole config again when it reconnects.
+    pub async fn send(&self, machine: MachineId, msg: proto::ServerMessage) {
         tracing::debug!(machine = machine.0, kind = msg.kind(), "to agent");
-        let mut conns = self.conns();
-        if let Some(conn) = conns.get(&machine)
-            && conn.tx.try_send(msg).is_err()
-        {
-            tracing::warn!(machine = machine.0, "agent too slow; dropping its connection");
-            conns.remove(&machine);
-        }
-    }
-
-    /// Remember a ping sent to an agent; returns the id to send with it.
-    pub fn expect_ping(&self, pending: PendingPing) -> u64 {
-        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.pings.lock().unwrap_or_else(PoisonError::into_inner).insert(id, pending);
-        id
-    }
-
-    /// The ping `id` answers, if one is waiting.
-    pub fn take_ping(&self, id: u64) -> Option<PendingPing> {
-        self.pings.lock().unwrap_or_else(PoisonError::into_inner).remove(&id)
-    }
-
-    /// Route a terminal's output to `tx` (its browser socket).
-    pub fn attach_terminal(&self, session: uuid::Uuid, tx: mpsc::Sender<TerminalEvent>) {
-        self.terminals.lock().unwrap_or_else(PoisonError::into_inner).insert(session, tx);
-    }
-
-    /// Stop routing a terminal.
-    pub fn detach_terminal(&self, session: uuid::Uuid) {
-        self.terminals.lock().unwrap_or_else(PoisonError::into_inner).remove(&session);
-    }
-
-    /// Hand an agent's terminal event to the browser socket, if one is attached.
-    pub fn terminal_event(&self, session: uuid::Uuid, event: TerminalEvent) {
-        let tx = self.terminals.lock().unwrap_or_else(PoisonError::into_inner).get(&session).cloned();
-        if let Some(tx) = tx
-            && tx.try_send(event).is_err()
-        {
-            tracing::warn!(%session, "terminal browser too slow; output dropped");
-        }
+        self.publish(Topic::Agent(machine.0), Message::ToAgent(msg)).await;
     }
 
     /// Tell `machine` to stop and not come back (removed, credential replaced).
-    pub fn goodbye(&self, machine: MachineId, reason: &str) {
-        self.send(machine, proto::ServerMessage::Goodbye { reason: reason.to_owned() });
-        self.conns().remove(&machine);
+    pub async fn goodbye(&self, machine: MachineId, reason: &str) {
+        self.send(machine, proto::ServerMessage::Goodbye { reason: reason.to_owned() }).await;
+    }
+
+    /// What the agent sends a terminal's browser socket.
+    pub async fn terminal_events(&self, session: uuid::Uuid) -> Result<Subscription, BusError> {
+        self.bus.subscribe(Topic::Terminal(session)).await
+    }
+
+    /// Hand an agent's terminal output or end to the browser socket, if one is listening.
+    pub async fn terminal_event(&self, session: uuid::Uuid, event: Message) {
+        self.publish(Topic::Terminal(session), event).await;
+    }
+
+    async fn publish(&self, topic: Topic, msg: Message) {
+        if let Err(e) = self.bus.publish(topic, msg).await {
+            tracing::error!(error = %e, ?topic, "bus");
+        }
     }
 }
 
@@ -140,9 +82,9 @@ pub async fn push_pool(app: &App, pool: PoolId) {
         let Some(pool) = app.store.pool_by_id(pool).await? else { return Ok(()) };
         let machines = app.store.machines(pool.id).await?;
         for m in &machines {
-            if app.agents.is_connected(m.machine.id) {
+            if app.agents.is_connected(m.machine.id).await {
                 let config = mesh::config_for(&pool, &m.machine, &machines);
-                app.agents.send(m.machine.id, proto::ServerMessage::Config(config));
+                app.agents.send(m.machine.id, proto::ServerMessage::Config(config)).await;
             }
         }
         Ok::<_, domain::store::StoreError>(())

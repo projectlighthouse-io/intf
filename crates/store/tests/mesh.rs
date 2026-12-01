@@ -60,8 +60,14 @@ async fn ping_runs_start_and_finish() {
     let b = db.store.add_machine(new_machine(p.id, "b", 2), NOW).await.expect("b");
     let run = db.store.start_ping(Some(a.id), b.id, db.user, 4, NOW).await.expect("start");
     assert!(run.replies.is_none(), "running");
-    db.store.finish_ping(run.id, &[Some(2.0), None, Some(4.0), Some(3.0)]).await.expect("finish");
-    assert!(db.store.finish_ping(run.id, &[]).await.is_err(), "finishes once");
+    let late = Timestamp(NOW.0 + 4 + 5);
+    assert!(db.store.unanswered_pings(Timestamp(late.0 - 1), 5).await.expect("db").is_empty(), "still in time");
+    assert_eq!(db.store.unanswered_pings(late, 5).await.expect("db").len(), 1);
+    assert!(db.store.finish_ping(run.id, Some(b.id), &[]).await.expect("db").is_none(), "only the sender answers");
+    let replies = [Some(2.0), None, Some(4.0), Some(3.0)];
+    assert!(db.store.finish_ping(run.id, Some(a.id), &replies).await.expect("finish").is_some());
+    assert!(db.store.finish_ping(run.id, None, &[]).await.expect("db").is_none(), "finishes once");
+    assert!(db.store.unanswered_pings(late, 5).await.expect("db").is_empty());
     let done = db.store.latest_ping(b.id).await.expect("db").expect("run");
     assert_eq!((done.sent, done.received, done.avg_ms), (4, 3, Some(Millis(3.0))));
 }

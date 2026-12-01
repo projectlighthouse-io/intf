@@ -5,12 +5,19 @@ use domain::{
     activity::{Activity, Actor},
     join::{JoinError, JoinErrorKind, JoinStep, StepStatus},
     machines::MachineStatus,
-    store::{AgentConnectionStore, JoinAttemptStore, MachineStore, MetricsStore, PoolStore, StoreError, TerminalStore},
+    store::{
+        AgentConnectionStore, JoinAttemptStore, MachineStore, MetricsStore, PingStore, PoolStore, StoreError,
+        TerminalStore,
+    },
     time::Timestamp,
     types::{Endpoint, Secs},
 };
 
 use crate::{lease::Lease, state::App};
+
+/// Seconds a ping may run past its last packet before it ends with every packet lost
+/// (the agent dropped, or moved to another instance mid-deploy).
+const PING_GRACE: i64 = 5;
 
 /// Run forever. Spawned by `serve`.
 pub async fn run(app: App) {
@@ -52,6 +59,13 @@ pub async fn tick(app: &App, now: Timestamp, started: Timestamp) -> Result<(), S
     if pruned > 0 {
         tracing::debug!(samples = pruned, "pruned old metrics");
     }
+    for run in app.store.unanswered_pings(now, PING_GRACE).await? {
+        let lost = vec![None; usize::try_from(run.sent).unwrap_or(0)];
+        if app.store.finish_ping(run.id, None, &lost).await?.is_some() {
+            tracing::warn!(run = run.id.0, "ping got no answer from the agent");
+        }
+    }
+
     let stale = now.minus(cfg.offline_after);
     let gone = if stale.0 >= started.0 { app.store.mark_stale_offline(stale).await? } else { Vec::new() };
     for (machine, pool) in gone {

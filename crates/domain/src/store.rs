@@ -284,6 +284,9 @@ pub trait AgentConnectionStore {
         now: Timestamp,
     ) -> impl Future<Output = StoreResult<()>> + Send;
 
+    /// Whether `machine` has a connection open: its agent can be sent messages.
+    fn is_connected(&self, machine: MachineId) -> impl Future<Output = StoreResult<bool>> + Send;
+
     /// Close every connection still open: at server start, they died with the old process.
     fn close_all_connections(&self, now: Timestamp) -> impl Future<Output = StoreResult<u64>> + Send;
 }
@@ -338,8 +341,19 @@ pub trait PingStore {
         now: Timestamp,
     ) -> impl Future<Output = StoreResult<PingRun>> + Send;
 
-    /// The run finished with these replies (ms, or `None` for a lost packet).
-    fn finish_ping(&self, run: PingRunId, replies: &[Option<f64>]) -> impl Future<Output = StoreResult<()>> + Send;
+    /// The run finished with these replies (ms, or `None` for a lost packet). Claimed: only
+    /// a run still going, and only one sent `from` that machine when given. `None` when
+    /// nothing matched (finished already, or another machine's run).
+    fn finish_ping(
+        &self,
+        run: PingRunId,
+        from: Option<MachineId>,
+        replies: &[Option<f64>],
+    ) -> impl Future<Output = StoreResult<Option<PingRun>>> + Send;
+
+    /// Runs still going that started `grace` seconds or more before their packets were
+    /// all due (one per second) as of `now`.
+    fn unanswered_pings(&self, now: Timestamp, grace: i64) -> impl Future<Output = StoreResult<Vec<PingRun>>> + Send;
 
     /// The latest run to `to`.
     fn latest_ping(&self, to: MachineId) -> impl Future<Output = StoreResult<Option<PingRun>>> + Send;

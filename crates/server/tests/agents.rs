@@ -166,6 +166,12 @@ async fn quiet_machines_go_offline_and_stuck_joins_fail() {
 
     // The hub's agent stops. Later, the watch notices both problems.
     drop(stop);
+    // A ping it was sent never gets an answer.
+    let (hub, pi) = (s.machine("droplet").await.machine, s.machine("pi").await.machine);
+    let by = domain::ids::UserId(1);
+    domain::store::PingStore::start_ping(&s.t.app.store, Some(hub.id), pi.id, by, 4, Timestamp::now())
+        .await
+        .expect("ping");
     // Right after a panel restart, silence is the panel's own downtime: nobody goes offline.
     // The panel was down for 200 s; 30 s after it started, the hub's last beat is 230 s old.
     let started = Timestamp::now().plus(Duration::from_secs(200));
@@ -178,6 +184,8 @@ async fn quiet_machines_go_offline_and_stuck_joins_fail() {
     assert_eq!(s.machine("droplet").await.machine.status, MachineStatus::Offline);
     let pi = s.machine("pi").await;
     assert_eq!(pi.machine.status, MachineStatus::JoinFailed);
+    let ping = domain::store::PingStore::latest_ping(&s.t.app.store, pi.machine.id).await.expect("db").expect("run");
+    assert_eq!(ping.replies.map(|r| r.0), Some(vec![None; 4]), "unanswered: every packet lost");
     let attempt = s.t.app.store.latest_attempt(pi.machine.id).await.expect("db").expect("attempt");
     assert_eq!(attempt.last_error.map(|e| e.0.kind.code()), Some(JoinErrorCode::HandshakeTimeout));
 

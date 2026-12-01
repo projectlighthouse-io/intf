@@ -234,6 +234,108 @@ pub struct FirewallState {
     pub updated_at: Timestamp,
 }
 
+/// A machine as the rules see it.
+#[derive(Debug, Clone, Copy)]
+pub struct Member<'a> {
+    /// The machine.
+    pub id: MachineId,
+    /// Its labels.
+    pub labels: &'a [Label],
+}
+
+/// Traffic one machine accepts from another.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Inbound {
+    /// Who may start it.
+    pub from: MachineId,
+    /// Over what.
+    pub protocol: Protocol,
+    /// On which of the receiver's ports; empty = all.
+    pub ports: Vec<PortRange>,
+}
+
+/// What `target` accepts over the mesh. `None`: everything (allow-all pools). Otherwise
+/// only these, sorted; replies to its own connections are always let back in.
+pub fn inbound(
+    mode: AccessMode,
+    rules: &[AccessRule],
+    members: &[Member<'_>],
+    target: MachineId,
+) -> Option<Vec<Inbound>> {
+    if mode == AccessMode::AllowAll {
+        return None;
+    }
+    let Some(me) = members.iter().find(|m| m.id == target) else { return Some(Vec::new()) };
+    let mut allowed: Vec<Inbound> = rules
+        .iter()
+        .filter(|r| r.enabled && r.to.matches(me.id, me.labels))
+        .flat_map(|r| {
+            members.iter().filter(move |m| m.id != target && r.from.matches(m.id, m.labels)).map(move |m| Inbound {
+                from: m.id,
+                protocol: r.protocol,
+                ports: if r.protocol.has_ports() { r.ports.clone() } else { Vec::new() },
+            })
+        })
+        .collect();
+    allowed.sort();
+    allowed.dedup();
+    Some(allowed)
+}
+
+/// Why traffic is or isn't allowed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// The pool allows everything.
+    AllowAll,
+    /// These rules allow it.
+    Rules(Vec<AccessRuleUuid>),
+    /// No rule allows it.
+    Denied,
+}
+
+impl Verdict {
+    /// Whether the traffic gets through.
+    pub fn allowed(&self) -> bool {
+        !matches!(self, Self::Denied)
+    }
+}
+
+/// Can `from` reach `to` over `protocol` on `port` (ignored for ICMP; `None` = any port)?
+pub fn check(
+    mode: AccessMode,
+    rules: &[AccessRule],
+    members: &[Member<'_>],
+    from: MachineId,
+    to: MachineId,
+    protocol: Protocol,
+    port: Option<u16>,
+) -> Verdict {
+    if mode == AccessMode::AllowAll {
+        return Verdict::AllowAll;
+    }
+    let find = |id| members.iter().find(|m| m.id == id);
+    let (Some(src), Some(dst)) = (find(from), find(to)) else { return Verdict::Denied };
+    let by: Vec<AccessRuleUuid> = rules
+        .iter()
+        .filter(|r| r.enabled && r.from.matches(src.id, src.labels) && r.to.matches(dst.id, dst.labels))
+        .filter(|r| r.protocol == Protocol::Any || r.protocol == protocol)
+        .filter(|r| {
+            !r.protocol.has_ports() || r.ports.is_empty() || port.is_some_and(|p| r.ports.iter().any(|x| x.contains(p)))
+        })
+        .map(|r| r.uuid)
+        .collect();
+    if by.is_empty() { Verdict::Denied } else { Verdict::Rules(by) }
+}
+
+/// Whether any traffic at all may flow between `a` and `b`, in either direction: what the
+/// network map shows as a usable link.
+pub fn linked(mode: AccessMode, rules: &[AccessRule], members: &[Member<'_>], a: MachineId, b: MachineId) -> bool {
+    let reaches = |x: MachineId, y: MachineId| {
+        inbound(mode, rules, members, y).is_none_or(|allowed| allowed.iter().any(|i| i.from == x))
+    };
+    reaches(a, b) || reaches(b, a)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,5 +375,66 @@ mod tests {
             assert_eq!(Selector::from_columns(k, m, l), Some(s));
         }
         assert_eq!(Selector::from_columns(SelectorKind::Machine, None, None), None);
+    }
+
+    fn rule(n: u8, from: Selector, to: Selector, protocol: Protocol, ports: &[&str]) -> AccessRule {
+        AccessRule {
+            id: AccessRuleId(i64::from(n)),
+            uuid: AccessRuleUuid::new(),
+            pool_id: PoolId(1),
+            name: format!("rule {n}"),
+            from,
+            to,
+            protocol,
+            ports: ports.iter().map(|p| p.parse().expect("range")).collect(),
+            enabled: true,
+            created_by: UserId(1),
+            created_at: Timestamp(0),
+            updated_at: Timestamp(0),
+        }
+    }
+
+    #[test]
+    fn policy_inbound_check_and_links() {
+        let (mac, vm, db) = (MachineId(1), MachineId(2), MachineId(3));
+        let db_label: Label = "db".parse().expect("label");
+        let labels = [db_label.clone()];
+        let members =
+            [Member { id: mac, labels: &[] }, Member { id: vm, labels: &[] }, Member { id: db, labels: &labels }];
+        let ssh = rule(1, Selector::Machine(mac), Selector::Machine(db), Protocol::Tcp, &["22"]);
+        let pg = rule(2, Selector::Machine(vm), Selector::Label(db_label), Protocol::Tcp, &["5432"]);
+        let mut off = rule(3, Selector::Any, Selector::Any, Protocol::Any, &[]);
+        off.enabled = false;
+        let rules = [ssh.clone(), pg.clone(), off];
+        let deny = AccessMode::DefaultDeny;
+
+        assert_eq!(inbound(AccessMode::AllowAll, &rules, &members, db), None, "allow-all: no firewall");
+        let into_db = inbound(deny, &rules, &members, db).expect("rules");
+        assert_eq!(into_db.iter().map(|i| (i.from, i.ports[0].from)).collect::<Vec<_>>(), [(mac, 22), (vm, 5432)]);
+        assert_eq!(inbound(deny, &rules, &members, mac), Some(Vec::new()), "nothing may reach the mac");
+
+        assert_eq!(check(deny, &rules, &members, mac, db, Protocol::Tcp, Some(22)), Verdict::Rules(vec![ssh.uuid]));
+        assert_eq!(check(deny, &rules, &members, mac, db, Protocol::Tcp, Some(5432)), Verdict::Denied);
+        assert_eq!(check(deny, &rules, &members, vm, db, Protocol::Tcp, Some(5432)), Verdict::Rules(vec![pg.uuid]));
+        assert_eq!(check(deny, &rules, &members, db, mac, Protocol::Tcp, Some(22)), Verdict::Denied, "one way only");
+        assert_eq!(check(deny, &rules, &members, mac, db, Protocol::Icmp, None), Verdict::Denied, "disabled rule");
+        assert!(check(AccessMode::AllowAll, &rules, &members, db, mac, Protocol::Udp, None).allowed());
+
+        assert!(linked(deny, &rules, &members, db, mac), "either direction counts");
+        assert!(!linked(deny, &rules, &members, mac, vm));
+        assert!(linked(AccessMode::AllowAll, &rules, &members, mac, vm));
+    }
+
+    #[test]
+    fn any_protocol_and_empty_ports_allow_every_port() {
+        let (a, b) = (MachineId(1), MachineId(2));
+        let members = [Member { id: a, labels: &[] }, Member { id: b, labels: &[] }];
+        let rules = [rule(1, Selector::Any, Selector::Machine(b), Protocol::Any, &[])];
+        let deny = AccessMode::DefaultDeny;
+        assert!(check(deny, &rules, &members, a, b, Protocol::Udp, Some(53)).allowed());
+        assert!(check(deny, &rules, &members, a, b, Protocol::Icmp, None).allowed());
+        let tcp = [rule(2, Selector::Any, Selector::Any, Protocol::Tcp, &[])];
+        assert!(check(deny, &tcp, &members, a, b, Protocol::Tcp, None).allowed(), "no ports = all ports");
+        assert!(!check(deny, &tcp, &members, a, b, Protocol::Udp, Some(53)).allowed());
     }
 }

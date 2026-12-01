@@ -16,9 +16,9 @@ actor: string | null, machine: MachineRef | null, } & ({ "kind": "terminal_opene
 export type ActivityFilter = "all" | "machines" | "mesh" | "security";
 
 /**
- * Where an alert went. Alerts ship later; always empty for now.
+ * Where an alert about the event went.
  */
-export type AlertChannel = "email" | "Discord";
+export type AlertChannel = "email" | "discord" | "slack" | "ntfy" | "webhook";
 
 /**
  * What happened. Each kind carries its own data, so the UI never parses strings.

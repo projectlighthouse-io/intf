@@ -13,7 +13,7 @@ describe('activity lines', () => {
     actor: null,
     kind: 'machine_offline',
     machine: pi,
-    data: { silent_s: 180, last_endpoint: '81.2.3.4:41641', alerted: ['email', 'Discord'] },
+    data: { silent_s: 180, last_endpoint: '81.2.3.4:41641', alerted: ['email', 'discord'] },
   }
 
   it('links machines inside their pool', () => {
@@ -24,7 +24,7 @@ describe('activity lines', () => {
 
   it('mentions alerts only when alerts are on', () => {
     expect(text(line(offline, base, true).detail)).toBe(
-      'No handshake for 3 min · last seen from 81.2.3.4:41641 · alert sent to email and Discord',
+      'No handshake for 3 min · last seen from 81.2.3.4:41641 · alert sent to email and discord',
     )
     expect(text(line(offline, base, false).detail)).toBe('No handshake for 3 min · last seen from 81.2.3.4:41641')
   })

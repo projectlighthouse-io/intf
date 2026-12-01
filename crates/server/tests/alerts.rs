@@ -159,3 +159,80 @@ async fn private_targets_are_refused_when_not_allowed() {
     let err = send::send(&t.app, &config, &m).await.expect_err("refused");
     assert!(err.contains("private"), "{err}");
 }
+
+#[tokio::test]
+async fn alerts_page_channels_rules_test_and_the_bell() {
+    use domain::alerts::{NewNotification, NotificationTone};
+    let t = TestApp::new().await;
+    t.sam_with_team().await;
+    let uuid = t.create_pool(json!({ "name": "home" })).await;
+    let page_path = format!("/pools/{uuid}/settings/alerts");
+    let page = t.visit(&page_path).await.json();
+    assert_eq!(page["component"], "pools/alerts");
+    assert_eq!(page["props"]["rules"].as_array().map(Vec::len), Some(AlertKind::ALL.len()));
+    assert_eq!(page["props"]["rules"][0]["for_secs"], 180);
+    assert_eq!(page["props"]["features"]["alerts"], true, "alerts are on");
+
+    // Channels: checked per kind, a webhook's secret shown once.
+    let channels = format!("/pools/{uuid}/alert-channels");
+    let bad = t.post_json(&channels, json!({ "kind": "discord", "url": "https://example.com/hook" })).await;
+    assert_eq!(bad.status, route::http::StatusCode::UNPROCESSABLE_ENTITY);
+    let (rx, url) = Receiver::start().await;
+    assert!(
+        t.post(&channels, json!({ "kind": "webhook", "url": url, "label": "test hook" })).await.status.is_redirection()
+    );
+    let page = t.visit(&page_path).await.json();
+    let secret = page["props"]["created"]["secret"].as_str().expect("secret shown").to_owned();
+    assert!(secret.starts_with("whsec_"));
+    assert!(t.visit(&page_path).await.json()["props"]["created"].is_null(), "only once");
+    let channel = page["props"]["channels"][0]["uuid"].as_str().expect("uuid").to_owned();
+    assert_eq!(page["props"]["channels"][0]["name"], "test hook");
+
+    // Rules: validated, then saved with the channel.
+    let rule = format!("/pools/{uuid}/alert-rules/cpu_high");
+    let res = t
+        .request_json("PATCH", &rule, json!({ "enabled": true, "threshold_pct": 0, "for_secs": 60, "channels": [] }))
+        .await;
+    assert_eq!(res.status, route::http::StatusCode::UNPROCESSABLE_ENTITY);
+    let ok = json!({ "enabled": true, "threshold_pct": 80, "for_secs": 120, "channels": [channel] });
+    assert!(t.request("PATCH", &rule, Some(ok)).await.status.is_redirection());
+    let page = t.visit(&page_path).await.json();
+    let cpu = page["props"]["rules"]
+        .as_array()
+        .expect("rules")
+        .iter()
+        .find(|r| r["kind"] == "cpu_high")
+        .expect("cpu")
+        .clone();
+    assert_eq!(
+        (cpu["enabled"].as_bool(), cpu["threshold_pct"].as_f64(), cpu["for_secs"].as_i64()),
+        (Some(true), Some(80.0), Some(120))
+    );
+    assert_eq!(cpu["channels"], json!([channel]));
+
+    // Send test: sent now, signed, and the page says so.
+    assert!(t.post(&format!("{channels}/{channel}/test"), json!({})).await.status.is_redirection());
+    assert_eq!(rx.bodies()[0]["event"], "test");
+    assert_eq!(t.visit(&page_path).await.json()["props"]["status"], "Test sent to test hook.");
+
+    assert!(t.request("DELETE", &format!("{channels}/{channel}"), None).await.status.is_redirection());
+    assert!(t.visit(&page_path).await.json()["props"]["channels"].as_array().expect("list").is_empty());
+
+    // The bell: unread count on every page, the latest on request, mark read.
+    let note = NewNotification {
+        activity_event_id: None,
+        title: "pi went offline".into(),
+        body: None,
+        link: Some("/".into()),
+        tone: NotificationTone::Warn,
+    };
+    t.app.store.notify(&[UserId(1)], note, Timestamp::now()).await.expect("notify");
+    let page = t.visit(&page_path).await.json();
+    assert_eq!(page["props"]["unread_notifications"], 1);
+    assert!(page["props"].get("notifications").is_none(), "only when asked for");
+    let partial = t.visit_partial(&page_path, "pools/alerts", "notifications").await.json();
+    assert_eq!(partial["props"]["notifications"][0]["title"], "pi went offline");
+    assert!(t.post("/notifications/read", json!({})).await.status.is_redirection());
+    assert_eq!(t.visit("/notifications").await.json()["props"]["unread_notifications"], 0);
+    assert_eq!(t.visit("/notifications").await.json()["props"]["items"][0]["read"], true);
+}

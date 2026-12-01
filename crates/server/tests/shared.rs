@@ -21,7 +21,8 @@ async fn pages_carry_the_shared_props() {
     assert_eq!(props["user"]["email"], "sam@example.com");
     assert_eq!(props["team"]["name"], "Sam's lab");
     assert_eq!(props["pools"][0]["uuid"], pool);
-    assert_eq!(props["features"]["alerts"], false);
+    assert_eq!(props["features"]["alerts"], true);
+    assert_eq!(props["unread_notifications"], 0);
     assert!(props.get("palette").is_none(), "only when asked");
     assert_eq!(props["pool"]["uuid"], pool, "the account page sits under the first pool");
 

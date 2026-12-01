@@ -26,6 +26,14 @@ pub fn join_token() -> Result<NewSecret, getrandom::Error> {
     Ok(NewSecret { prefix: TokenPrefix(secret[..PREFIX_LEN].to_owned()), hash: hash(&secret), secret })
 }
 
+/// A webhook channel's signing key: `whsec_` and 256 random bits. Kept sealed (it's needed
+/// to sign), shown once.
+pub fn webhook_secret() -> Result<String, getrandom::Error> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)?;
+    Ok(format!("whsec_{}", URL_SAFE_NO_PAD.encode(bytes)))
+}
+
 /// A machine's agent credential: `intf_agent_` and 256 random bits. Only its hash is kept.
 pub fn agent_credential() -> Result<(String, TokenHash), getrandom::Error> {
     let mut bytes = [0u8; 32];

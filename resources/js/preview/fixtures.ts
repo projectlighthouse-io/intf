@@ -385,8 +385,8 @@ export const activity = {
   has_older: true,
   events: [
     { uuid: '0193a6f0-0000-7000-8000-0000000000e8', at: at('17:10:00'), actor: 'Sam', kind: 'terminal_opened' as const, machine: piRef, data: { unix_user: 'sam', duration_s: 720 } },
-    { uuid: '0193a6f0-0000-7000-8000-0000000000e7', at: at('16:58:00'), actor: null, kind: 'machine_online' as const, machine: piRef, data: { offline_s: 420, via: 'do-lon1-01', reason: null, alerted: ['Discord' as const] } },
-    { uuid: '0193a6f0-0000-7000-8000-0000000000e6', at: at('16:54:00'), actor: null, kind: 'machine_offline' as const, machine: piRef, data: { silent_s: 180, last_endpoint: '81.2.3.4:41641', alerted: ['email' as const, 'Discord' as const] } },
+    { uuid: '0193a6f0-0000-7000-8000-0000000000e7', at: at('16:58:00'), actor: null, kind: 'machine_online' as const, machine: piRef, data: { offline_s: 420, via: 'do-lon1-01', reason: null, alerted: ['discord' as const] } },
+    { uuid: '0193a6f0-0000-7000-8000-0000000000e6', at: at('16:54:00'), actor: null, kind: 'machine_offline' as const, machine: piRef, data: { silent_s: 180, last_endpoint: '81.2.3.4:41641', alerted: ['email' as const, 'discord' as const] } },
     { uuid: '0193a6f0-0000-7000-8000-0000000000e5', at: at('16:42:00'), actor: 'Sam', kind: 'machine_joined' as const, machine: piRef, data: { token_name: 'pi-4 one-off', mesh_ip: '10.80.0.3', peers_updated: 2 } },
     { uuid: '0193a6f0-0000-7000-8000-0000000000e4', at: at('16:39:00'), actor: 'Sam', kind: 'join_token_created' as const, machine: null, data: { token_name: 'pi-4 one-off', single_use: true, ttl_s: 900 } },
     { uuid: '0193a6f0-0000-7000-8000-0000000000e3', at: dayAt(1, '21:10:00'), actor: 'Sam', kind: 'keys_rotated' as const, machine: null, data: { machines: 2, recovered_ms: 2100 } },
@@ -419,6 +419,43 @@ export const joinTokens = {
     { uuid: '0193a6f0-0000-7000-8000-0000000000f1', name: 'old laptop', prefix: 'join_Wd4m', max_uses: 1, uses: 0, labels: [], state: 'expired' as const, created_at: dayAt(9, '10:00:00'), expires_at: dayAt(8, '10:00:00'), used_by: null },
   ],
 }
+
+const discordChannel = { uuid: '0193a6f0-0000-7000-8000-0000000000d2', kind: 'discord' as const, name: '#homelab · webhook', last_sent_at: at('16:54:00'), last_failed_at: null, last_error: null }
+const emailChannel = { uuid: '0193a6f0-0000-7000-8000-0000000000d1', kind: 'email' as const, name: 'sam@example.com', last_sent_at: null, last_failed_at: null, last_error: null }
+
+/** The Alerts settings page, as the canvas board shows it (plus the kinds the board leaves out). */
+export const alerts = {
+  pool,
+  can_manage: true,
+  rules: [
+    { kind: 'machine_offline' as const, title: 'Machine goes offline', help: 'No heartbeat for', enabled: true, threshold_pct: null, for_secs: 180, channels: [emailChannel.uuid, discordChannel.uuid] },
+    { kind: 'machine_online' as const, title: 'Machine back online', help: 'Only after an offline alert', enabled: true, threshold_pct: null, for_secs: null, channels: [discordChannel.uuid] },
+    { kind: 'hub_unreachable' as const, title: 'Hub unreachable', help: 'Home machines lose their way in. Sent at once.', enabled: true, threshold_pct: null, for_secs: null, channels: [emailChannel.uuid, discordChannel.uuid] },
+    { kind: 'firewall_failed' as const, title: 'Firewall failed', help: 'A machine couldn’t apply its access rules and took its mesh down.', enabled: true, threshold_pct: null, for_secs: null, channels: [] },
+    { kind: 'disk_high' as const, title: 'Disk filling up', help: 'Over the threshold for', enabled: true, threshold_pct: 90, for_secs: 600, channels: [emailChannel.uuid] },
+    { kind: 'machine_joined' as const, title: 'New machine joined', help: 'Useful if others hold join tokens', enabled: false, threshold_pct: null, for_secs: null, channels: [] },
+  ],
+  channels: [emailChannel, discordChannel],
+  failures: [],
+  created: null,
+  status: null,
+}
+
+/** Alerts with a failing channel, a delivery that gave up, a test result and a new webhook's secret. */
+export const alertsTrouble = {
+  ...alerts,
+  channels: [emailChannel, { ...discordChannel, last_failed_at: at('16:58:00'), last_error: 'HTTP 404 Not Found: Unknown Webhook' }],
+  failures: [{ title: 'pi-4 went offline', channel: '#homelab · webhook', error: 'HTTP 404 Not Found: Unknown Webhook', attempts: 6, at: at('16:58:00') }],
+  created: { name: 'hooks.example.com', secret: 'whsec_Zx8Qm2Lk9Tf4Wp7Ra1Hb3Yc5Nd6Ve0Gs' },
+  status: 'The test to #homelab · webhook failed: HTTP 404 Not Found: Unknown Webhook',
+}
+
+/** The bell's notifications, as the canvas board shows them. */
+export const notifications = [
+  { uuid: '0193a6f0-0000-7000-8000-000000000e01', title: 'pi-4 went offline', body: 'No handshake for 3 min', link: `/pools/${pool.uuid}/machines/${pi.uuid}`, tone: 'warn' as const, read: false, at: secondsAgo(240) },
+  { uuid: '0193a6f0-0000-7000-8000-000000000e02', title: 'pi-4 joined sam-home', body: 'Mesh IP 10.80.0.3', link: `/pools/${pool.uuid}/machines/${pi.uuid}`, tone: 'ink' as const, read: false, at: secondsAgo(960) },
+  { uuid: '0193a6f0-0000-7000-8000-000000000e03', title: 'Mesh keys rotated', body: '2 machines · 2.1 s', link: null, tone: 'ink' as const, read: true, at: secondsAgo(86_400) },
+]
 
 export const account = {
   pool: { uuid: pool.uuid, name: pool.name },

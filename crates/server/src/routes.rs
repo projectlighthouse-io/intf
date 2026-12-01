@@ -92,6 +92,13 @@ pub fn register(r: &mut Router<App>) {
         r.patch("/pools/{pool}/rules/{rule}", access_rules::update).name("rules.update");
         r.delete("/pools/{pool}/rules/{rule}", access_rules::destroy).name("rules.destroy");
         r.patch("/pools/{pool}/access-mode", access_rules::mode).name("pools.access-mode");
+        r.get("/pools/{pool}/settings/alerts", handlers::alerts::index).name("alerts.index");
+        r.patch("/pools/{pool}/alert-rules/{kind}", handlers::alerts::update_rule).name("alert-rules.update");
+        r.post("/pools/{pool}/alert-channels", handlers::alerts::store).name("alert-channels.store");
+        r.delete("/pools/{pool}/alert-channels/{channel}", handlers::alerts::destroy).name("alert-channels.destroy");
+        r.post("/pools/{pool}/alert-channels/{channel}/test", handlers::alerts::test).name("alert-channels.test");
+        r.get("/notifications", handlers::notifications::index).name("notifications.index");
+        r.post("/notifications/read", handlers::notifications::read).name("notifications.read");
         r.get("/pools/{pool}/settings/tokens", join_tokens::index).name("tokens.index");
         r.post("/pools/{pool}/tokens", join_tokens::store).name("join-tokens.store");
         r.delete("/pools/{pool}/tokens/{token}", join_tokens::destroy).name("join-tokens.destroy");

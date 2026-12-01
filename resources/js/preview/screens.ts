@@ -2,7 +2,7 @@
  * Every screen the preview can show: the Inertia component, its props and the URL the real app
  * would serve it at. Keys match the design canvas boards so screens can be compared one to one.
  */
-import { account, activity, at, guest, joinTokens, network, networkDenied, rules, rulesEmpty, poolSettings, joined, joinFailed, joining, macMini, piDetail, pool, poolOverview, poolWithPiOffline, secondsAgo, shared, terminalScrollback } from './fixtures'
+import { account, activity, alerts, alertsTrouble, at, guest, notifications, joinTokens, network, networkDenied, rules, rulesEmpty, poolSettings, joined, joinFailed, joining, macMini, piDetail, pool, poolOverview, poolWithPiOffline, secondsAgo, shared, terminalScrollback } from './fixtures'
 import type { SharedProps } from '../types/shared'
 
 export interface Screen {
@@ -32,6 +32,10 @@ export const screens: Screen[] = [
   { key: 'PoolSettings', group: 'Settings', component: 'pools/settings', url: `${poolUrl}/settings`, props: poolSettings },
   { key: 'RotateKeys', group: 'Settings', component: 'pools/settings', url: `${poolUrl}/settings/rotate-keys`, props: { ...poolSettings, open: 'rotate' } },
   { key: 'JoinTokens', group: 'Settings', component: 'pools/tokens', url: `${poolUrl}/settings/tokens`, props: joinTokens, fill: [['.secret button', '@click']] },
+  { key: 'Alerts', group: 'Settings', component: 'pools/alerts', url: `${poolUrl}/settings/alerts`, props: alerts },
+  { key: 'AlertsTrouble', group: 'Settings', component: 'pools/alerts', url: `${poolUrl}/settings/alerts`, props: alertsTrouble },
+  { key: 'Notifications', group: 'Pool', component: 'pools/show', url: poolUrl, props: poolOverview, shared: { ...shared, unread_notifications: 2, notifications }, fill: [['.bell', '@click']] },
+  { key: 'NotificationsPage', group: 'Account', component: 'notifications/index', url: '/notifications', props: { items: notifications, has_older: true } },
   { key: 'Account', group: 'Settings', component: 'account/show', url: '/account', props: account },
   // Pages built after the canvas, in the same style (no design board to compare against).
   { key: 'ChangePassword', group: 'Account', component: 'account/password', url: '/account/password', props: { has_password: true, min_password_length: 12 } },

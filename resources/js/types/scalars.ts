@@ -11,6 +11,11 @@ export type AccessRuleUuid = string;
 export type ActivityEventUuid = string;
 
 /**
+ *Public id of a `alert_channels` row, used in URLs and JSON.
+ */
+export type AlertChannelUuid = string;
+
+/**
  *Public id of a `join_attempts` row, used in URLs and JSON.
  */
 export type JoinAttemptUuid = string;
@@ -24,6 +29,11 @@ export type JoinTokenUuid = string;
  *Public id of a `machines` row, used in URLs and JSON.
  */
 export type MachineUuid = string;
+
+/**
+ *Public id of a `notifications` row, used in URLs and JSON.
+ */
+export type NotificationUuid = string;
 
 /**
  *Public id of a `pools` row, used in URLs and JSON.

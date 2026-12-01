@@ -4,12 +4,15 @@ import { Link } from '@inertiajs/vue3'
 import { onUnmounted, ref } from 'vue'
 import Icon from './Icon.vue'
 import Logo from './Logo.vue'
+import NotificationsPanel from './NotificationsPanel.vue'
 import type { SharedTeam, SharedUser } from '../types/shared'
 
 defineProps<{
   team: SharedTeam | null
   user: SharedUser | null
   unread: number
+  /** Current pool, for the bell's "Alert settings". */
+  pool?: string
 }>()
 
 const emit = defineEmits<{ search: []; switchPool: [] }>()
@@ -36,6 +39,29 @@ function closeMenu() {
   document.removeEventListener('keydown', onKey)
 }
 onUnmounted(closeMenu)
+
+const bellOpen = ref(false)
+const bell = ref<HTMLElement>()
+
+function onBellDocClick(e: MouseEvent) {
+  if (!bell.value?.contains(e.target as Node)) closeBell()
+}
+function onBellKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') closeBell()
+}
+function openBell() {
+  bellOpen.value = true
+  setTimeout(() => {
+    document.addEventListener('click', onBellDocClick)
+    document.addEventListener('keydown', onBellKey)
+  })
+}
+function closeBell() {
+  bellOpen.value = false
+  document.removeEventListener('click', onBellDocClick)
+  document.removeEventListener('keydown', onBellKey)
+}
+onUnmounted(closeBell)
 </script>
 
 <template>
@@ -61,14 +87,19 @@ onUnmounted(closeMenu)
         </button>
         <a class="link hover-tint hide-sm" href="/docs">Docs</a>
         <a class="link hover-tint hide-sm" href="/help">Help</a>
-        <Link
-          href="/notifications"
-          class="bell hover-tint"
-          :aria-label="unread ? `Notifications, ${unread} unread` : 'Notifications'"
-        >
-          <Icon name="bell" :size="16" />
-          <span v-if="unread" class="dot" />
-        </Link>
+        <div ref="bell" class="bell-wrap">
+          <a
+            href="/notifications"
+            class="bell hover-tint"
+            :aria-label="unread ? `Notifications, ${unread} unread` : 'Notifications'"
+            :aria-expanded="bellOpen"
+            @click.prevent="bellOpen ? closeBell() : openBell()"
+          >
+            <Icon name="bell" :size="16" />
+            <span v-if="unread" class="dot" />
+          </a>
+          <NotificationsPanel v-if="bellOpen" :pool="pool" @close="closeBell" />
+        </div>
         <div ref="menu" class="account">
           <button
             type="button"
@@ -235,7 +266,8 @@ onUnmounted(closeMenu)
   font-weight: 500;
 }
 
-.account {
+.account,
+.bell-wrap {
   position: relative;
 }
 

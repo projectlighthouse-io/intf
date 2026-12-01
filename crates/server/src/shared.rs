@@ -117,6 +117,10 @@ struct Shared {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     palette: Option<Vec<PaletteMachine>>,
+    /// The bell's latest few. Only on a partial reload that asks for `notifications`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    notifications: Option<Vec<crate::handlers::notifications::NotificationRow>>,
 }
 
 /// "Sam Kim" → "SK"; "sam" → "SA".
@@ -146,6 +150,21 @@ async fn build(app: &App, parts: &mut route::http::request::Parts) -> Shared {
         .get("x-inertia-partial-data")
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.split(',').any(|p| p.trim() == "palette"));
+    let wants_notifications = parts
+        .headers
+        .get("x-inertia-partial-data")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|p| p.trim() == "notifications"));
+    let unread = match &user {
+        Some(u) => domain::store::NotificationStore::unread_notifications(&app.store, domain::ids::UserId(u.id))
+            .await
+            .unwrap_or(0),
+        None => 0,
+    };
+    let notifications = match (&user, wants_notifications) {
+        (Some(u), true) => Some(crate::handlers::notifications::latest(app, u.id).await),
+        _ => None,
+    };
 
     let mut pools = Vec::new();
     let mut palette = None;
@@ -194,10 +213,11 @@ async fn build(app: &App, parts: &mut route::http::request::Parts) -> Shared {
             name: m.team.name,
             can_open_terminals: m.role.opens_terminals(),
         }),
-        unread_notifications: 0,
-        features: Features { alerts: false, updates: false, apps: false },
+        unread_notifications: u32::try_from(unread).unwrap_or(u32::MAX),
+        features: Features { alerts: true, updates: false, apps: false },
         pools,
         palette,
+        notifications,
     }
 }
 

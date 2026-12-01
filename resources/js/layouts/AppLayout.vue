@@ -64,6 +64,7 @@ onUnmounted(() => {
       :team="shared.team"
       :user="shared.user"
       :unread="shared.unread_notifications"
+      :pool="pool"
       @search="openPalette()"
       @switch-pool="switching = true"
     />

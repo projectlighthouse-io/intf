@@ -12,6 +12,7 @@ use std::{
 };
 
 pub mod legacy;
+pub mod teams;
 
 /// Encryption of stored secrets. The app's implementation writes Laravel's format and reads
 /// both Laravel's and the toolkit's ([`legacy::Keys::open`]), so rows the toolkit wrote keep

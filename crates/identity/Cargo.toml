@@ -17,10 +17,13 @@ hmac = "0.12"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"
-sqlx = { workspace = true }
+sqlx = { workspace = true, features = ["uuid"] }
 store = { path = "../store" }
 thiserror = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 crypt = { workspace = true }
 securecookie = { workspace = true }
+teams = { workspace = true, features = ["sqlite"] }
+tokio = { workspace = true }

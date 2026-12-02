@@ -9,7 +9,7 @@ use hyper_util::{
     server::{conn::auto, graceful::GracefulShutdown},
 };
 use laravel::axum::{self, body::Body};
-use route::{ClientAddr, http::Request};
+use laravel::axum::http::Request;
 use tokio::net::{TcpListener, TcpStream};
 use tower::ServiceExt;
 
@@ -35,7 +35,6 @@ pub async fn serve(
             async move {
                 // The extensions (where hyper keeps the pending upgrade) come along.
                 let mut req = req.map(Body::new);
-                req.extensions_mut().insert(ClientAddr(addr));
                 req.extensions_mut().insert(axum::extract::ConnectInfo(addr));
                 Ok::<_, Infallible>(router.oneshot(req).await.unwrap_or_else(|e| match e {}))
             }

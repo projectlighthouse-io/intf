@@ -17,7 +17,7 @@ use domain::{
     types::{IpAddress, MachineName, WgPublicKey},
 };
 use futures_util::{SinkExt, StreamExt};
-use route::IntoResponse;
+use laravel::http::IntoResponse;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::{
@@ -37,9 +37,9 @@ const FIRST_MESSAGE: Duration = Duration::from_secs(10);
 pub async fn join(Intf(app): Intf, ip: ClientIp, ws: WebSocketUpgrade) -> laravel::axum::response::Response {
     let who = Subject { ip: Some(ip.0), ..Subject::default() };
     if let Err(e) = app.limits.hit(Feature::Join, &who).await {
-        return crate::edge::axum_response(e.into_response());
+        return e.into_response().into_http();
     }
-    crate::edge::axum_response(ws.on_upgrade(move |socket| handle(app, ip, socket)))
+    ws.on_upgrade(move |socket| handle(app, ip, socket))
 }
 
 async fn handle(app: App, ip: ClientIp, mut socket: WebSocket) {

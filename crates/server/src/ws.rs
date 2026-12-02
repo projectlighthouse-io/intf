@@ -1,13 +1,14 @@
 //! WebSockets as a handler input: check the upgrade request, answer `101`, then run a
 //! task with the socket once hyper hands the connection over.
 
-use std::{future::Future, sync::Arc};
+use std::future::Future;
 
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
-use route::{
-    Body, FromRequestParts, IntoResponse,
-    http::{HeaderMap, HeaderValue, Response, StatusCode, header, request::Parts},
+use laravel::axum::{
+    extract::FromRequestParts,
+    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
+    response::{IntoResponse, Response},
 };
 use tokio_tungstenite::{
     WebSocketStream,
@@ -39,7 +40,7 @@ impl WebSocketUpgrade {
     }
 
     /// Answer `101 Switching Protocols` and run `task` with the socket.
-    pub fn on_upgrade<F, Fut>(self, task: F) -> Response<Body>
+    pub fn on_upgrade<F, Fut>(self, task: F) -> Response
     where
         F: FnOnce(WebSocket) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
@@ -80,7 +81,9 @@ fn has_token(headers: &HeaderMap, name: header::HeaderName, token: &str) -> bool
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for WebSocketUpgrade {
-    async fn from_request_parts(parts: &mut Parts, _: &Arc<S>) -> Result<Self, Response<Body>> {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Response> {
         let h = &parts.headers;
         let upgrade = has_token(h, header::CONNECTION, "upgrade") && has_token(h, header::UPGRADE, "websocket");
         if !upgrade {
@@ -96,25 +99,5 @@ impl<S: Send + Sync> FromRequestParts<S> for WebSocketUpgrade {
         })?;
         let origin = h.get(header::ORIGIN).and_then(|o| o.to_str().ok()).map(str::to_owned);
         Ok(Self { key, origin, on_upgrade })
-    }
-}
-
-/// The same, in a Laravel handler.
-impl laravel::axum::extract::FromRequestParts<()> for WebSocketUpgrade {
-    type Rejection = laravel::axum::response::Response;
-
-    async fn from_request_parts(parts: &mut Parts, (): &()) -> Result<Self, Self::Rejection> {
-        <Self as FromRequestParts<()>>::from_request_parts(parts, &Arc::new(()))
-            .await
-            .map_err(crate::edge::axum_response)
-    }
-}
-
-impl<S: Send + Sync> route::FromRequest<S> for WebSocketUpgrade {
-    fn from_request(
-        req: route::http::Request<Body>,
-        state: &Arc<S>,
-    ) -> impl Future<Output = Result<Self, Response<Body>>> + Send {
-        route::from_parts(req, state)
     }
 }

@@ -8,8 +8,12 @@
 //! Laravel's own `Auth::attempt`/`validate` only check bcrypt; ours also check the argon2
 //! hashes the toolkit wrote ([`crate::passwords::check`]) and replace them with bcrypt.
 //!
-//! The session keeps a keyed fingerprint of the password hash: changing a password (or the
-//! rehash at sign-in) ends sessions and remember cookies made before it, as Laravel does.
+//! Laravel keeps a keyed fingerprint of [`Authenticatable::auth_password`] in the session and the
+//! remember cookie, and ends both when it changes. [`AuthUser`] gives it none, so the fingerprint
+//! is constant: sessions end as the toolkit ended them, explicitly. A password change or reset
+//! deletes the user's other sessions ([`crate::sessions`]) and clears the remember token, and
+//! the argon2 → bcrypt rehash at a carried-over user's first sign-in signs nobody out. Laravel
+//! checks no passwords itself here ([`validate`] does).
 //! "Remember me" is Laravel's `remember_web` cookie (400 days); its name is fixed in Laravel.
 
 use laravel::{
@@ -22,19 +26,19 @@ use crate::{
     users::{User, UserStore},
 };
 
-/// A user as Laravel's guard sees them: the row, and its password hash as Laravel's type.
-/// Dereferences to [`User`].
+/// Laravel's "remember me" cookie (a constant in Laravel).
+pub const REMEMBER_COOKIE: &str = "remember_web";
+
+/// A user as Laravel's guard sees them. Dereferences to [`User`].
 #[derive(Clone, Debug)]
 pub struct AuthUser {
     /// The row.
     pub user: User,
-    password: Option<PasswordHash>,
 }
 
 impl From<User> for AuthUser {
     fn from(user: User) -> Self {
-        let password = user.password_hash.clone().map(PasswordHash::from);
-        Self { user, password }
+        Self { user }
     }
 }
 
@@ -53,8 +57,9 @@ impl Authenticatable for AuthUser {
         self.user.id
     }
 
+    /// None: see the module docs (the password fingerprint).
     fn auth_password(&self) -> Option<&PasswordHash> {
-        self.password.as_ref()
+        None
     }
 
     fn remember_token(&self) -> Option<&str> {

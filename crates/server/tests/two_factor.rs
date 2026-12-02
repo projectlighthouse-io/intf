@@ -3,7 +3,7 @@
 mod common;
 
 use common::{PASSWORD, TestApp};
-use route::http::StatusCode;
+use laravel::axum::http::StatusCode;
 use serde_json::json;
 use server::rate_limit::{Feature, KeySpec, Per, RateLimit};
 use totp_rs::{Algorithm, Secret, TOTP};
@@ -123,7 +123,7 @@ async fn wrong_codes_are_throttled_from_config() {
 
 fn set_cookie<'a>(res: &'a common::Res, name: &str) -> Option<&'a str> {
     res.headers
-        .get_all(route::http::header::SET_COOKIE)
+        .get_all(laravel::axum::http::header::SET_COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .find(|c| c.starts_with(&format!("{name}=")))

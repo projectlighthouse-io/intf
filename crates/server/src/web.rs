@@ -2,6 +2,8 @@
 //! (driver `intf`), CSRF, the one-time carry-over of toolkit sign-ins, and Inertia.
 //!
 //! Order (outermost first):
+//! 0. The client IP through trusted proxies ([`crate::client_ip::tag`]) and our security headers
+//!    ([`crate::edge::Headers`]).
 //! 1. [`XsrfHeader`]: accept `X-XSRF-TOKEN` as sent percent-encoded (see below).
 //! 2. [`crate::legacy_sign_in::Capture`]: read the toolkit's cookies before EncryptCookies
 //!    drops them (they don't decrypt as Laravel's).
@@ -64,8 +66,17 @@ impl SessionSettings {
 }
 
 /// The `web` group, replacing Laravel's default (see the module docs for the order).
-pub fn group(web: &mut MiddlewareGroup, legacy: crate::legacy_sign_in::Capture, pages: crate::pages::Pages) {
+pub fn group(
+    web: &mut MiddlewareGroup,
+    edge: (std::sync::Arc<[ipnet::IpNet]>, crate::edge::Headers),
+    legacy: crate::legacy_sign_in::Capture,
+    pages: crate::pages::Pages,
+) {
+    let (trusted, headers) = edge;
+    let tag = tower::util::MapRequestLayer::new(move |req| crate::client_ip::tag(req, &trusted));
     *web = MiddlewareGroup::new()
+        .with(laravel::http::layer(tag))
+        .with(headers)
         .with(XsrfHeader)
         .with(legacy)
         .with(EncryptCookies::default())
@@ -73,6 +84,33 @@ pub fn group(web: &mut MiddlewareGroup, legacy: crate::legacy_sign_in::Capture, 
         .with(crate::legacy_sign_in::SignIn)
         .with(PreventRequestForgery::new())
         .with(laravel::inertia::middleware(pages));
+}
+
+/// Sends a signed-in visitor home (`303` to `/`): for pages only guests need, such as the
+/// login page. Laravel's `RedirectIfAuthenticated` would send an absolute URL.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RedirectIfSignedIn;
+
+impl Middleware for RedirectIfSignedIn {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        if request.user::<crate::guard::AuthUser>().await?.is_some() {
+            return Ok(laravel::http::IntoResponse::into_response(see_other("/")));
+        }
+        Ok(next.run(request).await)
+    }
+}
+
+/// A cookie's value as the browser sent it, after `EncryptCookies` (decrypted, then
+/// percent-encoded again by it). `None` when absent or it didn't decrypt.
+pub fn cookie(headers: &laravel::axum::http::HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(laravel::axum::http::header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .and_then(|(_, v)| percent_decode(v))
 }
 
 /// Percent-decodes `X-XSRF-TOKEN`, so a client that sends the `XSRF-TOKEN` cookie exactly as

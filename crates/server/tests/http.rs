@@ -7,9 +7,9 @@ use common::TestApp;
 use std::time::Duration;
 
 use http_body_util::BodyExt;
-use route::{
-    IntoResponse,
-    http::{Request, Response, StatusCode, header},
+use laravel::{
+    axum::http::{Request, Response, StatusCode, header},
+    http::IntoResponse,
 };
 use server::error::AppError;
 

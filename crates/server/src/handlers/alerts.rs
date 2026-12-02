@@ -1,15 +1,22 @@
 //! The pool's Alerts page: what you hear about (rules) and where (channels), "Send test",
 //! and the messages that couldn't be delivered.
 
+use laravel::{
+    auth::{Auth, Authenticated},
+    axum::{Json, extract::Query},
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use domain::{
     alerts::{AlertKind, AlertRule, ChannelKind, RuleSettings},
     ids::AlertChannelUuid,
     store::{AlertStore, MachineStore, StoreError},
     time::{Rfc3339, Timestamp},
 };
-use route::{Body, Cx, IntoResponse, Json, Path, Redirect, http::Response, http::StatusCode};
 use serde::{Deserialize, Serialize};
-use session::Session;
 
 use super::{accounts::flash, invalid, pools::PoolSummary, server_error};
 use crate::{
@@ -23,10 +30,10 @@ use crate::{
     state::App,
 };
 
-type Result<T> = std::result::Result<T, Response<Body>>;
+use super::Result;
 
 /// Flash key for a webhook's signing secret: shown on the next page only.
-const CREATED: &str = "alert_channel.created";
+const CREATED: &str = "alert_channel_created";
 
 /// A rule as the page lists it.
 #[derive(Serialize, ts_rs::TS)]
@@ -124,7 +131,7 @@ async fn rules(cx: &App, pool: &domain::pools::Pool) -> Result<Vec<AlertRule>> {
 }
 
 /// `GET /pools/{pool}/settings/alerts`.
-pub async fn index(cx: Cx<App>, access: PoolAccess, session: Session) -> Result<inertia::Page<AlertsPage>> {
+pub async fn index(cx: crate::edge::Intf, access: PoolAccess, session: Session) -> Result<inertia::Page> {
     let pool = &access.pool;
     let machines = cx.store.machines(pool.id).await.map_err(server_error)?;
     let channels = cx.store.alert_channels(pool.id).await.map_err(server_error)?;
@@ -181,8 +188,8 @@ pub async fn index(cx: Cx<App>, access: PoolAccess, session: Session) -> Result<
             rules,
             channels,
             failures,
-            created: session.get(CREATED).ok().flatten(),
-            status: session.get(super::accounts::STATUS).ok().flatten(),
+            created: session.get(CREATED),
+            status: session.get(super::accounts::STATUS),
         },
     ))
 }
@@ -211,9 +218,9 @@ pub struct RuleForm {
 
 /// `PATCH /pools/{pool}/alert-rules/{kind}`. Owners and admins.
 pub async fn update_rule(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     access: ManagePool,
-    Path(KindPath { kind }): Path<KindPath>,
+    Params(KindPath { kind }): Params<KindPath>,
     Json(form): Json<RuleForm>,
 ) -> Result<Redirect> {
     let pool = &access.pool;
@@ -221,7 +228,7 @@ pub async fn update_rule(
         .await?
         .into_iter()
         .find(|r| r.kind == kind)
-        .ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
+        .ok_or_else(|| super::not_found())?;
     let threshold_pct = if kind.has_threshold() {
         match form.threshold_pct {
             Some(t) if (1.0..=100.0).contains(&t) => Some(t),
@@ -250,7 +257,7 @@ pub async fn update_rule(
     let settings = RuleSettings { enabled: form.enabled, threshold_pct, for_secs, channels };
     cx.store.save_alert_rule(rule.id, settings, Timestamp::now()).await.map_err(server_error)?;
     tracing::info!(?kind, enabled = form.enabled, "alert rule changed");
-    Ok(Redirect::to(here(pool)))
+    Ok(super::to(here(pool)))
 }
 
 /// `POST /pools/{pool}/alert-channels`.
@@ -264,7 +271,7 @@ pub struct NewChannelForm {
 /// `POST /pools/{pool}/alert-channels`. Owners and admins. A webhook's signing secret is
 /// shown once, on the next page.
 pub async fn store(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     access: ManagePool,
     session: Session,
     Json(form): Json<NewChannelForm>,
@@ -290,12 +297,10 @@ pub async fn store(
     };
     let channel = cx.store.create_alert_channel(new, Timestamp::now()).await.map_err(server_error)?;
     tracing::info!(channel = %channel.uuid, kind = ?form.kind, "alert channel added");
-    if let Some(secret) = secret
-        && let Err(e) = session.flash(CREATED, &CreatedChannel { name, secret })
-    {
-        tracing::error!(error = %e, "flashing the webhook secret");
+    if let Some(secret) = secret {
+        session.flash(CREATED, &CreatedChannel { name, secret });
     }
-    Ok(Redirect::to(here(pool)))
+    Ok(super::to(here(pool)))
 }
 
 /// `{channel}` in the path.
@@ -307,32 +312,32 @@ pub struct ChannelPath {
 async fn find(cx: &App, pool: &domain::pools::Pool, uuid: AlertChannelUuid) -> Result<domain::alerts::AlertChannel> {
     match cx.store.alert_channel(pool.id, uuid).await {
         Ok(c) => Ok(c),
-        Err(StoreError::NotFound) => Err(StatusCode::NOT_FOUND.into_response()),
+        Err(StoreError::NotFound) => Err(super::not_found()),
         Err(e) => Err(server_error(e)),
     }
 }
 
 /// `DELETE /pools/{pool}/alert-channels/{channel}`. Owners and admins.
 pub async fn destroy(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     access: ManagePool,
-    Path(ChannelPath { channel }): Path<ChannelPath>,
+    Params(ChannelPath { channel }): Params<ChannelPath>,
 ) -> Result<Redirect> {
     let pool = &access.pool;
     let c = find(&cx, pool, channel).await?;
     cx.store.delete_alert_channel(c.id, Timestamp::now()).await.map_err(server_error)?;
     tracing::info!(channel = %c.uuid, "alert channel removed");
-    Ok(Redirect::to(here(pool)))
+    Ok(super::to(here(pool)))
 }
 
 /// `POST /pools/{pool}/alert-channels/{channel}/test`: send a test message now and say
 /// how it went. Limited by `[rate_limits] alert_test`.
 pub async fn test(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
     access: ManagePool,
     session: Session,
-    Path(ChannelPath { channel }): Path<ChannelPath>,
+    Params(ChannelPath { channel }): Params<ChannelPath>,
 ) -> Result<Redirect> {
     let pool = &access.pool;
     let who = Subject { ip: Some(ip.0), user: Some(access.user.id), ..Subject::default() };
@@ -352,5 +357,5 @@ pub async fn test(
         Ok(()) => flash(&session, &format!("Test sent to {}.", c.name)),
         Err(e) => flash(&session, &format!("The test to {} failed: {e}", c.name)),
     }
-    Ok(Redirect::to(here(pool)))
+    Ok(super::to(here(pool)))
 }

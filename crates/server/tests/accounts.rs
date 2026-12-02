@@ -3,7 +3,7 @@
 mod common;
 
 use common::{PASSWORD, TestApp, link_in_last_mail, path_of};
-use route::http::StatusCode;
+use laravel::axum::http::StatusCode;
 use serde_json::json;
 use server::rate_limit::{Feature, KeySpec, Per, RateLimit};
 
@@ -125,11 +125,11 @@ async fn login_is_throttled_from_config() {
 async fn csrf_token_is_required() {
     let t = TestApp::new().await;
     // Through the whole app, without the cookie or header a page load would give.
-    let mut req = route::http::Request::post("/login")
+    let mut req = laravel::axum::http::Request::post("/login")
         .header("content-type", "application/json")
         .body(laravel::axum::body::Body::from(r#"{"email":"sam@example.com","password":"x"}"#))
         .expect("request");
-    req.extensions_mut().insert(route::ClientAddr("127.0.0.1:1".parse().expect("addr")));
+    req.extensions_mut().insert(laravel::axum::extract::ConnectInfo::<std::net::SocketAddr>("127.0.0.1:1".parse().expect("addr")));
     let res = tower::ServiceExt::oneshot(t.web.clone(), req).await.unwrap_or_else(|e| match e {});
     assert_eq!(res.status().as_u16(), 419);
 }

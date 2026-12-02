@@ -1,50 +1,14 @@
 //! Props every page gets (Inertia shared data): who is signed in, their team and its
-//! pools for the switcher, the panel's host and build.
-//!
-//! Inertia's `share` sees the request as it entered the Inertia layer, before auth and
-//! teams have run. So an outer layer puts an empty [`Slot`] on the request, a layer after
-//! auth and teams fills it, and `share` reads it when the page renders.
+//! pools for the switcher, the panel's host and build. [`crate::pages::Pages`] shares them.
 
-use std::{
-    convert::Infallible,
-    future::Future,
-    pin::Pin,
-    sync::{Arc, Mutex, PoisonError},
-    task::{Context, Poll},
-};
-
-use auth::Auth;
 use domain::{
     ids::TeamId,
     machines::MachineStatus,
     store::{MachineStore, PoolStore},
 };
-use route::{
-    Body, FromRequestParts,
-    http::{Extensions, Method, Request, Response},
-};
 use serde::Serialize;
-use teams::CurrentTeam;
-use tower::{Layer, Service};
 
-use crate::{access::TeamRole, state::App, users::User};
-
-/// Where the shared props wait for the page.
-#[derive(Clone, Default)]
-pub struct Slot(Arc<Mutex<Option<serde_json::Value>>>);
-
-/// Put an empty slot on the request. For `MapRequestLayer`, outside the Inertia layer.
-pub fn slot<B>(mut req: Request<B>) -> Request<B> {
-    req.extensions_mut().insert(Slot::default());
-    req
-}
-
-/// What `inertia::layer().share(...)` hands the page.
-pub fn read(ext: &Extensions) -> serde_json::Value {
-    ext.get::<Slot>()
-        .and_then(|s| s.0.lock().unwrap_or_else(PoisonError::into_inner).clone())
-        .unwrap_or_else(|| serde_json::json!({}))
-}
+use crate::{state::App, users::User};
 
 /// The signed-in user.
 #[derive(Serialize, ts_rs::TS)]
@@ -140,21 +104,6 @@ fn host(url: &str) -> String {
     rest.split('/').next().unwrap_or(rest).to_owned()
 }
 
-async fn build(app: &App, parts: &mut route::http::request::Parts) -> Shared {
-    let unit = Arc::new(());
-    let user = Auth::<User>::from_request_parts(parts, &unit).await.ok().and_then(|a| a.user().cloned());
-    let current =
-        CurrentTeam::<TeamRole>::from_request_parts(parts, &unit).await.ok().and_then(CurrentTeam::into_inner);
-    let team = current.map(|m| SharedTeamOf {
-        id: m.team.id,
-        uuid: m.team.uuid.as_uuid(),
-        name: m.team.name,
-        opens_terminals: m.role.opens_terminals(),
-    });
-    let partial = parts.headers.get("x-inertia-partial-data").and_then(|v| v.to_str().ok());
-    collect(app, user, team, partial).await
-}
-
 /// The current team, as the shared props need it.
 pub struct SharedTeamOf {
     /// Internal id, for queries.
@@ -246,60 +195,6 @@ async fn collect(app: &App, user: Option<User>, current: Option<SharedTeamOf>, p
         pools,
         palette,
         notifications,
-    }
-}
-
-/// Fills the slot for page visits (GET). Goes after the auth and teams layers.
-#[derive(Clone)]
-pub struct FillLayer(pub App);
-
-impl<S> Layer<S> for FillLayer {
-    type Service = Fill<S>;
-
-    fn layer(&self, inner: S) -> Self::Service {
-        Fill { inner, app: self.0.clone() }
-    }
-}
-
-/// Service made by [`FillLayer`].
-#[derive(Clone)]
-pub struct Fill<S> {
-    inner: S,
-    app: App,
-}
-
-impl<S, B> Service<Request<B>> for Fill<S>
-where
-    S: Service<Request<B>, Response = Response<Body>, Error = Infallible> + Clone + Send + 'static,
-    S::Future: Send,
-    B: Send + 'static,
-{
-    type Response = Response<Body>;
-    type Error = Infallible;
-    type Future = Pin<Box<dyn Future<Output = Result<Response<Body>, Infallible>> + Send>>;
-
-    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
-        self.inner.poll_ready(cx)
-    }
-
-    fn call(&mut self, req: Request<B>) -> Self::Future {
-        let clone = self.inner.clone();
-        let mut inner = std::mem::replace(&mut self.inner, clone);
-        let app = self.app.clone();
-        Box::pin(async move {
-            // Only page visits render with shared props; skip the work for forms and agents.
-            if req.method() != Method::GET {
-                return inner.call(req).await;
-            }
-            let (mut parts, body) = req.into_parts();
-            if let Some(slot) = parts.extensions.get::<Slot>().cloned() {
-                let shared = build(&app, &mut parts).await;
-                if let Ok(value) = serde_json::to_value(shared) {
-                    *slot.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(value);
-                }
-            }
-            inner.call(Request::from_parts(parts, body)).await
-        })
     }
 }
 

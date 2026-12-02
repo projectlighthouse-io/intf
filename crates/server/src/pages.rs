@@ -58,7 +58,7 @@ impl inertia::Middleware for Pages {
         let head = format!("{}\n    {}", page.head().into_string(), self.vite.tags());
         let html = crate::embedded::ROOT_TEMPLATE
             .replace("{{ head }}", head.trim())
-            .replace("{{ inertia }}", &page.body().into_string());
+            .replace("{{ inertia }}", &unescape_slashes(&page.body().into_string()));
         Ok(Html::raw(html))
     }
 
@@ -90,6 +90,29 @@ impl inertia::Middleware for Pages {
     }
 }
 
+/// Laravel writes `/` as `\/` in the embedded page JSON; the toolkit didn't. `<` is escaped
+/// (`\u003c`), so a plain `/` can't close the script: write it plain again, leaving every other
+/// escape (`\\` too) as it is.
+fn unescape_slashes(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut chars = html.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('/') => out.push('/'),
+            Some(next) => {
+                out.push(c);
+                out.push(next);
+            }
+            None => out.push(c),
+        }
+    }
+    out
+}
+
 async fn collect(
     user: Option<AuthUser>,
     session: Option<laravel::session::Session>,
@@ -111,6 +134,11 @@ async fn collect(
 pub fn error_pages(errors: &mut Errors) {
     errors.respond(|response, _error, request| {
         let status = response.status();
+        // A guest where a user is needed: pages go to the login page (as the toolkit did, a
+        // `303` to the path); JSON clients keep the `401`.
+        if status == StatusCode::UNAUTHORIZED && !crate::web::wants_json(request.headers()) {
+            return laravel::http::IntoResponse::into_response(crate::web::see_other("/login"));
+        }
         let shown = matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::INTERNAL_SERVER_ERROR);
         let Some(inertia) = request.inertia().filter(|_| shown && !request.expects_json()) else {
             return response;
@@ -122,4 +150,14 @@ pub fn error_pages(errors: &mut Errors) {
         );
         laravel::http::IntoResponse::into_response(inertia.render("errors/show", props).with_status(status))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn writes_slashes_plain_and_keeps_other_escapes() {
+        assert_eq!(super::unescape_slashes(r#"{"a":"auth\/login"}"#), r#"{"a":"auth/login"}"#);
+        assert_eq!(super::unescape_slashes(r#""a\\/b <""#), r#""a\\/b <""#);
+        assert_eq!(super::unescape_slashes(r"end\"), r"end\");
+    }
 }

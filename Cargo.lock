@@ -299,27 +299,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
-name = "auth"
-version = "0.1.3"
-source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
-dependencies = [
- "base64 0.22.1",
- "getrandom 0.3.4",
- "password",
- "route",
- "securecookie",
- "serde",
- "serde_json",
- "session",
- "sha2 0.10.9",
- "throttle",
- "tokio",
- "tower",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1077,23 +1056,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "csrf"
-version = "0.1.1"
-source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "getrandom 0.3.4",
- "http",
- "http-body",
- "http-body-util",
- "route",
- "serde_urlencoded",
- "tower",
- "tracing",
-]
-
-[[package]]
 name = "ctr"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1466,7 +1428,6 @@ dependencies = [
  "session",
  "sha2 0.10.9",
  "sqlx",
- "throttle",
  "totp-rs",
  "tracing",
 ]
@@ -2246,20 +2207,6 @@ dependencies = [
  "unicode-width",
  "unit-prefix",
  "web-time",
-]
-
-[[package]]
-name = "inertia"
-version = "0.1.1"
-source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
-dependencies = [
- "route",
- "serde",
- "serde_json",
- "session",
- "tower",
- "tracing",
- "validate",
 ]
 
 [[package]]
@@ -3579,20 +3526,10 @@ dependencies = [
  "serde",
  "session",
  "sqlx",
- "throttle",
  "tracing",
  "uuid",
  "webauthn-rs",
  "webauthn-rs-proto",
-]
-
-[[package]]
-name = "password"
-version = "0.1.0"
-source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
-dependencies = [
- "argon2 0.5.3",
- "getrandom 0.3.4",
 ]
 
 [[package]]
@@ -4167,18 +4104,14 @@ version = "0.1.1"
 source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
 dependencies = [
  "bytes",
- "clap",
  "http",
  "http-body",
  "http-body-util",
- "hyper",
- "hyper-util",
  "matchit",
  "percent-encoding",
  "serde",
  "serde_json",
  "serde_urlencoded",
- "tokio",
  "tower",
  "tracing",
 ]
@@ -4632,15 +4565,12 @@ version = "0.1.0"
 dependencies = [
  "agent",
  "argon2 0.5.3",
- "auth",
  "base64 0.22.1",
  "clap",
  "configured",
  "crypt",
- "csrf",
  "db",
  "domain",
- "factor2",
  "futures-util",
  "getrandom 0.3.4",
  "hmac 0.12.1",
@@ -4648,23 +4578,17 @@ dependencies = [
  "hyper",
  "hyper-util",
  "identity",
- "inertia",
  "ipnet",
  "laravel-rust",
  "lettre",
- "passkeys",
  "proto",
  "reqwest 0.12.28",
- "route",
  "securecookie",
  "serde",
  "serde_json",
- "session",
  "sha2 0.10.9",
- "socialite",
  "sqlx",
  "store",
- "teams",
  "thiserror 2.0.21",
  "throttle",
  "tokio",
@@ -4677,7 +4601,6 @@ dependencies = [
  "ts-rs",
  "url",
  "uuid",
- "validate",
  "webauthn-authenticator-rs",
  "webauthn-rs-proto",
  "wg",
@@ -4689,16 +4612,12 @@ version = "0.1.2"
 source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
 dependencies = [
  "base64 0.22.1",
- "clap",
- "configured",
- "csrf",
  "getrandom 0.3.4",
  "http",
  "route",
  "securecookie",
  "serde",
  "serde_json",
- "sqlx",
  "tower",
  "tracing",
  "uuid",
@@ -4829,22 +4748,6 @@ name = "smawk"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8e2fb0f499abb4d162f2bedad68f5ef91a1682b5a03596ddb67efd37768d100"
-
-[[package]]
-name = "socialite"
-version = "0.1.2"
-source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
-dependencies = [
- "base64 0.22.1",
- "configured",
- "getrandom 0.3.4",
- "reqwest 0.12.28",
- "route",
- "serde",
- "serde_urlencoded",
- "session",
- "sha2 0.10.9",
-]
 
 [[package]]
 name = "socket2"
@@ -5165,13 +5068,11 @@ name = "teams"
 version = "0.2.1"
 source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
 dependencies = [
- "auth",
  "base64 0.22.1",
  "db",
  "getrandom 0.3.4",
  "route",
  "serde",
- "session",
  "sha2 0.10.9",
  "sqlx",
  "tower",
@@ -5836,26 +5737,6 @@ dependencies = [
  "js-sys",
  "serde_core",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "validate"
-version = "0.2.0"
-source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
-dependencies = [
- "route",
- "serde",
- "validate-derive",
-]
-
-[[package]]
-name = "validate-derive"
-version = "0.2.0"
-source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]

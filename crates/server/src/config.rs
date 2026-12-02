@@ -88,10 +88,13 @@ impl Default for AccountsConfig {
 }
 
 impl AccountsConfig {
-    /// `Err` with the form message when `password` is shorter than allowed.
+    /// `Err` with the form message when a new `password` is shorter than allowed, or longer
+    /// than bcrypt reads ([`laravel::hash::MAX_PASSWORD_BYTES`], 72 bytes of UTF-8).
     pub fn check_password(&self, password: &str) -> Result<(), String> {
         if password.chars().count() < self.min_password_length {
             Err(format!("Use at least {} characters.", self.min_password_length))
+        } else if password.len() > laravel::hash::MAX_PASSWORD_BYTES {
+            Err(format!("Must be at most {} bytes.", laravel::hash::MAX_PASSWORD_BYTES))
         } else {
             Ok(())
         }
@@ -103,9 +106,9 @@ impl AccountsConfig {
 #[serde(deny_unknown_fields)]
 pub struct SocialConfig {
     /// `[socialite.github]`.
-    pub github: Option<socialite::ProviderConfig>,
+    pub github: Option<crate::social::ProviderConfig>,
     /// `[socialite.google]`.
-    pub google: Option<socialite::ProviderConfig>,
+    pub google: Option<crate::social::ProviderConfig>,
 }
 
 /// `[alerts]`.
@@ -318,13 +321,6 @@ pub struct CryptConfig {
 }
 
 impl Config {
-    /// The cookie signing/encryption codec, keyed from `APP_KEY`. The key was checked at load.
-    pub fn cookie_codec(&self) -> Result<securecookie::Codec, AppError> {
-        securecookie::Keys::parse(self.crypt.app_key.expose_secret())
-            .map(securecookie::Codec::new)
-            .map_err(|e| AppError::Config(format!("crypt.app_key: {e}")))
-    }
-
     /// Load and check the config in `dir`, or the embedded copy when `dir` has none. Fails
     /// on missing env vars, unknown keys,
     /// malformed values or an unusable `APP_KEY`, so a bad deploy stops at startup.
@@ -346,9 +342,14 @@ impl Config {
 
     fn check(&self) -> Result<(), AppError> {
         // The error never includes the key itself.
-        crypt::Keys::parse(self.crypt.app_key.expose_secret())
-            .map_err(|e| AppError::Config(format!("crypt.app_key: {e}")))?;
-        self.cookie_codec()?;
+        identity::legacy::Keys::parse(self.crypt.app_key.expose_secret())
+            .ok_or_else(|| AppError::Config("crypt.app_key: not a list of base64 32-byte keys".into()))?;
+        if let Some(github) = &self.socialite.github {
+            github.check().map_err(|e| AppError::Config(format!("socialite.github: {e}")))?;
+        }
+        if let Some(google) = &self.socialite.google {
+            google.check().map_err(|e| AppError::Config(format!("socialite.google: {e}")))?;
+        }
         if !(self.app.url.starts_with("https://") || self.app.url.starts_with("http://")) {
             return Err(AppError::Config("app.url: must start with https:// or http://".into()));
         }

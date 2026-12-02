@@ -300,7 +300,7 @@ async fn machine_page_shows_metrics_links_and_peers() {
     // Another pool's machine path is 404.
     let other = m.s.t.create_pool(json!({ "name": "other" })).await;
     let res = m.s.t.visit(&format!("/pools/{other}/machines/{}", m.pi.uuid)).await;
-    assert_eq!(res.status, route::http::StatusCode::NOT_FOUND);
+    assert_eq!(res.status, laravel::axum::http::StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -322,7 +322,7 @@ async fn ping_from_the_hub() {
     .await;
 
     let res = m.s.t.post_json(&format!("{}/pings", m.path(&m.pi)), json!({ "from": m.pi.uuid.to_string() })).await;
-    assert_eq!(res.status, route::http::StatusCode::UNPROCESSABLE_ENTITY, "not from itself");
+    assert_eq!(res.status, laravel::axum::http::StatusCode::UNPROCESSABLE_ENTITY, "not from itself");
 }
 
 #[tokio::test]
@@ -330,7 +330,7 @@ async fn edit_and_remove_a_machine() {
     let m = mesh().await;
     let path = m.path(&m.pi);
     let res = m.s.t.request_json("PATCH", &path, json!({ "name": "pi", "labels": [], "is_hub": true })).await;
-    assert_eq!(res.status, route::http::StatusCode::UNPROCESSABLE_ENTITY, "behind NAT can't be hub");
+    assert_eq!(res.status, laravel::axum::http::StatusCode::UNPROCESSABLE_ENTITY, "behind NAT can't be hub");
     let res = m.s.t.request("PATCH", &path, Some(json!({ "name": "pi-4", "labels": ["home"], "note": "attic" }))).await;
     assert!(res.status.is_redirection(), "{}", res.text());
     let page = m.s.t.visit(&path).await.json();
@@ -341,7 +341,7 @@ async fn edit_and_remove_a_machine() {
 
     let res = m.s.t.request("DELETE", &path, None).await;
     assert!(res.status.is_redirection());
-    assert_eq!(m.s.t.visit(&path).await.status, route::http::StatusCode::NOT_FOUND);
+    assert_eq!(m.s.t.visit(&path).await.status, laravel::axum::http::StatusCode::NOT_FOUND);
     eventually("hub forgets the pi", async || m.hub_fake.applied().last().is_some_and(|c| c.peers.is_empty())).await;
     let log = m.s.t.app.store.activity(m.s.pool.team_id, None, 50).await.expect("log");
     assert!(log.iter().any(|e| e.activity == Activity::MachineRemoved));
@@ -358,7 +358,7 @@ async fn terminal_end_to_end() {
     assert!(!t.visit(&open).await.location().unwrap_or_default().contains("/terminal/"), "not without confirming");
     t.post("/account/confirm-password", json!({ "password": common::PASSWORD })).await;
     let res = t.request_json("GET", &format!("{open}?user=root"), json!({})).await;
-    assert_eq!(res.status, route::http::StatusCode::UNPROCESSABLE_ENTITY, "root isn't on the allowlist");
+    assert_eq!(res.status, laravel::axum::http::StatusCode::UNPROCESSABLE_ENTITY, "root isn't on the allowlist");
     let to = t.visit(&open).await.location().expect("session").to_owned();
     assert!(to.starts_with(&format!("{open}/")), "{to}");
 
@@ -505,11 +505,11 @@ async fn draining_turns_ready_off_and_sends_agents_away() {
     let state = agent::join(&s.opts(&token, "droplet", public()), &hub_wg).await.expect("hub");
     let _run = s.run(state, hub_wg, public());
     eventually("hub online", async || s.machine("droplet").await.machine.status == MachineStatus::Online).await;
-    assert_eq!(s.t.get("/health/ready").await.status, route::http::StatusCode::OK);
+    assert_eq!(s.t.get("/health/ready").await.status, laravel::axum::http::StatusCode::OK);
 
     s.t.app.drain();
-    assert_eq!(s.t.get("/health/ready").await.status, route::http::StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(s.t.get("/health/live").await.status, route::http::StatusCode::OK, "still alive");
+    assert_eq!(s.t.get("/health/ready").await.status, laravel::axum::http::StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(s.t.get("/health/live").await.status, laravel::axum::http::StatusCode::OK, "still alive");
     eventually("the agent was closed for the restart", async || {
         store::run!(&s.t.app.pool, |p| {
             sqlx::query_scalar::<_, String>(
@@ -622,9 +622,9 @@ async fn logs_ship_from_the_agent_and_can_be_searched() {
     let path = m.path(&m.pi);
     let add = format!("{path}/log-sources");
     let bad = m.s.t.post_json(&add, json!({ "kind": "journald_unit", "target": "--since=yesterday" })).await;
-    assert_eq!(bad.status, route::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad.status, laravel::axum::http::StatusCode::UNPROCESSABLE_ENTITY);
     let bad = m.s.t.post_json(&add, json!({ "kind": "file", "target": "/var/log/../../etc/shadow" })).await;
-    assert_eq!(bad.status, route::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad.status, laravel::axum::http::StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
         m.s.t.post(&add, json!({ "kind": "journald_unit", "target": "nginx.service" })).await.status.is_redirection()
     );
@@ -700,7 +700,7 @@ async fn maintenance_silences_alerts_and_actions_need_the_name() {
     let path = m.path(&m.pi);
     let hub_path = m.path(&m.hub);
     let res = m.s.t.post_json(&format!("{hub_path}/maintenance"), json!({ "isolate": true })).await;
-    assert_eq!(res.status, route::http::StatusCode::UNPROCESSABLE_ENTITY, "the hub can't be isolated");
+    assert_eq!(res.status, laravel::axum::http::StatusCode::UNPROCESSABLE_ENTITY, "the hub can't be isolated");
     assert!(
         m.s.t
             .post(&format!("{path}/maintenance"), json!({ "minutes": 60, "note": "disk swap" }))
@@ -742,7 +742,7 @@ async fn restart_and_reboot_need_sudo_and_the_name_typed_back() {
     let path = m.path(&m.pi);
     m.s.t.post("/account/confirm-password", json!({ "password": common::PASSWORD })).await;
     let wrong = m.s.t.post_json(&format!("{path}/restart-agent"), json!({ "confirm": "droplet" })).await;
-    assert_eq!(wrong.status, route::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(wrong.status, laravel::axum::http::StatusCode::UNPROCESSABLE_ENTITY);
     assert!(m.s.t.post(&format!("{path}/restart-agent"), json!({ "confirm": "pi" })).await.status.is_redirection());
     assert!(m.s.t.post(&format!("{path}/reboot"), json!({ "confirm": "pi" })).await.status.is_redirection());
     eventually("the agent was asked", async || m.pi_host.fake_actions.lock().expect("lock").len() == 2).await;

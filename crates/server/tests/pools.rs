@@ -10,7 +10,7 @@ use domain::{
     store::{ActivityStore, MachineStore, PoolStore},
     time::Timestamp,
 };
-use route::http::StatusCode;
+use laravel::axum::http::StatusCode;
 use serde_json::json;
 
 async fn pool_id(t: &TestApp, uuid: &str) -> domain::pools::Pool {

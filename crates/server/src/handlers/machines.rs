@@ -1,5 +1,14 @@
 //! One machine: its page, editing, removal and pings.
 
+use laravel::{
+    auth::{Auth, Authenticated},
+    axum::{Json, extract::Query},
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use std::time::Duration;
 
 use domain::{
@@ -11,9 +20,7 @@ use domain::{
     time::{Rfc3339, Timestamp},
     types::{Label, Slug},
 };
-use route::{Body, Cx, IntoResponse, Json, Query, Redirect, http::Response, http::StatusCode};
 use serde::{Deserialize, Serialize};
-use validate::Valid;
 
 use super::{invalid, limited, server_error};
 use crate::{
@@ -25,7 +32,7 @@ use crate::{
     state::App,
 };
 
-type Result<T> = std::result::Result<T, Response<Body>>;
+use super::Result;
 
 /// Packets per ping run.
 const PING_COUNT: u8 = 4;
@@ -33,9 +40,9 @@ const PING_COUNT: u8 = 4;
 /// How far back the resource sparklines go.
 const SERIES: Duration = Duration::from_secs(60 * 60);
 
-fn store_error(e: StoreError) -> Response<Body> {
+fn store_error(e: StoreError) -> laravel::Error {
     match e {
-        StoreError::NotFound => StatusCode::NOT_FOUND.into_response(),
+        StoreError::NotFound => super::not_found(),
         StoreError::Taken("name") => invalid("name", "Another machine in this pool has that name."),
         other => server_error(other),
     }
@@ -248,12 +255,12 @@ async fn show_page(
     access: &MachineAccess,
     open: Option<&'static str>,
     q: ShowQuery,
-) -> Result<inertia::Page<ShowPage>> {
+) -> Result<inertia::Page> {
     let range = q.range;
     let pool = &access.pool.pool;
     let m = &access.machine;
     let machines = cx.store.machines(pool.id).await.map_err(store_error)?;
-    let me = machines.iter().find(|x| x.machine.id == m.id).ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
+    let me = machines.iter().find(|x| x.machine.id == m.id).ok_or_else(|| super::not_found())?;
     let facts = cx.store.facts(m.id).await.map_err(store_error)?;
     let labels = cx
         .store
@@ -425,22 +432,22 @@ fn peer_row(
 }
 
 /// `GET /pools/{pool}/machines/{machine}`.
-pub async fn show(cx: Cx<App>, access: MachineAccess, Query(q): Query<ShowQuery>) -> Result<inertia::Page<ShowPage>> {
+pub async fn show(cx: crate::edge::Intf, access: MachineAccess, Query(q): Query<ShowQuery>) -> Result<inertia::Page> {
     show_page(&cx, &access, None, q).await
 }
 
 /// `GET …/edit`: the page with the edit dialog open.
-pub async fn show_edit(cx: Cx<App>, access: MachineAccess) -> Result<inertia::Page<ShowPage>> {
+pub async fn show_edit(cx: crate::edge::Intf, access: MachineAccess) -> Result<inertia::Page> {
     show_page(&cx, &access, Some("edit"), ShowQuery::default()).await
 }
 
 /// `GET …/remove`: the page with the remove dialog open.
-pub async fn show_remove(cx: Cx<App>, access: MachineAccess) -> Result<inertia::Page<ShowPage>> {
+pub async fn show_remove(cx: crate::edge::Intf, access: MachineAccess) -> Result<inertia::Page> {
     show_page(&cx, &access, Some("remove"), ShowQuery::default()).await
 }
 
 /// `GET …/ping`: the page with the ping popover open.
-pub async fn show_ping(cx: Cx<App>, access: MachineAccess) -> Result<inertia::Page<ShowPage>> {
+pub async fn show_ping(cx: crate::edge::Intf, access: MachineAccess) -> Result<inertia::Page> {
     show_page(&cx, &access, Some("ping"), ShowQuery::default()).await
 }
 
@@ -450,10 +457,10 @@ fn here(access: &MachineAccess) -> String {
 
 /// `PATCH /pools/{pool}/machines/{machine}`: name, labels, note, hub.
 pub async fn update(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
     access: MachineAccess,
-    input: Valid<Json<EditMachine>>,
+    input: Valid<EditMachine>,
 ) -> Result<Redirect> {
     let pool = &access.pool.pool;
     let m = &access.machine;
@@ -477,7 +484,7 @@ pub async fn update(
     let is_hub = pool.hub_machine_id == Some(m.id);
     if input.is_hub && !is_hub {
         let all = cx.store.machines(pool.id).await.map_err(store_error)?;
-        let me = all.iter().find(|x| x.machine.id == m.id).ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
+        let me = all.iter().find(|x| x.machine.id == m.id).ok_or_else(|| super::not_found())?;
         if me.presence.public_ip.is_none() || me.presence.behind_nat {
             return Err(invalid("is_hub", "A hub needs a public IP the other machines can reach."));
         }
@@ -489,24 +496,24 @@ pub async fn update(
         // Labels pick which rules apply: firewalls may have changed.
         agents::push_pool(&cx, pool.id).await;
     }
-    Ok(Redirect::to(here(&access)))
+    Ok(super::to(here(&access)))
 }
 
 /// `DELETE /pools/{pool}/machines/{machine}`: off the mesh. Its agent is told to stop, its
 /// credential stops working, and everyone else's config drops it.
-pub async fn destroy(cx: Cx<App>, ip: ClientIp, access: MachineAccess) -> Result<Redirect> {
+pub async fn destroy(cx: crate::edge::Intf, ip: ClientIp, access: MachineAccess) -> Result<Redirect> {
     let pool = &access.pool.pool;
     let m = &access.machine;
     cx.store.remove_machine(m.id, Timestamp::now()).await.map_err(store_error)?;
     cx.agents.goodbye(m.id, "removed from the pool").await;
     agents::push_pool(&cx, pool.id).await;
     crate::activity::pool(&cx, pool, access.pool.user.id, Some(ip), Activity::MachineRemoved).await;
-    Ok(Redirect::to(format!("/pools/{}", pool.uuid)))
+    Ok(super::to(format!("/pools/{}", pool.uuid)))
 }
 
 /// `POST …/pings`: ping this machine over the mesh from `from`. The result arrives when
 /// the agent answers; the page reloads `ping` to show it. Limited by `[rate_limits] ping`.
-pub async fn ping(cx: Cx<App>, ip: ClientIp, access: MachineAccess, input: Valid<Json<NewPing>>) -> Result<Redirect> {
+pub async fn ping(cx: crate::edge::Intf, ip: ClientIp, access: MachineAccess, input: Valid<NewPing>) -> Result<Redirect> {
     let pool = &access.pool.pool;
     let m = &access.machine;
     let user = access.pool.user.id;
@@ -543,5 +550,5 @@ pub async fn ping(cx: Cx<App>, ip: ClientIp, access: MachineAccess, input: Valid
     if let Err(e) = domain::store::ActivityStore::record(&cx.store, event, Timestamp::now()).await {
         tracing::error!(error = %e, "activity log");
     }
-    Ok(Redirect::to(here(&access)))
+    Ok(super::to(here(&access)))
 }

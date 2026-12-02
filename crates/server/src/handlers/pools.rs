@@ -1,6 +1,14 @@
 //! Pools: create, show, settings (name, ports, hub), delete.
 
-use auth::Authed;
+use laravel::{
+    auth::{Auth, Authenticated},
+    axum::{Json, extract::Query},
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use domain::{
     activity::Activity,
     ids::{MachineUuid, PoolUuid, TeamId},
@@ -11,10 +19,7 @@ use domain::{
     time::Rfc3339,
     types::{Cidr, Port, Secs, Slug},
 };
-use route::{Body, Cx, IntoResponse, Json, Redirect, http::Response};
 use serde::Serialize;
-use teams::CurrentTeam;
-use validate::Valid;
 
 use super::{invalid, server_error};
 use crate::{
@@ -25,7 +30,7 @@ use crate::{
     users::User,
 };
 
-type Result<T> = std::result::Result<T, Response<Body>>;
+use super::Result;
 
 /// Size of a pool's network when none is picked: 254 machines.
 const DEFAULT_PREFIX: u8 = 24;
@@ -33,9 +38,9 @@ const DEFAULT_PREFIX: u8 = 24;
 /// Slugs tried before giving up on a free one: `home`, `home-2` … `home-20`.
 const SLUG_TRIES: u32 = 20;
 
-fn store_error(e: StoreError) -> Response<Body> {
+fn store_error(e: StoreError) -> laravel::Error {
     match e {
-        StoreError::NotFound => route::http::StatusCode::NOT_FOUND.into_response(),
+        StoreError::NotFound => super::not_found(),
         StoreError::Taken("mesh_cidr") => invalid("mesh_cidr", "Another pool in this team uses part of that network."),
         StoreError::Taken(field) => invalid(field, "That's taken."),
         StoreError::RangeFull => invalid("mesh_cidr", "The team's range is full. Pick a network."),
@@ -81,9 +86,8 @@ pub struct CreatePage {
 }
 
 /// `GET /pools/create`. Behind `require_current_team`.
-pub async fn create_page(cx: Cx<App>, current: CurrentTeam<TeamRole>) -> Result<inertia::Page<CreatePage>> {
-    let Some(team) = current.as_ref() else { return Err(route::http::StatusCode::CONFLICT.into_response()) };
-    let team = TeamId(team.team.id);
+pub async fn create_page(cx: crate::edge::Intf, current: crate::current_team::CurrentTeam) -> Result<inertia::Page> {
+    let team = TeamId(current.membership.team.id);
     let range = cx.store.mesh_range(team).await.map_err(store_error)?;
     let taken: Vec<_> = cx.store.pools(team).await.map_err(store_error)?.into_iter().map(|p| p.mesh_cidr.0).collect();
     let default_cidr = ipam::next_free_cidr(range.0, DEFAULT_PREFIX, &taken).map(Cidr);
@@ -92,15 +96,14 @@ pub async fn create_page(cx: Cx<App>, current: CurrentTeam<TeamRole>) -> Result<
 
 /// `POST /pools`: in the current team. Owners and admins only.
 pub async fn store(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
-    user: Authed<User>,
-    current: CurrentTeam<TeamRole>,
-    input: Valid<Json<NewPool>>,
+    current: crate::current_team::CurrentTeam,
+    input: Valid<NewPool>,
 ) -> Result<Redirect> {
-    let Some(team) = current.as_ref() else { return Err(route::http::StatusCode::CONFLICT.into_response()) };
+    let (user, team) = (&current.user, &current.membership);
     if !team.role.manages_pools() {
-        return Err(route::http::StatusCode::FORBIDDEN.into_response());
+        return Err(super::forbidden());
     }
     let network = match input.mesh_cidr.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
         None => PoolNetwork::Next { prefix_len: DEFAULT_PREFIX },
@@ -127,7 +130,7 @@ pub async fn store(
         }
     };
     crate::activity::pool(&cx, &pool, user.id, Some(ip), Activity::PoolCreated).await;
-    Ok(Redirect::to(format!("/pools/{}", pool.uuid)))
+    Ok(super::to(format!("/pools/{}", pool.uuid)))
 }
 
 fn description(text: Option<&str>) -> Option<String> {
@@ -171,7 +174,7 @@ async fn settings_page(
     cx: &App,
     access: &PoolAccess,
     open: Option<&'static str>,
-) -> Result<inertia::Page<SettingsPage>> {
+) -> Result<inertia::Page> {
     let pool = &access.pool;
     let machines = cx.store.machines(pool.id).await.map_err(store_error)?;
     let hub_uuid =
@@ -207,21 +210,21 @@ async fn settings_page(
 }
 
 /// `GET /pools/{pool}/settings`.
-pub async fn settings(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<SettingsPage>> {
+pub async fn settings(cx: crate::edge::Intf, access: PoolAccess) -> Result<inertia::Page> {
     settings_page(&cx, &access, None).await
 }
 
 /// `GET /pools/{pool}/settings/rotate-keys`: the settings page with the rotate dialog open.
-pub async fn settings_rotate(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<SettingsPage>> {
+pub async fn settings_rotate(cx: crate::edge::Intf, access: PoolAccess) -> Result<inertia::Page> {
     settings_page(&cx, &access, Some("rotate")).await
 }
 
 /// `PATCH /pools/{pool}/settings`. Owners and admins.
 pub async fn update(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
     access: ManagePool,
-    input: Valid<Json<PoolSettings>>,
+    input: Valid<PoolSettings>,
 ) -> Result<Redirect> {
     let pool = &access.pool;
     let port: u16 = input
@@ -252,7 +255,7 @@ pub async fn update(
         Some(uuid) => {
             let m = machines
                 .iter()
-                .find(|m| m.machine.uuid == uuid)
+                .find(|m| m.machine.uuid.0 == uuid)
                 .ok_or_else(|| invalid("hub_uuid", "That machine isn't in this pool."))?;
             if m.presence.public_ip.is_none() || m.presence.behind_nat {
                 return Err(invalid("hub_uuid", "A hub needs a public IP the other machines can reach."));
@@ -301,13 +304,13 @@ pub async fn update(
         )
         .await;
     }
-    Ok(Redirect::to(format!("/pools/{}/settings", pool.uuid)))
+    Ok(super::to(format!("/pools/{}/settings", pool.uuid)))
 }
 
 /// `DELETE /pools/{pool}`. Owners and admins; only once it has no machines.
-pub async fn destroy(cx: Cx<App>, ip: ClientIp, access: ManagePool) -> Result<Redirect> {
+pub async fn destroy(cx: crate::edge::Intf, ip: ClientIp, access: ManagePool) -> Result<Redirect> {
     let pool = &access.pool;
     cx.store.delete_pool(pool.id, domain::time::Timestamp::now()).await.map_err(store_error)?;
     crate::activity::pool(&cx, pool, access.user.id, Some(ip), Activity::PoolDeleted).await;
-    Ok(Redirect::to("/"))
+    Ok(super::to("/"))
 }

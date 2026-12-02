@@ -1,24 +1,29 @@
 //! Signing up, in and out; forgotten passwords; email verification.
 //! Adapted from the toolkit's `auth` stubs; page names and props follow the UI.
 
-use auth::{Auth, Authed, Remember, ResetError, VerifyError};
 use domain::time::Timestamp;
-use route::{Body, Cx, Json, Path, Query, Redirect, http::Response};
+use laravel::{
+    auth::{Auth, Authenticated},
+    axum::extract::Query,
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use serde::{Deserialize, Serialize};
-use session::Session;
-use validate::Valid;
 
-use super::{invalid, limited, server_error};
+use super::{Result, invalid, limited, server_error, to};
 use crate::{
     client_ip::ClientIp,
+    edge::Intf,
+    guard::AuthUser,
     mailer::deliver,
     rate_limit::{Feature, Subject},
     requests::accounts::{ForgotPassword, Register, ResetPassword},
     state::App,
-    users::{User, UserStore},
+    users::{RESET_EXPIRES, ResetError, UserStore, VERIFY_THROTTLE, VerifyError},
 };
-
-type Result<T> = std::result::Result<T, Response<Body>>;
 
 /// Flash key for a one-off status line on the next page.
 pub(crate) const STATUS: &str = "status";
@@ -26,7 +31,7 @@ pub(crate) const STATUS: &str = "status";
 /// How often the "check your inbox" page reloads to notice the verified address.
 const POLL_SECONDS: u64 = 5;
 
-fn users(cx: &App) -> UserStore {
+pub(crate) fn users(cx: &App) -> UserStore {
     UserStore { pool: cx.pool.clone() }
 }
 
@@ -43,17 +48,15 @@ pub struct LoginPage {
 }
 
 /// `GET /login`.
-pub async fn login_page(cx: Cx<App>) -> Result<inertia::Page<LoginPage>> {
+pub async fn login_page(cx: Intf) -> Result<inertia::Page> {
     Ok(inertia::render("auth/login", LoginPage { email: None, can_register: can_register(&cx).await? }))
 }
 
-/// `POST /logout`.
-pub async fn logout(cx: Cx<App>, ip: ClientIp, auth: Auth<User>) -> Redirect {
-    if let Some(user) = auth.user() {
-        crate::activity::account(&cx, user.id, Some(ip), domain::activity::Activity::SignedOut).await;
-    }
-    auth.logout();
-    Redirect::to_route("login")
+/// `POST /logout`: the session ends for good and "remember me" stops working everywhere.
+pub async fn logout(cx: Intf, ip: ClientIp, Authenticated(user): Authenticated<AuthUser>, auth: Auth<AuthUser>) -> Result<Redirect> {
+    crate::activity::account(&cx, user.id, Some(ip), domain::activity::Activity::SignedOut).await;
+    auth.logout().await?;
+    Ok(to("/login"))
 }
 
 /// Props for `auth/register`.
@@ -65,27 +68,28 @@ pub struct RegisterPage {
 }
 
 /// `GET /register`. Closed sign-up goes to the login page.
-pub async fn register_page(cx: Cx<App>) -> Result<std::result::Result<inertia::Page<RegisterPage>, Redirect>> {
+pub async fn register_page(cx: Intf) -> Result<Response> {
     if !can_register(&cx).await? {
-        return Ok(Err(Redirect::to_route("login")));
+        return Ok(to("/login").into_response());
     }
-    Ok(Ok(inertia::render(
+    Ok(inertia::render(
         "auth/register",
         RegisterPage { name: None, email: None, min_password_length: cx.cfg.accounts.min_password_length },
-    )))
+    )
+    .into_response())
 }
 
-/// `POST /register`: create the account, mail the verification link, log in.
-pub async fn register(cx: Cx<App>, auth: Auth<User>, ip: ClientIp, input: Valid<Json<Register>>) -> Result<Redirect> {
-    // Every key part the request has, so `[rate_limits] register.by` can name any of them.
+/// `POST /register`: create the account, mail the verification link, sign in.
+pub async fn register(cx: Intf, auth: Auth<AuthUser>, ip: ClientIp, input: Valid<Register>) -> Result<Redirect> {
     cx.cfg.accounts.check_password(&input.password).map_err(|m| invalid("password", m))?;
+    // Every key part the request has, so `[rate_limits] register.by` can name any of them.
     let who = Subject { ip: Some(ip.0), email: Some(input.email.trim()), ..Subject::default() };
     cx.limits.hit(Feature::Register, &who).await.map_err(|e| limited("email", e))?;
 
     let users = users(&cx);
-    let hash = auth::hash_password(&input.password).await.map_err(server_error)?;
+    let hash = laravel::hash::make(input.password.as_str()).await?;
     let created =
-        users.create_if(input.name.trim(), input.email.trim(), &hash, cx.cfg.accounts.registration_open).await;
+        users.create_if(input.name.trim(), input.email.trim(), hash.as_str(), cx.cfg.accounts.registration_open).await;
     let user = match created {
         Ok(Some(user)) => user,
         // Someone else took the first account between page load and submit.
@@ -95,12 +99,12 @@ pub async fn register(cx: Cx<App>, auth: Auth<User>, ip: ClientIp, input: Valid<
         Err(e) if is_unique_violation(&e) => return Err(invalid("email", "That email already has an account.")),
         Err(e) => return Err(server_error(e)),
     };
-    match auth::verification_token(&users, &user, None).await {
+    match users.verification_token(&user, None).await {
         Ok(token) => send_verification_link(&cx, &user.email, &token).await,
         Err(e) => tracing::error!(error = %e, "verification link"),
     }
-    auth.login(&user);
-    Ok(Redirect::to_route("verification.notice"))
+    crate::guard::login(&auth, &AuthUser::from(user), false).await?;
+    Ok(to("/verify-email"))
 }
 
 fn is_unique_violation(e: &sqlx::Error) -> bool {
@@ -117,26 +121,22 @@ pub struct ForgotPage {
 }
 
 /// `GET /forgot-password`.
-pub async fn forgot_page(_: ()) -> inertia::Page<ForgotPage> {
+pub async fn forgot_page() -> inertia::Page {
     inertia::render("auth/forgot-password", ForgotPage { email: None, sent_to: None, link_minutes: link_minutes() })
 }
 
 fn link_minutes() -> u64 {
-    auth::RESET_EXPIRES.as_secs() / 60
+    RESET_EXPIRES.as_secs() / 60
 }
 
 /// `POST /forgot-password`. Always the same answer, so the form doesn't reveal who has
-/// an account. Limited per address (`[rate_limits] password_reset`), on top of the
-/// toolkit's one link a minute.
-pub async fn forgot(
-    cx: Cx<App>,
-    ip: ClientIp,
-    input: Valid<Json<ForgotPassword>>,
-) -> Result<inertia::Page<ForgotPage>> {
+/// an account. Limited per address (`[rate_limits] password_reset`), on top of one link a
+/// minute.
+pub async fn forgot(cx: Intf, ip: ClientIp, input: Valid<ForgotPassword>) -> Result<inertia::Page> {
     let email = input.email.trim();
     let who = Subject { ip: Some(ip.0), email: Some(email), ..Subject::default() };
     cx.limits.hit(Feature::PasswordReset, &who).await.map_err(|e| limited("email", e))?;
-    match auth::reset_link_token(&users(&cx), email).await {
+    match users(&cx).reset_link_token(email).await {
         Ok((user, token)) => send_reset_link(&cx, &user.email, &token).await,
         Err(ResetError::UnknownUser | ResetError::Throttled) => {}
         Err(e) => return Err(server_error(e)),
@@ -181,37 +181,36 @@ pub struct ResetPage {
 }
 
 /// `GET /reset-password/{token}`.
-pub async fn reset_page(
-    cx: Cx<App>,
-    Path(token): Path<String>,
-    Query(q): Query<EmailQuery>,
-) -> inertia::Page<ResetPage> {
+pub async fn reset_page(cx: Intf, Params(token): Params<String>, Query(q): Query<EmailQuery>) -> inertia::Page {
     inertia::render(
         "auth/reset-password",
         ResetPage { email: q.email, token, min_password_length: cx.cfg.accounts.min_password_length },
     )
 }
 
-/// `POST /reset-password`: set the password, drop "remember me" everywhere, log in here,
+/// `POST /reset-password`: set the password, drop "remember me" everywhere, sign in here,
 /// and (if asked) end every other session.
-pub async fn reset(cx: Cx<App>, auth: Auth<User>, ip: ClientIp, input: Valid<Json<ResetPassword>>) -> Result<Redirect> {
+pub async fn reset(cx: Intf, auth: Auth<AuthUser>, ip: ClientIp, input: Valid<ResetPassword>) -> Result<Redirect> {
     cx.cfg.accounts.check_password(&input.password).map_err(|m| invalid("password", m))?;
     let users = users(&cx);
-    let user = match auth::reset_password(&users, input.email.trim(), &input.token, &input.password).await {
+    let hash = laravel::hash::make(input.password.as_str()).await?;
+    let user = match users.reset_password(input.email.trim(), &input.token, hash.as_str()).await {
         Ok(user) => user,
         Err(ResetError::InvalidToken | ResetError::UnknownUser) => {
             return Err(invalid("password", "This reset link is invalid or has expired. Ask for a new one."));
         }
         Err(e) => return Err(server_error(e)),
     };
-    users.set_remember_token(user.id, None).await.map_err(server_error)?;
+    users.forget_remember_token(user.id).await.map_err(server_error)?;
     users.password_changed(user.id, Timestamp::now().secs()).await.map_err(server_error)?;
     crate::activity::account(&cx, user.id, Some(ip), domain::activity::Activity::PasswordChanged).await;
-    auth.login(&user);
+    // The new hash and token: sessions and remember cookies made before don't match them.
+    let user = users.by_id(user.id).await.map_err(server_error)?.ok_or_else(super::not_found)?;
+    crate::guard::login(&auth, &AuthUser::from(user.clone()), false).await?;
     if input.sign_out_others {
-        auth.revoke_other_sessions(&users.sessions()).await.map_err(server_error)?;
+        crate::sessions::end_others(&cx.pool, user.id, None).await.map_err(server_error)?;
     }
-    Ok(Redirect::to("/"))
+    Ok(to("/"))
 }
 
 /// Mail a verification link for `email` (the address being verified).
@@ -233,52 +232,49 @@ pub struct VerifyPage {
 }
 
 /// `GET /verify-email`: "check your inbox". Verified users move on.
-pub async fn verify_notice(
-    cx: Cx<App>,
-    user: Authed<User>,
-    session: Session,
-) -> Result<std::result::Result<inertia::Page<VerifyPage>, Redirect>> {
+pub async fn verify_notice(cx: Intf, Authenticated(user): Authenticated<AuthUser>, session: Session) -> Result<Response> {
     if user.email_verified_at.is_some() {
-        return Ok(Err(Redirect::to("/")));
+        return Ok(to("/").into_response());
     }
-    let last = auth::Verifications::last_verification_at(&users(&cx), user.id).await.map_err(server_error)?;
-    let every = i64::try_from(auth::VERIFY_THROTTLE.as_secs()).unwrap_or(60);
+    let last = users(&cx).last_verification_at(user.id).await.map_err(server_error)?;
+    let every = i64::try_from(VERIFY_THROTTLE.as_secs()).unwrap_or(60);
     let resend_in = last.map_or(0, |at| (at + every - Timestamp::now().secs()).max(0));
-    Ok(Ok(inertia::render(
+    Ok(inertia::render(
         "auth/verify-email",
         VerifyPage {
             email: user.email.clone(),
             resend_in_seconds: u64::try_from(resend_in).unwrap_or(0),
             poll_seconds: POLL_SECONDS,
-            status: session.get(STATUS).ok().flatten(),
+            status: session.get(STATUS),
         },
-    )))
+    )
+    .into_response())
 }
 
 /// `POST /email/verification-notification`: a new link, at most one a minute.
-pub async fn verify_resend(cx: Cx<App>, user: Authed<User>, session: Session) -> Result<Redirect> {
-    let token = auth::verification_token(&users(&cx), &user, None).await.map_err(verify_failed)?;
+pub async fn verify_resend(cx: Intf, Authenticated(user): Authenticated<AuthUser>, session: Session) -> Result<Redirect> {
+    let token = users(&cx).verification_token(&user, None).await.map_err(verify_failed)?;
     send_verification_link(&cx, &user.email, &token).await;
     flash(&session, "A new link is on its way.");
-    Ok(Redirect::to_route("verification.notice"))
+    Ok(to("/verify-email"))
 }
 
 /// `GET /verify-email/{token}`: the link from the mail. Works in any browser.
-pub async fn verify(cx: Cx<App>, auth: Auth<User>, session: Session, Path(token): Path<String>) -> Result<Redirect> {
-    let message = match auth.verify_email(&users(&cx), &token).await {
+pub async fn verify(cx: Intf, auth: Auth<AuthUser>, session: Session, Params(token): Params<String>) -> Result<Redirect> {
+    let message = match users(&cx).verify_email(&token).await {
         Ok(_) => "Your email address is verified.",
         Err(VerifyError::InvalidToken) => "This link is invalid or has expired. Ask for a new one.",
         Err(VerifyError::EmailTaken) => "That address now belongs to another account.",
         Err(e) => return Err(verify_failed(e)),
     };
     flash(&session, message);
-    Ok(match auth.user() {
-        Some(_) => Redirect::to("/"),
-        None => Redirect::to_route("login"),
+    Ok(match auth.user().await? {
+        Some(_) => to("/"),
+        None => to("/login"),
     })
 }
 
-pub(crate) fn verify_failed(e: VerifyError) -> Response<Body> {
+pub(crate) fn verify_failed(e: VerifyError) -> laravel::Error {
     match e {
         VerifyError::AlreadyVerified => invalid("email", "Your email address is already verified."),
         VerifyError::Throttled(wait) => {
@@ -291,9 +287,7 @@ pub(crate) fn verify_failed(e: VerifyError) -> Response<Body> {
 }
 
 pub(crate) fn flash(session: &Session, message: &str) {
-    if let Err(e) = session.flash(STATUS, message) {
-        tracing::error!(error = %e, "flash");
-    }
+    session.flash(STATUS, message);
 }
 
 #[cfg(test)]

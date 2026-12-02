@@ -70,20 +70,27 @@ impl UserStore {
         name: &str,
         scopes: &[Scope],
         ttl: Option<Duration>,
-    ) -> Result<String, auth::Error> {
+    ) -> Result<String, sqlx::Error> {
+        let secret = format!("intf_{}", crate::users::random_token());
+        let expires_at = ttl.map(|ttl| {
+            domain::time::Timestamp::now().secs().saturating_add(i64::try_from(ttl.as_secs()).unwrap_or(i64::MAX))
+        });
         store::run!(&self.pool, |p| {
-            let secret = format!("intf_{}", auth::issue_token(self, user, name, ttl).await?);
-            // `issue_token` stored the hash of its token; ours carries a prefix, so store the
-            // hash of what the person will actually send, and the scopes.
-            let issued = secret.trim_start_matches("intf_");
-            sqlx::query("UPDATE api_tokens SET token_hash = $1, scopes = $2 WHERE token_hash = $3")
-                .bind(auth::hash_token(&secret))
-                .bind(Json(scopes))
-                .bind(auth::hash_token(issued))
-                .execute(p)
-                .await?;
-            Ok(secret)
-        })
+            sqlx::query(
+                "INSERT INTO api_tokens (uuid, user_id, name, token_hash, scopes, expires_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6)",
+            )
+            .bind(Uuid::<ApiToken>::new())
+            .bind(user.id)
+            .bind(name)
+            .bind(crate::users::hash_token(&secret))
+            .bind(Json(scopes))
+            .bind(expires_at)
+            .execute(p)
+            .await
+            .map(drop)
+        })?;
+        Ok(secret)
     }
 
     /// Revoke one of the user's tokens. `false` if it isn't theirs.
@@ -95,44 +102,6 @@ impl UserStore {
                 .execute(p)
                 .await?;
             Ok(done.rows_affected() > 0)
-        })
-    }
-}
-
-/// What `auth` needs to issue tokens (and, once the API exists, to check them).
-impl auth::Tokens for UserStore {
-    async fn by_token_hash(&self, hash: &str) -> Result<Option<auth::TokenOwner<User>>, auth::Error> {
-        store::run!(&self.pool, |p| {
-            let row: Option<(i64, Option<i64>)> =
-                sqlx::query_as("SELECT user_id, expires_at FROM api_tokens WHERE token_hash = $1")
-                    .bind(hash)
-                    .fetch_optional(p)
-                    .await?;
-            let Some((id, expires_at)) = row else { return Ok(None) };
-            Ok(auth::Provider::find(self, id).await?.map(|user| (user, expires_at)))
-        })
-    }
-
-    async fn store_token(&self, id: i64, token: auth::NewToken) -> Result<(), auth::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query(
-                "INSERT INTO api_tokens (uuid, user_id, name, token_hash, expires_at) VALUES ($1, $2, $3, $4, $5)",
-            )
-            .bind(Uuid::<ApiToken>::new())
-            .bind(id)
-            .bind(token.name)
-            .bind(token.hash)
-            .bind(token.expires_at)
-            .execute(p)
-            .await?;
-            Ok(())
-        })
-    }
-
-    async fn delete_token(&self, hash: &str) -> Result<(), auth::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query("DELETE FROM api_tokens WHERE token_hash = $1").bind(hash).execute(p).await?;
-            Ok(())
         })
     }
 }

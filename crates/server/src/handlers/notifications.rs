@@ -1,5 +1,14 @@
 //! The bell: a person's notifications, the full list, and marking them read.
 
+use laravel::{
+    auth::{Auth, Authenticated},
+    axum::{Json, extract::Query},
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use std::sync::Arc;
 
 use domain::{
@@ -8,16 +17,12 @@ use domain::{
     store::NotificationStore,
     time::{Rfc3339, Timestamp},
 };
-use route::{
-    Body, Cx, FromRequestParts, Json, Query, Redirect,
-    http::{Response, header, request::Parts},
-};
 use serde::{Deserialize, Serialize};
 
 use super::server_error;
 use crate::{state::App, users::User};
 
-type Result<T> = std::result::Result<T, Response<Body>>;
+use super::Result;
 
 /// Notifications per page.
 const PAGE: i64 = 30;
@@ -72,10 +77,10 @@ pub struct PageQuery {
 
 /// `GET /notifications`.
 pub async fn index(
-    cx: Cx<App>,
-    auth::Authed(user): auth::Authed<User>,
+    cx: crate::edge::Intf,
+    Authenticated(user): Authenticated<crate::guard::AuthUser>,
     Query(q): Query<PageQuery>,
-) -> Result<inertia::Page<NotificationsPage>> {
+) -> Result<inertia::Page> {
     let mut items = cx.store.notifications(UserId(user.id), q.before, PAGE + 1).await.map_err(server_error)?;
     let has_older = items.len() > usize::try_from(PAGE).unwrap_or(usize::MAX);
     items.truncate(usize::try_from(PAGE).unwrap_or(usize::MAX));
@@ -88,12 +93,15 @@ pub async fn index(
 /// The page the request came from (same origin only), to go back to.
 pub struct Back(String);
 
-impl FromRequestParts<App> for Back {
-    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self> {
+impl<S: Send + Sync> laravel::axum::extract::FromRequestParts<S> for Back {
+    type Rejection = laravel::Error;
+
+    async fn from_request_parts(parts: &mut laravel::axum::http::request::Parts, _: &S) -> Result<Self> {
+        let app = crate::framework::state().await.ok_or_else(|| laravel::abort(503))?;
         let origin = app.cfg.app.url.trim_end_matches('/');
         let back = parts
             .headers
-            .get(header::REFERER)
+            .get(laravel::axum::http::header::REFERER)
             .and_then(|v| v.to_str().ok())
             .and_then(|r| r.strip_prefix(origin))
             .filter(|p| p.starts_with('/') && !p.starts_with("//"))
@@ -111,11 +119,11 @@ pub struct ReadForm {
 
 /// `POST /notifications/read`. Back to where it was clicked.
 pub async fn read(
-    cx: Cx<App>,
-    auth::Authed(user): auth::Authed<User>,
+    cx: crate::edge::Intf,
+    Authenticated(user): Authenticated<crate::guard::AuthUser>,
     Back(back): Back,
     Json(form): Json<ReadForm>,
 ) -> Result<Redirect> {
     cx.store.mark_read(UserId(user.id), form.uuid, Timestamp::now()).await.map_err(server_error)?;
-    Ok(Redirect::to(back))
+    Ok(super::to(back))
 }

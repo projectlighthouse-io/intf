@@ -2,6 +2,15 @@
 //! them) and its lines, filtered by source, level, time and words. A live tail is the page
 //! asking again for `logs` every few seconds.
 
+use laravel::{
+    auth::{Auth, Authenticated},
+    axum::{Json, extract::Query},
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use domain::{
     ids::LogSourceUuid,
     logs::{LogLevel, LogQuery, LogSourceKind},
@@ -9,13 +18,12 @@ use domain::{
     store::{LogStore, StoreError},
     time::{Rfc3339, Timestamp},
 };
-use route::{Body, Cx, IntoResponse, Json, Path, Redirect, http::Response, http::StatusCode};
 use serde::{Deserialize, Serialize};
 
 use super::{invalid, server_error};
 use crate::{access::MachineAccess, state::App};
 
-type Result<T> = std::result::Result<T, Response<Body>>;
+use super::Result;
 
 /// Lines shown at once.
 const SHOWN: i64 = 200;
@@ -156,7 +164,7 @@ fn here(access: &MachineAccess) -> String {
 }
 
 fn manages(access: &MachineAccess) -> Result<()> {
-    if access.pool.role.manages_pools() { Ok(()) } else { Err(StatusCode::FORBIDDEN.into_response()) }
+    if access.pool.role.manages_pools() { Ok(()) } else { Err(super::forbidden()) }
 }
 
 /// Tell the machine's agent its new list of sources.
@@ -168,7 +176,7 @@ async fn push(app: &App, machine: &Machine) {
 /// `POST /pools/{pool}/machines/{machine}/log-sources`. Owners and admins. The agent
 /// checks a file path against its own allowed directories too; this only refuses what
 /// can't be a unit or a path.
-pub async fn store(cx: Cx<App>, access: MachineAccess, Json(input): Json<NewSource>) -> Result<Redirect> {
+pub async fn store(cx: crate::edge::Intf, access: MachineAccess, Json(input): Json<NewSource>) -> Result<Redirect> {
     manages(&access)?;
     let target = input.target.trim();
     let ok = match input.kind {
@@ -191,7 +199,7 @@ pub async fn store(cx: Cx<App>, access: MachineAccess, Json(input): Json<NewSour
         Err(e) => return Err(server_error(e)),
     }
     push(&cx, m).await;
-    Ok(Redirect::to(here(&access)))
+    Ok(super::to(here(&access)))
 }
 
 /// `{source}` in the path.
@@ -202,16 +210,16 @@ pub struct SourcePath {
 
 /// `DELETE …/log-sources/{source}`. Owners and admins. Its lines go too.
 pub async fn destroy(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     access: MachineAccess,
-    Path(SourcePath { source }): Path<SourcePath>,
+    Params(SourcePath { source }): Params<SourcePath>,
 ) -> Result<Redirect> {
     manages(&access)?;
     let m = &access.machine;
     let sources = cx.store.log_sources(m.id).await.map_err(server_error)?;
-    let s = sources.iter().find(|s| s.uuid == source).ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
+    let s = sources.iter().find(|s| s.uuid == source).ok_or_else(|| super::not_found())?;
     cx.store.delete_log_source(s.id).await.map_err(server_error)?;
     tracing::info!(source = %s.uuid, "log source removed");
     push(&cx, m).await;
-    Ok(Redirect::to(here(&access)))
+    Ok(super::to(here(&access)))
 }

@@ -1,4 +1,4 @@
-//! Request bodies, checked by `validate` before a handler runs.
+//! Request bodies, checked by `laravel::validation` before a handler runs.
 
 pub mod access;
 pub mod accounts;

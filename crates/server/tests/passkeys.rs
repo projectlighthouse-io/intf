@@ -4,7 +4,7 @@
 mod common;
 
 use common::{PASSWORD, TestApp};
-use route::http::StatusCode;
+use laravel::axum::http::StatusCode;
 use serde_json::json;
 
 /// A well-formed `PublicKeyCredential` JSON for a credential nobody registered.
@@ -74,7 +74,7 @@ mod ceremonies {
     #![allow(clippy::useless_conversion)]
 
     use super::common::{PASSWORD, TestApp};
-    use route::http::StatusCode;
+    use laravel::axum::http::StatusCode;
     use serde_json::{Value, json};
     use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
     use webauthn_rs_proto::{AllowCredentials, CreationChallengeResponse, RequestChallengeResponse};
@@ -225,7 +225,7 @@ mod ceremonies {
         let res = t.post("/two-factor/passkey", json!({ "credential": credential.clone(), "trust": true })).await;
         assert!(res.status.is_redirection(), "{} {}", res.status, res.text());
         assert!(t.cookie("two_factor_trusted").is_some(), "trusted");
-        assert!(t.cookie("remember").is_some(), "remember kept from the password step");
+        assert!(t.cookie("remember_web").is_some(), "remember kept from the password step");
         assert_eq!(t.visit("/account").await.json()["component"], "account/show");
         let replay = t.post("/two-factor/passkey", json!({ "credential": credential.clone() })).await;
         assert_eq!(replay.location(), Some("/"), "signed in: guest-only routes send home");

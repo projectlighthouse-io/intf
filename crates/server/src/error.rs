@@ -3,9 +3,9 @@
 
 use std::time::Duration;
 
-use route::{
-    Body, IntoResponse,
-    http::{HeaderValue, Response, StatusCode, header},
+use laravel::{
+    axum::http::{HeaderValue, StatusCode, header},
+    http::{IntoResponse, Response},
 };
 
 /// Anything that can fail in a handler, command or at startup.
@@ -35,14 +35,11 @@ pub enum AppError {
         /// When the client may try again.
         retry_after: Duration,
     },
-    /// The route table is invalid. Startup only.
-    #[error("routes: {0}")]
-    Routes(#[from] route::BuildError),
 }
 
 impl IntoResponse for AppError {
     /// The details go to the log, never to the client.
-    fn into_response(self) -> Response<Body> {
+    fn into_response(self) -> Response {
         if let Self::TooManyRequests { retry_after } = self {
             let mut res = (StatusCode::TOO_MANY_REQUESTS, "too many requests").into_response();
             res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(retry_after_secs(retry_after)));
@@ -56,4 +53,16 @@ impl IntoResponse for AppError {
 /// Whole seconds, rounded up: rounding down would invite a retry that is still too early.
 fn retry_after_secs(d: Duration) -> u64 {
     d.as_secs() + u64::from(d.subsec_nanos() > 0)
+}
+
+impl AppError {
+    /// As a Laravel error, for handlers: `429` with `Retry-After` for a rate limit, else a
+    /// logged `500` (the error page).
+    pub fn into_laravel(self) -> laravel::Error {
+        if let Self::TooManyRequests { retry_after } = self {
+            return laravel::abort(429).with_header(header::RETRY_AFTER, retry_after_secs(retry_after).to_string());
+        }
+        tracing::error!(error = %self, "request failed");
+        laravel::abort(500)
+    }
 }

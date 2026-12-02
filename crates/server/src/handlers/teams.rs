@@ -1,30 +1,18 @@
-//! Creating, picking and switching teams. Pages built in floor 6.
+//! Creating, picking and switching teams, on [`identity::teams`]. Pages built in floor 6.
 
-use auth::Authed;
-use route::{Body, Cx, Json, Redirect, http::Response};
-use serde::Serialize;
-use session::Session;
-use teams::{CurrentTeam, Membership, Team, Uuid};
-use validate::Valid;
-
-use crate::{
-    access::{self, TeamRole, failed},
-    client_ip::ClientIp,
-    requests::teams::NewTeam,
-    state::App,
-    users::User,
+use identity::teams::TeamItem;
+use laravel::{
+    auth::Authenticated,
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
 };
+use serde::Serialize;
 
-type Result<T> = std::result::Result<T, Response<Body>>;
-
-/// A team in the picker.
-#[derive(Serialize)]
-pub struct TeamItem {
-    uuid: Uuid<Team>,
-    name: String,
-    role: TeamRole,
-    current: bool,
-}
+use super::{Result, to};
+use crate::{access::failed, client_ip::ClientIp, edge::Intf, guard::AuthUser, requests::teams::StoreTeam, web::WebSession};
 
 /// Props for `teams/select`.
 #[derive(Serialize)]
@@ -32,25 +20,14 @@ pub struct SelectPage {
     teams: Vec<TeamItem>,
 }
 
-/// `GET /teams/select`: where `require_current_team` sends someone without a pick.
+/// `GET /teams/select`: where a page that needs a team sends someone without a pick.
 /// No teams yet: create one.
-pub async fn select_page(
-    cx: Cx<App>,
-    user: Authed<User>,
-    current: CurrentTeam<TeamRole>,
-) -> Result<std::result::Result<inertia::Page<SelectPage>, Redirect>> {
-    let current = current.as_ref().map(|m| m.team.id);
-    let teams: Vec<TeamItem> = access::teams(&cx.pool)
-        .teams_of(user.id)
-        .await
-        .map_err(failed)?
-        .into_iter()
-        .map(|m| TeamItem { current: current == Some(m.team.id), uuid: m.team.uuid, name: m.team.name, role: m.role })
-        .collect();
+pub async fn select_page(cx: Intf, Authenticated(user): Authenticated<AuthUser>, session: Session) -> Result<Response> {
+    let teams = identity::teams::picker(&cx.pool, &WebSession(session), user.id).await.map_err(|e| failed(&e))?;
     if teams.is_empty() {
-        return Ok(Err(Redirect::to_route("teams.create")));
+        return Ok(to(identity::teams::CREATE_PATH).into_response());
     }
-    Ok(Ok(inertia::render("teams/select", SelectPage { teams })))
+    Ok(inertia::render("teams/select", SelectPage { teams }).into_response())
 }
 
 /// Props for `teams/create`.
@@ -58,31 +35,36 @@ pub async fn select_page(
 pub struct CreatePage {}
 
 /// `GET /teams/create`.
-pub async fn create_page(_: Authed<User>) -> inertia::Page<CreatePage> {
+pub async fn create_page(_: Authenticated<AuthUser>) -> inertia::Page {
     inertia::render("teams/create", CreatePage {})
 }
 
 /// `POST /teams`: the creator owns it and it becomes their current team; back to the
 /// page that needed a team, if any.
 pub async fn store(
-    cx: Cx<App>,
+    cx: Intf,
     ip: ClientIp,
-    user: Authed<User>,
-    mut current: CurrentTeam<TeamRole>,
+    Authenticated(user): Authenticated<AuthUser>,
     session: Session,
-    input: Valid<Json<NewTeam>>,
+    input: Valid<StoreTeam>,
 ) -> Result<Redirect> {
-    let t = access::teams(&cx.pool);
-    let team = t.create_team(user.id, None, input.name.trim()).await.map_err(failed)?;
+    let team = identity::teams::create_team(&cx.pool, user.id, input.name.trim()).await.map_err(|e| failed(&e))?;
     crate::activity::record(&cx, team.id, user.id, Some(ip), domain::activity::Activity::TeamCreated).await;
-    if let Some(m) = t.team_access(team.id, user.id).await.map_err(failed)? {
-        current.set(&m).await.map_err(failed)?;
-    }
-    Ok(Redirect::to(teams::intended(&session, "/")))
+    let web = WebSession(session);
+    identity::teams::switch(&cx.pool, &web, user.id, team.uuid).await.map_err(|e| failed(&e))?;
+    Ok(to(identity::teams::intended(&web, "/")))
 }
 
 /// `POST /teams/{team}/switch`: make it the current team. 404 unless a member.
-pub async fn switch(m: Membership<TeamRole>, mut current: CurrentTeam<TeamRole>, session: Session) -> Result<Redirect> {
-    current.set(&m).await.map_err(failed)?;
-    Ok(Redirect::to(teams::intended(&session, "/")))
+pub async fn switch(
+    cx: Intf,
+    Authenticated(user): Authenticated<AuthUser>,
+    session: Session,
+    Params(team): Params<uuid::Uuid>,
+) -> Result<Redirect> {
+    let web = WebSession(session);
+    match identity::teams::switch(&cx.pool, &web, user.id, team).await.map_err(|e| failed(&e))? {
+        Some(_) => Ok(to(identity::teams::intended(&web, "/"))),
+        None => Err(super::not_found()),
+    }
 }

@@ -1,5 +1,14 @@
 //! Join tokens: the secret an agent uses to join a pool. Shown once, stored hashed.
 
+use laravel::{
+    auth::{Auth, Authenticated},
+    axum::{Json, extract::Query},
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use std::time::Duration;
 
 use domain::{
@@ -10,10 +19,7 @@ use domain::{
     time::{Rfc3339, Timestamp},
     types::{Label, Slug},
 };
-use route::{Body, Cx, IntoResponse, Json, Path, Redirect, http::Response, http::StatusCode};
 use serde::{Deserialize, Serialize};
-use session::Session;
-use validate::Valid;
 
 use super::{invalid, pools::PoolSummary, server_error};
 use crate::{
@@ -24,10 +30,10 @@ use crate::{
     state::App,
 };
 
-type Result<T> = std::result::Result<T, Response<Body>>;
+use super::Result;
 
 /// Flash key for the token just made: its secret is shown on the next page only.
-const CREATED: &str = "join_token.created";
+const CREATED: &str = "join_token_created";
 
 /// Most machines one reusable token may join.
 const MAX_USES: i64 = 1000;
@@ -102,7 +108,7 @@ pub struct TokensPage {
 }
 
 /// `GET /pools/{pool}/settings/tokens`.
-pub async fn index(cx: Cx<App>, access: PoolAccess, session: Session) -> Result<inertia::Page<TokensPage>> {
+pub async fn index(cx: crate::edge::Intf, access: PoolAccess, session: Session) -> Result<inertia::Page> {
     let pool = &access.pool;
     let machines = cx.store.machines(pool.id).await.map_err(server_error)?;
     let used = cx.store.token_machines(pool.id).await.map_err(server_error)?;
@@ -132,17 +138,17 @@ pub async fn index(cx: Cx<App>, access: PoolAccess, session: Session) -> Result<
             }
         })
         .collect();
-    let created = session.get(CREATED).ok().flatten();
+    let created = session.get(CREATED);
     Ok(inertia::render("pools/tokens", TokensPage { pool: super::pools::summary(pool, &machines), tokens, created }))
 }
 
 /// `POST /pools/{pool}/tokens`. Owners and admins.
 pub async fn store(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
     access: ManagePool,
     session: Session,
-    input: Valid<Json<NewJoinToken>>,
+    input: Valid<NewJoinToken>,
 ) -> Result<Redirect> {
     let pool = &access.pool;
     let max_uses: i64 = input
@@ -174,11 +180,9 @@ pub async fn store(
     };
     let token = cx.store.create_join_token(new, now).await.map_err(server_error)?;
     let created = CreatedToken { name: token.name.clone(), secret: secret.secret };
-    if let Err(e) = session.flash(CREATED, &created) {
-        tracing::error!(error = %e, "flashing the new join token");
-    }
+    session.flash(CREATED, &created);
     crate::activity::pool(&cx, pool, access.user.id, Some(ip), Activity::JoinTokenCreated { token: token.uuid }).await;
-    Ok(Redirect::to(format!("/pools/{}/settings/tokens", pool.uuid)))
+    Ok(super::to(format!("/pools/{}/settings/tokens", pool.uuid)))
 }
 
 /// `{token}` in the path.
@@ -189,17 +193,17 @@ pub struct TokenPath {
 
 /// `DELETE /pools/{pool}/tokens/{token}`. Owners and admins.
 pub async fn destroy(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
     access: ManagePool,
-    Path(TokenPath { token }): Path<TokenPath>,
+    Params(TokenPath { token }): Params<TokenPath>,
 ) -> Result<Redirect> {
     let pool = &access.pool;
     match cx.store.revoke_join_token(pool.id, token, Timestamp::now()).await {
         Ok(()) => {}
-        Err(StoreError::NotFound) => return Err(StatusCode::NOT_FOUND.into_response()),
+        Err(StoreError::NotFound) => return Err(super::not_found()),
         Err(e) => return Err(server_error(e)),
     }
     crate::activity::pool(&cx, pool, access.user.id, Some(ip), Activity::JoinTokenRevoked { token }).await;
-    Ok(Redirect::to(format!("/pools/{}/settings/tokens", pool.uuid)))
+    Ok(super::to(format!("/pools/{}/settings/tokens", pool.uuid)))
 }

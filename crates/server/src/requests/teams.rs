@@ -1,7 +1,4 @@
-//! Team forms.
-//!
-//! [`NewTeam`] is the toolkit `validate` form the current handler takes; [`StoreTeam`] is the
-//! same form on `laravel::validation`, the worked example for moving the rest:
+//! Team forms, on `laravel::validation`:
 //!
 //! - Derive `laravel::validation::Validate` and say who may submit it (`#[validate(authenticated)]`
 //!   for signed-in forms, `anyone` for the sign-in pages): `ValidatesRequest` needs it.
@@ -14,17 +11,8 @@
 //!   redirect back, the page's `errors.name` holding the first message.
 
 use serde::Deserialize;
-use validate::Validate;
 
 /// `POST /teams`.
-#[derive(Deserialize, Validate)]
-pub struct NewTeam {
-    /// e.g. "Sam's lab".
-    #[validate(required, max = 80)]
-    pub name: String,
-}
-
-/// `POST /teams`, on `laravel::validation`.
 #[derive(Debug, Deserialize, laravel::validation::Validate)]
 #[validate(authenticated)]
 pub struct StoreTeam {

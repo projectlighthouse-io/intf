@@ -1,6 +1,15 @@
 //! Adding a machine: a one-time install command, live join progress, and the joined or
 //! failed page afterwards.
 
+use laravel::{
+    auth::{Auth, Authenticated},
+    axum::{Json, extract::Query},
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use std::time::Duration;
 
 use domain::{
@@ -11,10 +20,7 @@ use domain::{
     time::{Rfc3339, Timestamp},
     types::{Label, Slug},
 };
-use route::{Body, Cx, IntoResponse, Json, Path, Query, Redirect, http::Response, http::StatusCode};
 use serde::{Deserialize, Serialize};
-use session::Session;
-use validate::{Valid, Validate};
 
 use super::{invalid, server_error};
 use crate::{
@@ -23,7 +29,7 @@ use crate::{
     state::App,
 };
 
-type Result<T> = std::result::Result<T, Response<Body>>;
+use super::Result;
 
 /// How long the install command works.
 const TOKEN_TTL: Duration = Duration::from_secs(15 * 60);
@@ -44,7 +50,7 @@ struct Draft {
 }
 
 fn draft_key(pool: &domain::pools::Pool) -> String {
-    format!("add_machine.{}", pool.uuid)
+    format!("add_machine:{}", pool.uuid)
 }
 
 /// The pool, for the header.
@@ -271,15 +277,15 @@ pub struct CreateQuery {
 /// The page keeps its command while the token still works or has a join to show (the
 /// page polls while the machine joins); `?fresh=1` or an unused, expired token gets a new one.
 pub async fn create(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     access: ManagePool,
     session: Session,
     Query(q): Query<CreateQuery>,
-) -> Result<inertia::Page<CreatePage>> {
+) -> Result<inertia::Page> {
     let pool = &access.pool;
     let now = Timestamp::now();
     let key = draft_key(pool);
-    let kept: Option<Draft> = session.get(&key).ok().flatten();
+    let kept: Option<Draft> = session.get(&key);
     let reusable = match (&kept, q.fresh.is_some()) {
         (Some(d), false) if !d.done => match cx.store.find_join_token_by_uuid(d.token).await.map_err(server_error)? {
             Some(t) if t.pool_id == pool.id => {
@@ -316,9 +322,7 @@ pub async fn create(
                 labels: old.map(|d| d.labels).unwrap_or_default(),
                 done: false,
             };
-            if let Err(e) = session.insert(&key, &draft) {
-                tracing::error!(error = %e, "keeping the add-machine draft");
-            }
+            session.put(&key, &draft);
             (draft, token)
         }
     };
@@ -346,31 +350,33 @@ pub async fn create(
 }
 
 /// `PATCH /pools/{pool}/join-tokens/current`.
-#[derive(Deserialize, Validate)]
+#[derive(Debug, Deserialize, laravel::validation::Validate)]
+#[validate(authenticated)]
 pub struct DraftForm {
-    /// What it is.
-    pub kind: MachineKind,
+    /// What it is: a `MachineKind` as text.
+    pub kind: String,
     /// Its name.
-    #[validate(max = 63)]
+    #[validate(max_length(63).message("Must be at most 63 characters."))]
+    #[serde(default)]
     pub name: String,
     /// Labels for it.
     #[serde(default)]
-    #[validate(max = 20)]
+    #[validate(max_items(20).message("Must have at most 20 items."))]
     pub labels: Vec<String>,
 }
 
 /// `PATCH /pools/{pool}/join-tokens/current`: the page's choices, so the join gets the
 /// labels (the name and kind go in the command).
 pub async fn update_draft(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     access: ManagePool,
     session: Session,
-    input: Valid<Json<DraftForm>>,
+    input: Valid<DraftForm>,
 ) -> Result<Redirect> {
     let pool = &access.pool;
     let key = draft_key(pool);
-    let Some(mut draft) = session.get::<Draft>(&key).ok().flatten() else {
-        return Err(StatusCode::NOT_FOUND.into_response());
+    let Some(mut draft) = session.get::<Draft>(&key) else {
+        return Err(super::not_found());
     };
     let labels = input
         .labels
@@ -382,10 +388,10 @@ pub async fn update_draft(
         cx.store.set_token_labels(t.id, &labels).await.map_err(server_error)?;
     }
     draft.name = input.name.trim().to_owned();
-    draft.kind = input.kind;
+    draft.kind = serde_json::from_value(serde_json::Value::String(input.kind.clone())).map_err(|_| laravel::abort(400))?;
     draft.labels = labels;
-    session.insert(&key, &draft).map_err(server_error)?;
-    Ok(Redirect::to(format!("/pools/{}/machines/create", pool.uuid)))
+    session.put(&key, &draft);
+    Ok(super::to(format!("/pools/{}/machines/create", pool.uuid)))
 }
 
 /// `{attempt}` in the path.
@@ -396,13 +402,13 @@ pub struct AttemptPath {
 
 async fn own_attempt(cx: &App, pool: &domain::pools::Pool, uuid: JoinAttemptUuid) -> Result<JoinAttempt> {
     let attempt =
-        cx.store.attempt(uuid).await.map_err(server_error)?.ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
+        cx.store.attempt(uuid).await.map_err(server_error)?.ok_or_else(|| super::not_found())?;
     // The attempt's token must be this pool's.
     let tokens = cx.store.join_tokens(pool.id).await.map_err(server_error)?;
     if tokens.iter().any(|t| t.id == attempt.join_token_id) {
         Ok(attempt)
     } else {
-        Err(StatusCode::NOT_FOUND.into_response())
+        Err(super::not_found())
     }
 }
 
@@ -416,17 +422,17 @@ pub struct ResultPage {
 
 /// `GET /pools/{pool}/join-attempts/{attempt}`: joined, failed, or back to the live page.
 pub async fn show(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     access: PoolAccess,
     session: Session,
-    Path(AttemptPath { attempt }): Path<AttemptPath>,
-) -> Result<std::result::Result<inertia::Page<ResultPage>, Redirect>> {
+    Params(AttemptPath { attempt }): Params<AttemptPath>,
+) -> Result<std::result::Result<inertia::Page, Redirect>> {
     let pool = &access.pool;
     let a = own_attempt(&cx, pool, attempt).await?;
     let component = match a.status() {
         JoinAttemptStatus::Succeeded => "machines/joined",
         JoinAttemptStatus::Failed => "machines/join-failed",
-        JoinAttemptStatus::InProgress => return Ok(Err(Redirect::to(format!("/pools/{}/machines/create", pool.uuid)))),
+        JoinAttemptStatus::InProgress => return Ok(Err(super::to(format!("/pools/{}/machines/create", pool.uuid)))),
     };
     finish_draft(&cx, &session, pool, &a).await;
     let view = attempt_view(&cx, pool, &a, "machine", MachineKind::Linux).await;
@@ -444,36 +450,34 @@ pub async fn show(
 /// starts over: from scratch after a success, with the same name and labels after a failure.
 async fn finish_draft(cx: &App, session: &Session, pool: &domain::pools::Pool, a: &domain::join::JoinAttempt) {
     let key = draft_key(pool);
-    let Some(mut draft) = session.get::<Draft>(&key).ok().flatten() else { return };
+    let Some(mut draft) = session.get::<Draft>(&key) else { return };
     let token = cx.store.find_join_token_by_uuid(draft.token).await.ok().flatten();
     if token.is_none_or(|t| t.id != a.join_token_id) {
         return;
     }
     if a.status() == JoinAttemptStatus::Succeeded {
-        session.remove(&key);
+        session.forget(&key);
         return;
     }
     draft.done = true;
-    if let Err(e) = session.insert(&key, &draft) {
-        tracing::error!(error = %e, "finishing the add-machine draft");
-    }
+    session.put(&key, &draft);
 }
 
 /// `POST …/join-attempts/{attempt}/retry`: a new install command.
 pub async fn retry(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     access: ManagePool,
-    Path(AttemptPath { attempt }): Path<AttemptPath>,
+    Params(AttemptPath { attempt }): Params<AttemptPath>,
 ) -> Result<Redirect> {
     own_attempt(&cx, &access.pool, attempt).await?;
-    Ok(Redirect::to(format!("/pools/{}/machines/create?fresh=1", access.pool.uuid)))
+    Ok(super::to(format!("/pools/{}/machines/create?fresh=1", access.pool.uuid)))
 }
 
 /// `DELETE …/join-attempts/{attempt}`: give up on it; a machine it left behind is removed.
 pub async fn dismiss(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     access: ManagePool,
-    Path(AttemptPath { attempt }): Path<AttemptPath>,
+    Params(AttemptPath { attempt }): Params<AttemptPath>,
 ) -> Result<Redirect> {
     let a = own_attempt(&cx, &access.pool, attempt).await?;
     if let Some(id) = a.machine_id {
@@ -489,5 +493,5 @@ pub async fn dismiss(
             crate::agents::push_pool(&cx, access.pool.id).await;
         }
     }
-    Ok(Redirect::to(format!("/pools/{}", access.pool.uuid)))
+    Ok(super::to(format!("/pools/{}", access.pool.uuid)))
 }

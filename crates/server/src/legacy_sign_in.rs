@@ -32,6 +32,12 @@ pub const REMEMBER_COOKIE: &str = "remember";
 /// How long the toolkit's remember cookie lasted.
 const REMEMBER_FOR: Duration = Duration::from_secs(400 * 86_400);
 
+/// The `two_factor_trusted` cookie as the browser sent it, before `EncryptCookies` drops a
+/// value the toolkit signed (it isn't Laravel's encryption). Two-factor reads it when the
+/// decrypted cookie is missing; a value that is neither format passes nothing.
+#[derive(Clone, Debug)]
+pub struct LegacyTrust(pub String);
+
 /// What the toolkit's cookies said, for [`SignIn`].
 #[derive(Clone, Debug, Default)]
 struct Legacy {
@@ -67,6 +73,7 @@ impl Middleware for Capture {
         let mut legacy = Legacy::default();
         let mut had_remember = false;
         let mut kept = Vec::new();
+        let mut trust = None;
         for pair in request
             .headers()
             .get_all(header::COOKIE)
@@ -77,6 +84,9 @@ impl Middleware for Capture {
             .filter(|p| !p.is_empty())
         {
             let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            if name == identity::two_factor::TRUST_COOKIE && !value.contains('%') {
+                trust = Some(LegacyTrust(value.to_owned()));
+            }
             if name == REMEMBER_COOKIE {
                 had_remember = true;
                 legacy.remember = self.keys.remember(value, REMEMBER_FOR);
@@ -89,6 +99,9 @@ impl Middleware for Capture {
                 continue;
             }
             kept.push(pair.to_owned());
+        }
+        if let Some(trust) = trust {
+            request.extensions_mut().insert(trust);
         }
         if legacy.session.is_none() && !had_remember {
             return Ok(next.run(request).await);

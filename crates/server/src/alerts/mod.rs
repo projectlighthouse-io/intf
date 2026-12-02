@@ -54,7 +54,7 @@ pub async fn fire(app: &App, pool: &Pool, rule: &AlertRule, machine: &Machine, f
         };
         app.store.enqueue_delivery(new, now).await?;
     }
-    let members = match teams::Store::team_members(crate::access::teams(&app.pool).store(), pool.team_id.0).await {
+    let members = match identity::teams::team_members(&app.pool, pool.team_id.0).await {
         Ok(m) => m.into_iter().map(|m| UserId(m.user_id)).collect::<Vec<_>>(),
         Err(e) => {
             tracing::error!(error = %e, "team members for a notification");

@@ -1,31 +1,32 @@
 //! The account page and what hangs off it: profile, password, sudo mode, sessions.
 
-use auth::{Auth, Authed, ChangeError, RecentlyConfirmed};
 use domain::{
     activity::Activity,
     time::{Rfc3339, Timestamp},
 };
-use route::{Body, Cx, IntoResponse, Json, Path, Redirect, http::Response, http::StatusCode};
+use laravel::{
+    auth::{Auth, Authenticated},
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use serde::Serialize;
-use session::Session;
-use validate::Valid;
 
 use super::{
-    accounts::{flash, send_verification_link, verify_failed},
-    invalid, server_error,
+    Result,
+    accounts::{flash, send_verification_link, users, verify_failed},
+    invalid, server_error, to,
 };
 use crate::{
     client_ip::ClientIp,
+    current_team::MaybeTeam,
+    edge::Intf,
+    guard::AuthUser,
     requests::accounts::{ChangePassword, ConfirmPassword, UpdateProfile},
-    state::App,
-    users::{User, UserStore},
+    sudo::RecentlyConfirmed,
 };
-
-type Result<T> = std::result::Result<T, Response<Body>>;
-
-fn users(cx: &App) -> UserStore {
-    UserStore { pool: cx.pool.clone() }
-}
 
 /// Name and address.
 #[derive(Serialize)]
@@ -62,7 +63,7 @@ pub struct AccountSession {
 #[ts(export, export_to = "account.ts", rename = "Passkey")]
 pub struct PasskeyItem {
     #[ts(type = "string")]
-    uuid: db::Uuid<passkeys::Passkey>,
+    uuid: uuid::Uuid,
     name: String,
 }
 
@@ -104,11 +105,11 @@ pub struct AccountPage {
 
 /// `GET /account`.
 pub async fn show(
-    cx: Cx<App>,
-    user: Authed<User>,
-    current: teams::CurrentTeam<crate::access::TeamRole>,
+    cx: Intf,
+    Authenticated(user): Authenticated<AuthUser>,
+    MaybeTeam(current): MaybeTeam,
     session: Session,
-) -> Result<inertia::Page<AccountPage>> {
+) -> Result<inertia::Page> {
     // The settings tabs belong to a pool: the current team's first, if it has one.
     let pool = match current.as_ref() {
         Some(team) => domain::store::PoolStore::pools(&cx.store, domain::ids::TeamId(team.team.id))
@@ -119,9 +120,8 @@ pub async fn show(
             .map(|p| PoolLink { uuid: p.uuid, name: p.name }),
         None => None,
     };
-    let current = session.public_id();
-    let mut devices = session::Devices::devices(&users(&cx).sessions(), user.id).await.map_err(server_error)?;
-    devices.sort_by_key(|d| std::cmp::Reverse(d.last_seen_at));
+    let current = session.get::<String>(crate::session_store::PUBLIC_ID).and_then(|id| id.parse::<uuid::Uuid>().ok());
+    let devices = crate::sessions::list(&cx.pool, user.id).await.map_err(server_error)?;
     let sessions = devices
         .into_iter()
         .map(|d| AccountSession {
@@ -148,7 +148,7 @@ pub async fn show(
     let status = cx.two_factor.status(user.id).await.map_err(server_error)?;
     let passkeys = cx
         .passkeys
-        .passkeys(user.id)
+        .list(user.id)
         .await
         .map_err(server_error)?
         .into_iter()
@@ -168,8 +168,8 @@ pub async fn show(
             passkeys,
             sessions,
             api_tokens,
-            created_token: session.get(super::api_tokens::CREATED).ok().flatten(),
-            status: session.get(super::accounts::STATUS).ok().flatten(),
+            created_token: session.get(super::api_tokens::CREATED),
+            status: session.get(super::accounts::STATUS),
         },
     ))
 }
@@ -177,20 +177,20 @@ pub async fn show(
 /// `PATCH /account`. Needs sudo mode: an address change hands over the account. A new
 /// address gets a verification link and replaces the old one once opened.
 pub async fn update(
-    cx: Cx<App>,
-    user: RecentlyConfirmed<User>,
+    cx: Intf,
+    RecentlyConfirmed(user): RecentlyConfirmed,
     session: Session,
-    input: Valid<Json<UpdateProfile>>,
+    input: Valid<UpdateProfile>,
 ) -> Result<Redirect> {
     let users = users(&cx);
     users.set_name(user.id, input.name.trim()).await.map_err(server_error)?;
     let email = input.email.trim();
     if !email.eq_ignore_ascii_case(&user.email) {
-        let token = auth::verification_token(&users, &user, Some(email)).await.map_err(verify_failed)?;
+        let token = users.verification_token(&user, Some(email)).await.map_err(verify_failed)?;
         send_verification_link(&cx, email, &token).await;
         flash(&session, &format!("We sent a link to {email}. Your address changes once you open it."));
     }
-    Ok(Redirect::to_route("account"))
+    Ok(to("/account"))
 }
 
 /// Props for `account/password` (page built in floor 6).
@@ -202,7 +202,7 @@ pub struct PasswordPage {
 }
 
 /// `GET /account/password`.
-pub async fn password_page(cx: Cx<App>, user: Authed<User>) -> inertia::Page<PasswordPage> {
+pub async fn password_page(cx: Intf, Authenticated(user): Authenticated<AuthUser>) -> inertia::Page {
     inertia::render(
         "account/password",
         PasswordPage {
@@ -212,37 +212,39 @@ pub async fn password_page(cx: Cx<App>, user: Authed<User>) -> inertia::Page<Pas
     )
 }
 
-/// `POST /account/password`. The session gets a new id and "remember me" stops working
-/// everywhere; this browser stays signed in.
+/// `POST /account/password`. The session gets a new id, other sessions end and "remember me"
+/// stops working everywhere; this browser stays signed in.
 pub async fn change_password(
-    cx: Cx<App>,
+    cx: Intf,
     ip: ClientIp,
-    auth: Auth<User>,
+    Authenticated(user): Authenticated<AuthUser>,
+    auth: Auth<AuthUser>,
     session: Session,
-    input: Valid<Json<ChangePassword>>,
-) -> Result<Redirect> {
+    input: Valid<ChangePassword>,
+) -> Result<Response> {
     cx.cfg.accounts.check_password(&input.password).map_err(|m| invalid("password", m))?;
+    let Some(hash) = user.password_hash.clone() else {
+        return Err(invalid(
+            "current_password",
+            "This account has no password yet. Use “Forgot password” to set one.",
+        ));
+    };
+    if !matches!(crate::passwords::check(&input.current_password, &hash).await, crate::passwords::Check::Match { .. }) {
+        return Err(invalid("current_password", "That's not your current password."));
+    }
     let users = users(&cx);
-    match auth.change_password(&users, &input.current_password, &input.password).await {
-        Ok(()) => {}
-        Err(ChangeError::WrongPassword) => {
-            return Err(invalid("current_password", "That's not your current password."));
-        }
-        Err(ChangeError::NoPassword) => {
-            return Err(invalid(
-                "current_password",
-                "This account has no password yet. Use “Forgot password” to set one.",
-            ));
-        }
-        Err(ChangeError::NotLoggedIn) => return Err(StatusCode::UNAUTHORIZED.into_response()),
-        Err(ChangeError::Other(e)) => return Err(server_error(e)),
-    }
-    if let Some(user) = auth.user() {
-        users.password_changed(user.id, Timestamp::now().secs()).await.map_err(server_error)?;
-        crate::activity::account(&cx, user.id, Some(ip), Activity::PasswordChanged).await;
-    }
+    let new = laravel::hash::make(input.password.as_str()).await?;
+    users.store_password_hash(user.id, new.as_str()).await.map_err(server_error)?;
+    users.forget_remember_token(user.id).await.map_err(server_error)?;
+    users.password_changed(user.id, Timestamp::now().secs()).await.map_err(server_error)?;
+    let keep = session.get::<String>(crate::session_store::PUBLIC_ID).and_then(|id| id.parse().ok());
+    crate::sessions::end_others(&cx.pool, user.id, keep).await.map_err(server_error)?;
+    // A new session id, with the new password's fingerprint: this browser stays in.
+    let fresh = users.by_id(user.id).await.map_err(server_error)?.ok_or_else(super::not_found)?;
+    crate::guard::login(&auth, &AuthUser::from(fresh), false).await?;
+    crate::activity::account(&cx, user.id, Some(ip), Activity::PasswordChanged).await;
     flash(&session, "Password changed.");
-    Ok(Redirect::to_route("account"))
+    Ok(to("/account").into_response().without_cookie(crate::guard::REMEMBER_COOKIE))
 }
 
 /// Props for `auth/confirm-password` (page built in floor 6).
@@ -255,7 +257,7 @@ pub struct ConfirmPage {
 
 /// `GET /account/confirm-password`: sudo mode. Pages that change who controls the
 /// account send people here first, then back.
-pub async fn confirm_page(user: Authed<User>) -> inertia::Page<ConfirmPage> {
+pub async fn confirm_page(Authenticated(user): Authenticated<AuthUser>) -> inertia::Page {
     inertia::render(
         "auth/confirm-password",
         ConfirmPage { email: user.email.clone(), has_password: user.password_hash.is_some() },
@@ -263,35 +265,38 @@ pub async fn confirm_page(user: Authed<User>) -> inertia::Page<ConfirmPage> {
 }
 
 /// `POST /account/confirm-password`.
-pub async fn confirm(cx: Cx<App>, auth: Auth<User>, input: Valid<Json<ConfirmPassword>>) -> Result<Redirect> {
-    match auth.confirm_password(&users(&cx), &input.password).await {
-        Ok(()) => Ok(Redirect::to(auth.intended("/account"))),
-        Err(ChangeError::WrongPassword | ChangeError::NoPassword) => {
-            Err(invalid("password", "That's not your password."))
+pub async fn confirm(
+    Authenticated(user): Authenticated<AuthUser>,
+    session: Session,
+    input: Valid<ConfirmPassword>,
+) -> Result<Redirect> {
+    let ok = match &user.password_hash {
+        Some(hash) => {
+            matches!(crate::passwords::check(&input.password, hash).await, crate::passwords::Check::Match { .. })
         }
-        Err(ChangeError::NotLoggedIn) => Err(StatusCode::UNAUTHORIZED.into_response()),
-        Err(ChangeError::Other(e)) => Err(server_error(e)),
+        None => false,
+    };
+    if !ok {
+        return Err(invalid("password", "That's not your password."));
     }
+    crate::sudo::mark_confirmed(&session);
+    Ok(to(crate::sudo::intended(&session, "/account")))
 }
 
 /// `DELETE /account/sessions/{session}`: sign one browser out. Sudo mode, so a stolen
 /// session can't lock the owner out.
-pub async fn end_session(
-    cx: Cx<App>,
-    auth: Auth<User>,
-    _: RecentlyConfirmed<User>,
-    Path(id): Path<uuid::Uuid>,
-) -> Result<Redirect> {
-    match auth.revoke_session(&users(&cx).sessions(), id).await.map_err(server_error)? {
-        true => Ok(Redirect::to_route("account")),
-        false => Err(StatusCode::NOT_FOUND.into_response()),
+pub async fn end_session(cx: Intf, RecentlyConfirmed(user): RecentlyConfirmed, Params(id): Params<uuid::Uuid>) -> Result<Redirect> {
+    match crate::sessions::end(&cx.pool, user.id, id).await.map_err(server_error)? {
+        true => Ok(to("/account")),
+        false => Err(super::not_found()),
     }
 }
 
 /// `DELETE /account/sessions`: sign out everywhere else.
-pub async fn end_other_sessions(cx: Cx<App>, auth: Auth<User>, _: RecentlyConfirmed<User>) -> Result<Redirect> {
-    auth.revoke_other_sessions(&users(&cx).sessions()).await.map_err(server_error)?;
-    Ok(Redirect::to_route("account"))
+pub async fn end_other_sessions(cx: Intf, RecentlyConfirmed(user): RecentlyConfirmed, session: Session) -> Result<Redirect> {
+    let keep = session.get::<String>(crate::session_store::PUBLIC_ID).and_then(|id| id.parse().ok());
+    crate::sessions::end_others(&cx.pool, user.id, keep).await.map_err(server_error)?;
+    Ok(to("/account"))
 }
 
 /// "Firefox on macOS" from a user agent. Good enough to recognise your own browsers.

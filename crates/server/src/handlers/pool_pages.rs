@@ -1,5 +1,14 @@
 //! The pool's main pages: overview, network map and activity feed.
 
+use laravel::{
+    auth::{Auth, Authenticated},
+    axum::{Json, extract::Query},
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use std::collections::HashMap;
 
 use domain::{
@@ -12,13 +21,12 @@ use domain::{
     time::{Rfc3339, Timestamp},
     types::Label,
 };
-use route::{Body, Cx, Query, http::Response};
 use serde::{Deserialize, Serialize};
 
 use super::{pools::PoolSummary, server_error};
 use crate::{access::PoolAccess, state::App};
 
-type Result<T> = std::result::Result<T, Response<Body>>;
+use super::Result;
 
 /// Everything the overview and network pages read about a pool, loaded once.
 pub(crate) struct Snapshot {
@@ -220,7 +228,7 @@ pub struct ShowPage {
 }
 
 /// `GET /pools/{pool}`.
-pub async fn show(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<ShowPage>> {
+pub async fn show(cx: crate::edge::Intf, access: PoolAccess) -> Result<inertia::Page> {
     let s = Snapshot::load(&cx, &access.pool).await.map_err(server_error)?;
     let now = Timestamp::now();
     let hub = s.hub().map(|h| h.machine.id);
@@ -408,7 +416,7 @@ pub struct NetworkPage {
 }
 
 /// `GET /pools/{pool}/network`.
-pub async fn network(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<NetworkPage>> {
+pub async fn network(cx: crate::edge::Intf, access: PoolAccess) -> Result<inertia::Page> {
     let s = Snapshot::load(&cx, &access.pool).await.map_err(server_error)?;
     let now = Timestamp::now();
     let hub = s.hub().map(|h| h.machine.id);
@@ -610,25 +618,15 @@ pub struct EventView {
     body: EventBody,
 }
 
-/// Props for `pools/activity`.
-#[derive(Serialize)]
-pub struct ActivityPage {
-    pool: PoolSummary,
-    filter: ActivityFilter,
-    /// Merged into what the page has when "Load older" asks for more.
-    events: inertia::Merge<Vec<EventView>>,
-    has_older: bool,
-}
-
 /// Events per page.
 const PAGE: u32 = 25;
 
 /// `GET /pools/{pool}/activity`.
 pub async fn activity(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     access: PoolAccess,
     Query(q): Query<ActivityQuery>,
-) -> Result<inertia::Page<ActivityPage>> {
+) -> Result<inertia::Page> {
     let pool = &access.pool;
     let before = match q.before {
         Some(uuid) => cx.store.activity_event(uuid).await.map_err(server_error)?.map(|e| e.id),
@@ -645,10 +643,14 @@ pub async fn activity(
         }
     }
     let summary = super::pools::summary(pool, &machines);
-    Ok(inertia::render(
-        "pools/activity",
-        ActivityPage { pool: summary, filter, events: inertia::Merge::new(views), has_older },
-    ))
+    // Props for `pools/activity`: `events` merges into what the page has when "Load older"
+    // asks for more.
+    let mut props = inertia::Props::new();
+    props.insert("pool", summary);
+    props.insert("filter", filter);
+    props.insert("events", inertia::merge(views));
+    props.insert("has_older", has_older);
+    Ok(inertia::render("pools/activity", props))
 }
 
 /// The filter an event falls under.

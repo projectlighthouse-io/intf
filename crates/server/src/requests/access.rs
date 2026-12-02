@@ -1,26 +1,26 @@
 //! Access rule forms.
 
-use domain::access::{AccessMode, Protocol};
+use laravel::validation::Validate;
 use serde::Deserialize;
-use validate::Validate;
 
 /// `POST /pools/{pool}/rules` and `PATCH …/rules/{rule}`.
-#[derive(Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate)]
+#[validate(authenticated)]
 pub struct AccessRule {
     /// e.g. "ssh from mac".
-    #[validate(required, max = 63)]
+    #[validate(required.message("This field is required."), max_length(63).message("Must be at most 63 characters."))]
     pub name: String,
     /// Who starts the connection: `any`, `machine:<uuid>` or `label:<label>`.
-    #[validate(required, max = 80)]
+    #[validate(required.message("This field is required."), max_length(80).message("Must be at most 80 characters."))]
     pub from: String,
     /// Who accepts it, written the same way.
-    #[validate(required, max = 80)]
+    #[validate(required.message("This field is required."), max_length(80).message("Must be at most 80 characters."))]
     pub to: String,
-    /// What is allowed.
-    pub protocol: Protocol,
+    /// What is allowed: `domain::access::Protocol` as text (`tcp`, `udp`, `icmp`, `any`).
+    pub protocol: String,
     /// e.g. `22, 8000-8100`; empty = every port.
     #[serde(default)]
-    #[validate(max = 200)]
+    #[validate(max_length(200).message("Must be at most 200 characters."))]
     pub ports: String,
     /// Off rules allow nothing.
     #[serde(default = "yes")]
@@ -32,8 +32,9 @@ fn yes() -> bool {
 }
 
 /// `PATCH /pools/{pool}/access-mode`.
-#[derive(Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate)]
+#[validate(authenticated)]
 pub struct AccessModeChange {
-    /// The new mode.
-    pub mode: AccessMode,
+    /// The new mode: `domain::access::AccessMode` as text.
+    pub mode: String,
 }

@@ -5,15 +5,11 @@
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
 use http_body_util::BodyExt;
-use route::{
-    Routes,
-    http::{HeaderMap, Request, StatusCode, header},
-};
+use laravel::axum::http::{HeaderMap, Request, StatusCode, header};
 use server::{
     config::{AppConfig, Config, CryptConfig, DatabaseConfig, LogFormat, LoggingConfig, ServerConfig},
     database,
     rate_limit::{Feature, KeySpec, Per, RateLimit},
-    routes,
     state::App,
 };
 
@@ -78,9 +74,8 @@ pub struct TestApp {
     pub app: App,
     /// Every mail the app sent.
     pub mail: server::mailer::Outbox,
-    pub routes: Routes,
     /// The Laravel application, as `intf serve` runs it: it owns the database pool, and its
-    /// router (in front of `routes`) is what `request` and friends go through.
+    /// router is what `request` and friends go through.
     pub laravel: laravel::Application,
     pub web: laravel::axum::Router,
     cookies: Mutex<HashMap<String, String>>,
@@ -208,7 +203,7 @@ impl TestApp {
     }
 
     /// Also register Laravel `web` routes (for the switch's foundation tests, under a test-only
-    /// path; the app's own pages are still the toolkit's).
+    /// path, beside the app's own pages).
     pub async fn with_web_routes(
         change: impl FnOnce(&mut Config),
         web: impl FnOnce(&mut laravel::routing::Router) + 'static,
@@ -234,15 +229,14 @@ impl TestApp {
                 App::new(cfg, db).expect("app")
             })
             .await;
-        let routes = routes::build(app.clone()).expect("routes");
         let version = server::vite::Vite::load(app.cfg.server.root.join("public"), &["resources/js/app.ts"])
             .map(|v| v.manifest_hash().to_owned())
             .unwrap_or_default();
-        server::framework::mount(&laravel, routes.clone(), app.clone()).await;
+        server::framework::mount(&laravel, app.clone()).await;
         let mail = (*laravel.resolve::<server::mailer::Outbox>().await).clone();
         laravel.boot().await.expect("boot");
         let web = laravel.clone().into_router();
-        Self { version, app, mail, routes, laravel, web, cookies: Mutex::new(HashMap::new()) }
+        Self { version, app, mail, laravel, web, cookies: Mutex::new(HashMap::new()) }
     }
 
     /// Serve the app on a local port, as `intf serve` would. Returns `http://127.0.0.1:port`.
@@ -374,13 +368,13 @@ impl TestApp {
         let body = match json {
             Some(v) => {
                 req = req.header(header::CONTENT_TYPE, "application/json");
-                route::body(serde_json::to_vec(&v).expect("json"))
+                laravel::axum::body::Body::from(serde_json::to_vec(&v).expect("json"))
             }
-            None => route::empty(),
+            None => laravel::axum::body::Body::empty(),
         };
         let mut req = req.body(body).expect("request");
-        req.extensions_mut().insert(route::ClientAddr("127.0.0.1:50000".parse().expect("addr")));
-        let req = req.map(laravel::axum::body::Body::new);
+        let peer: std::net::SocketAddr = "127.0.0.1:50000".parse().expect("addr");
+        req.extensions_mut().insert(laravel::axum::extract::ConnectInfo(peer));
         let res = tower::ServiceExt::oneshot(self.web.clone(), req).await.unwrap_or_else(|e| match e {});
         self.keep_cookies(res.headers());
         let (parts, body) = res.into_parts();
@@ -388,7 +382,7 @@ impl TestApp {
         Res { status: parts.status, headers: parts.headers, body }
     }
 
-    fn keep_cookies(&self, headers: &route::http::HeaderMap) {
+    fn keep_cookies(&self, headers: &HeaderMap) {
         let mut jar = self.cookies.lock().expect("lock");
         for v in headers.get_all(header::SET_COOKIE) {
             let Some((pair, attrs)) = v.to_str().ok().map(|s| s.split_once(';').unwrap_or((s, ""))) else {

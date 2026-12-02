@@ -1,9 +1,7 @@
-//! The route table, across Laravel's router and the toolkit routes behind its fallback, must
-//! match `tests/fixtures/routes.txt`: moving a route between them must not drop, add or change
-//! one. Run with `UPDATE_ROUTES=1` to rewrite the file after a deliberate change.
-//! Route names aren't part of it: Laravel for Rust identifies routes by their handler. The
-//! toolkit handlers still redirect by name (`Redirect::to_route("login")`, eight targets, all
-//! sign-in and account routes); those names go when those routes move.
+//! The route table (Laravel's router) must match `tests/fixtures/routes.txt`: a change must
+//! not drop, add or change a route by accident. Run with `UPDATE_ROUTES=1` to rewrite the file
+//! after a deliberate change. Laravel for Rust identifies routes by their handler, so the table
+//! is method and path only; the router's fallback (files, then the 404 page) isn't a route.
 
 mod common;
 
@@ -12,7 +10,7 @@ use std::collections::BTreeSet;
 #[tokio::test]
 async fn route_table_matches_the_snapshot() {
     // Every optional route on: both sign-in providers.
-    let provider = |name: &str| socialite::ProviderConfig {
+    let provider = |name: &str| server::social::ProviderConfig {
         client_id: "id".into(),
         client_secret: "secret".into(),
         redirect_url: format!("http://localhost:3000/auth/{name}/callback"),
@@ -25,12 +23,6 @@ async fn route_table_matches_the_snapshot() {
     })
     .await;
     let mut table = BTreeSet::new();
-    for r in t.routes.table() {
-        // The toolkit's "not found" page catches everything else; it isn't a route.
-        if r.path != "/{*path}" {
-            table.insert(format!("{} {}", r.method, r.path));
-        }
-    }
     for r in t.laravel.routes().iter() {
         if r.uri.contains("{fallback}") {
             continue;

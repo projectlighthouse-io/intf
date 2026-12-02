@@ -2,21 +2,29 @@
 //! for owners and admins; restart and reboot also need sudo mode and the machine's name
 //! typed back.
 
+use laravel::{
+    auth::{Auth, Authenticated},
+    axum::{Json, extract::Query},
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use domain::{activity::Activity, machines::Maintenance, store::MaintenanceStore, time::Timestamp};
-use route::{Body, Cx, IntoResponse, Json, Redirect, http::Response, http::StatusCode};
 use serde::Deserialize;
 
 use super::{invalid, server_error};
 use crate::{access::MachineAccess, agents, client_ip::ClientIp, state::App, users::User};
 
-type Result<T> = std::result::Result<T, Response<Body>>;
+use super::Result;
 
 fn here(access: &MachineAccess) -> String {
     format!("/pools/{}/machines/{}", access.pool.pool.uuid, access.machine.uuid)
 }
 
 fn manages(access: &MachineAccess) -> Result<()> {
-    if access.pool.role.manages_pools() { Ok(()) } else { Err(StatusCode::FORBIDDEN.into_response()) }
+    if access.pool.role.manages_pools() { Ok(()) } else { Err(super::forbidden()) }
 }
 
 /// `POST …/maintenance`.
@@ -34,7 +42,7 @@ pub struct MaintenanceForm {
 /// `POST /pools/{pool}/machines/{machine}/maintenance`: start a window (or change it).
 /// Alerts stay quiet until it ends; isolating cuts every link but the hub's.
 pub async fn start(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
     access: MachineAccess,
     Json(f): Json<MaintenanceForm>,
@@ -57,11 +65,11 @@ pub async fn start(
     let event = Activity::MaintenanceStarted { until, isolated: f.isolate };
     crate::activity::machine_by(&cx, pool, m.id, access.pool.user.id, ip, event).await;
     agents::push_pool(&cx, pool.id).await;
-    Ok(Redirect::to(here(&access)))
+    Ok(super::to(here(&access)))
 }
 
 /// `DELETE /pools/{pool}/machines/{machine}/maintenance`.
-pub async fn end(cx: Cx<App>, ip: ClientIp, access: MachineAccess) -> Result<Redirect> {
+pub async fn end(cx: crate::edge::Intf, ip: ClientIp, access: MachineAccess) -> Result<Redirect> {
     manages(&access)?;
     let pool = &access.pool.pool;
     let m = &access.machine;
@@ -70,7 +78,7 @@ pub async fn end(cx: Cx<App>, ip: ClientIp, access: MachineAccess) -> Result<Red
     let event = Activity::MaintenanceEnded { expired: false };
     crate::activity::machine_by(&cx, pool, m.id, access.pool.user.id, ip, event).await;
     agents::push_pool(&cx, pool.id).await;
-    Ok(Redirect::to(here(&access)))
+    Ok(super::to(here(&access)))
 }
 
 /// The machine's name, typed back.
@@ -99,14 +107,14 @@ async fn act(
     tracing::warn!(machine = %m.uuid, action = msg.kind(), "machine action");
     cx.agents.send(m.id, msg).await;
     crate::activity::machine_by(cx, &access.pool.pool, m.id, access.pool.user.id, ip, event).await;
-    Ok(Redirect::to(here(access)))
+    Ok(super::to(here(access)))
 }
 
 /// `POST …/restart-agent`. Sudo mode, name typed back.
 pub async fn restart_agent(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
-    _: auth::RecentlyConfirmed<User>,
+    _: crate::sudo::RecentlyConfirmed,
     access: MachineAccess,
     Json(c): Json<Confirm>,
 ) -> Result<Redirect> {
@@ -115,9 +123,9 @@ pub async fn restart_agent(
 
 /// `POST …/reboot`. Sudo mode, name typed back.
 pub async fn reboot(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
-    _: auth::RecentlyConfirmed<User>,
+    _: crate::sudo::RecentlyConfirmed,
     access: MachineAccess,
     Json(c): Json<Confirm>,
 ) -> Result<Redirect> {

@@ -1,98 +1,122 @@
 //! Sign-in with GitHub or Google. Routes exist only for providers set in `[socialite]`.
-//! `GET /auth/{provider}` redirects to the provider, which sends the person back here.
+//! `GET /auth/{provider}` redirects to the provider, which sends the person back to the
+//! callback here.
 
-use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use auth::{Auth, RecentlyConfirmed};
 use domain::activity::SignInMethod;
-use factor2::Device;
-use route::{Cx, Path, Redirect};
-use session::Session;
-use socialite::SocialCallback;
-
-use crate::{
-    social::{SocialError, UnlinkError},
-    state::App,
-    users::{User, UserStore},
+use laravel::{
+    auth::Auth,
+    axum::{
+        extract::{FromRequestParts, Query},
+        http::request::Parts,
+    },
+    http::Redirect,
+    routing::Params,
+    session::Session,
+    validation::InvalidInput,
 };
+
+use super::{Result, to, two_factor::Device};
+use crate::{
+    client_ip::Visitor,
+    edge::Intf,
+    guard::AuthUser,
+    social::{Callback, Provider, SocialError, UnlinkError},
+    sudo::RecentlyConfirmed,
+    users::UserStore,
+};
+
+/// What a provider's callback request brings: the app, who is asking, the session and the
+/// provider's query string.
+pub struct Arrival {
+    cx: Intf,
+    who: Visitor,
+    auth: Auth<AuthUser>,
+    session: Session,
+    device: Device,
+    callback: Callback,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Arrival {
+    type Rejection = laravel::Error;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self> {
+        let cx = Intf::from_request_parts(parts, state).await.map_err(|_| laravel::abort(503))?;
+        let who = Visitor::from_request_parts(parts, state).await?;
+        let auth = Auth::<AuthUser>::from_request_parts(parts, state).await?;
+        let session = Session::from_request_parts(parts, state).await?;
+        let Ok(device) = Device::from_request_parts(parts, state).await;
+        let callback = Query::<Callback>::from_request_parts(parts, state)
+            .await
+            .map_or_else(|_| Callback { error: Some("malformed callback".into()), ..Callback::default() }, |q| q.0);
+        Ok(Self { cx, who, auth, session, device, callback })
+    }
+}
+
+/// The login page shows `message` under its email field.
+fn failed(message: &str) -> Redirect {
+    to("/login").with_errors(InvalidInput::new().with("email", message))
+}
 
 /// The callback for every provider. Two-factor still applies: a provider sign-in proves
 /// the email, not the second factor.
-pub async fn callback(
-    cx: Cx<App>,
-    who: crate::client_ip::Visitor,
-    auth: Auth<User>,
-    session: Session,
-    device: Device,
-    social: SocialCallback,
-) -> Redirect {
-    // The login page shows this under its email field (the Inertia error bag).
-    let failed = |message: &str| {
-        if let Err(e) = session.flash("errors", &BTreeMap::from([("email", message)])) {
-            tracing::error!(error = %e, "flash");
-        }
-        Redirect::to_route("login")
-    };
-    let social = match social.0 {
+pub async fn callback(provider: Arc<Provider>, arrival: Arrival) -> Result<Redirect> {
+    let Arrival { cx, who, auth, session, device, callback } = arrival;
+    let social = match provider.social_user(&session, callback).await {
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(error = %e, "social sign-in");
-            return failed("That sign-in didn't complete. Try again.");
+            return Ok(failed("That sign-in didn't complete. Try again."));
         }
     };
     let users = UserStore { pool: cx.pool.clone() };
-    let user = match users.find_or_create_social(&social, auth.user(), cx.cfg.accounts.registration_open).await {
+    let current = auth.user().await?;
+    let user = match users
+        .find_or_create_social(&social, current.as_ref().map(|u| &u.user), cx.cfg.accounts.registration_open)
+        .await
+    {
         Ok(user) => user,
         Err(SocialError::NoEmail) => {
-            return failed("That provider shares no email address. Sign in first, then connect it.");
+            return Ok(failed("That provider shares no email address. Sign in first, then connect it."));
         }
         Err(SocialError::UnverifiedEmail) => {
-            return failed("That provider hasn't verified your email address. Sign in first, then connect it.");
+            return Ok(failed("That provider hasn't verified your email address. Sign in first, then connect it."));
         }
         Err(SocialError::RegistrationClosed) => {
-            return failed("There's no account with that email, and sign-up is closed.");
+            return Ok(failed("There's no account with that email, and sign-up is closed."));
         }
         Err(SocialError::Db(e)) => {
             tracing::error!(error = %e, "social sign-in");
-            return failed("Something went wrong. Try again.");
+            return Ok(failed("Something went wrong. Try again."));
         }
     };
     // Already signed in as this user: a fresh provider sign-in counts as sudo mode.
-    if auth.user().is_some_and(|u| u.id == user.id) {
-        if let Err(e) = auth.mark_confirmed() {
-            tracing::error!(error = %e, "confirming");
-        }
-        return Redirect::to(auth.intended("/account"));
+    if current.is_some_and(|u| u.id == user.id) {
+        crate::sudo::mark_confirmed(&session);
+        return Ok(to(crate::sudo::intended(&session, "/account")));
     }
     let tf = &cx.two_factor;
     match tf.enabled(user.id).await {
-        Ok(true) if !tf.trusted(user.id, &device).await.unwrap_or(false) => {
-            if let Err(e) = tf.begin(&session, user.id, false) {
-                tracing::error!(error = %e, "two-factor");
-                return failed("Something went wrong. Try again.");
-            }
-            return Redirect::to_route("two-factor.login");
+        Ok(true) if !super::two_factor::trusted(&cx, user.id, device.cookie.as_deref()).await.unwrap_or(false) => {
+            tf.begin(&crate::web::WebSession(session), user.id, false);
+            return Ok(to("/two-factor"));
         }
         Ok(_) => {}
         Err(e) => {
             tracing::error!(error = %e, "two-factor");
-            return failed("Something went wrong. Try again.");
+            return Ok(failed("Something went wrong. Try again."));
         }
     }
     let method = if social.provider == "google" { SignInMethod::Google } else { SignInMethod::Github };
     crate::activity::signed_in(&cx, user.id, &who, method).await;
-    auth.login(&user);
-    Redirect::to(auth.intended("/"))
+    crate::guard::login(&auth, &AuthUser::from(user), false).await?;
+    Ok(to(crate::sudo::intended(&session, "/")))
 }
 
 /// `DELETE /account/social/{provider}`: unlink, unless it's the last way to sign in. Sudo mode.
-pub async fn unlink(
-    cx: Cx<App>,
-    user: RecentlyConfirmed<User>,
-    session: Session,
-    Path(provider): Path<String>,
-) -> Redirect {
-    let passkeys = cx.passkeys.passkeys(user.id).await.map(|p| p.len()).unwrap_or(0);
+pub async fn unlink(cx: Intf, RecentlyConfirmed(user): RecentlyConfirmed, Params(provider): Params<String>) -> Redirect {
+    let passkeys = cx.passkeys.list(user.id).await.map(|p| p.len()).unwrap_or(0);
     let users = UserStore { pool: cx.pool.clone() };
     let error = match users.unlink_social(&user, &provider, passkeys).await {
         Ok(()) => None,
@@ -103,10 +127,8 @@ pub async fn unlink(
             Some("Something went wrong. Try again.")
         }
     };
-    if let Some(message) = error
-        && let Err(e) = session.flash("errors", &BTreeMap::from([("provider", message)]))
-    {
-        tracing::error!(error = %e, "flash");
+    match error {
+        Some(message) => to("/account").with_errors(InvalidInput::new().with("provider", message)),
+        None => to("/account"),
     }
-    Redirect::to_route("account")
 }

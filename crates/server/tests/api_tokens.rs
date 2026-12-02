@@ -3,7 +3,7 @@
 mod common;
 
 use common::{PASSWORD, TestApp};
-use route::http::StatusCode;
+use laravel::axum::http::StatusCode;
 use serde_json::json;
 
 #[tokio::test]
@@ -31,7 +31,7 @@ async fn make_list_and_revoke_a_token() {
     let hashes: Vec<String> =
         store::run!(&t.app.pool, |p| sqlx::query_scalar("SELECT token_hash FROM api_tokens").fetch_all(p).await)
             .expect("rows");
-    assert_eq!(hashes, [auth::hash_token(&secret)]);
+    assert_eq!(hashes, [server::users::hash_token(&secret)]);
 
     let uuid = token["uuid"].as_str().expect("uuid").to_owned();
     let res = t.request("DELETE", &format!("/account/tokens/{uuid}"), None).await;

@@ -3,9 +3,11 @@
 mod common;
 
 use common::TestApp;
-use route::http::StatusCode;
-use server::{social::SocialError, users::UserStore};
-use socialite::{ProviderConfig, SocialUser};
+use laravel::axum::http::StatusCode;
+use server::{
+    social::{ProviderConfig, SocialError, SocialUser},
+    users::UserStore,
+};
 
 fn github(id: &str, email: &str, verified: Option<bool>) -> SocialUser {
     SocialUser {

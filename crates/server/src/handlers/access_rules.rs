@@ -2,6 +2,15 @@
 //! "can A reach B on P?" checker. Every change is pushed to the agents at once and goes in
 //! the activity log.
 
+use laravel::{
+    auth::{Auth, Authenticated},
+    axum::{Json, extract::Query},
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use domain::{
     access::{self, AccessMode, AccessRule, PortRange, Protocol, RuleSpec, Selector, Verdict},
     activity::Activity,
@@ -11,9 +20,7 @@ use domain::{
     time::Timestamp,
     types::Label,
 };
-use route::{Body, Cx, IntoResponse, Json, Path, Query, Redirect, http::Response, http::StatusCode};
 use serde::{Deserialize, Serialize};
-use validate::Valid;
 
 use super::{invalid, pools::PoolSummary, server_error};
 use crate::{
@@ -26,7 +33,7 @@ use crate::{
     users::User,
 };
 
-type Result<T> = std::result::Result<T, Response<Body>>;
+use super::Result;
 
 /// One end of a rule, as the page shows and the form sends it.
 #[derive(Serialize, ts_rs::TS)]
@@ -164,7 +171,7 @@ fn protocol_text(p: Protocol) -> &'static str {
 }
 
 /// `GET /pools/{pool}/rules`.
-pub async fn index(cx: Cx<App>, access: PoolAccess, Query(q): Query<CheckQuery>) -> Result<inertia::Page<RulesPage>> {
+pub async fn index(cx: crate::edge::Intf, access: PoolAccess, Query(q): Query<CheckQuery>) -> Result<inertia::Page> {
     let pool = &access.pool;
     let machines = cx.store.machines(pool.id).await.map_err(server_error)?;
     let rules_access = Access::load(&cx.store, pool.id).await.map_err(server_error)?;
@@ -289,6 +296,8 @@ pub async fn index(cx: Cx<App>, access: PoolAccess, Query(q): Query<CheckQuery>)
 
 /// The form as a rule: selectors must name this pool's machines, ports must parse.
 fn spec(form: &RuleForm, machines: &[MachineWithPresence]) -> Result<RuleSpec> {
+    let protocol: Protocol =
+        serde_json::from_value(serde_json::Value::String(form.protocol.clone())).map_err(|_| laravel::abort(400))?;
     let selector = |field: &'static str, s: &str| -> Result<Selector> {
         let bad = || invalid(field, "Pick any machine, a machine of this pool, or a label.");
         match s.trim().split_once(':') {
@@ -302,7 +311,7 @@ fn spec(form: &RuleForm, machines: &[MachineWithPresence]) -> Result<RuleSpec> {
             _ => Err(bad()),
         }
     };
-    let ports = if form.protocol.has_ports() {
+    let ports = if protocol.has_ports() {
         form.ports
             .split(',')
             .map(str::trim)
@@ -322,7 +331,7 @@ fn spec(form: &RuleForm, machines: &[MachineWithPresence]) -> Result<RuleSpec> {
         name: form.name.trim().to_owned(),
         from: selector("from", &form.from)?,
         to: selector("to", &form.to)?,
-        protocol: form.protocol,
+        protocol,
         ports,
         enabled: form.enabled,
     })
@@ -333,7 +342,7 @@ fn here(pool: &domain::pools::Pool) -> String {
 }
 
 /// `POST /pools/{pool}/rules`. Owners and admins.
-pub async fn store(cx: Cx<App>, ip: ClientIp, access: ManagePool, input: Valid<Json<RuleForm>>) -> Result<Redirect> {
+pub async fn store(cx: crate::edge::Intf, ip: ClientIp, access: ManagePool, input: Valid<RuleForm>) -> Result<Redirect> {
     let pool = &access.pool;
     let machines = cx.store.machines(pool.id).await.map_err(server_error)?;
     let spec = spec(&input, &machines)?;
@@ -347,7 +356,7 @@ pub async fn store(cx: Cx<App>, ip: ClientIp, access: ManagePool, input: Valid<J
     crate::activity::pool(&cx, pool, user, Some(ip), Activity::AccessRuleAdded { rule: rule.uuid, name: rule.name })
         .await;
     agents::push_pool(&cx, pool.id).await;
-    Ok(Redirect::to(here(pool)))
+    Ok(super::to(here(pool)))
 }
 
 /// `{rule}` in the path.
@@ -359,18 +368,18 @@ pub struct RulePath {
 async fn find(cx: &App, pool: &domain::pools::Pool, uuid: AccessRuleUuid) -> Result<AccessRule> {
     match cx.store.access_rule(pool.id, uuid).await {
         Ok(r) => Ok(r),
-        Err(StoreError::NotFound) => Err(StatusCode::NOT_FOUND.into_response()),
+        Err(StoreError::NotFound) => Err(super::not_found()),
         Err(e) => Err(server_error(e)),
     }
 }
 
 /// `PATCH /pools/{pool}/rules/{rule}`. Owners and admins.
 pub async fn update(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
     access: ManagePool,
-    Path(RulePath { rule }): Path<RulePath>,
-    input: Valid<Json<RuleForm>>,
+    Params(RulePath { rule }): Params<RulePath>,
+    input: Valid<RuleForm>,
 ) -> Result<Redirect> {
     let pool = &access.pool;
     let rule = find(&cx, pool, rule).await?;
@@ -381,15 +390,15 @@ pub async fn update(
     let event = Activity::AccessRuleChanged { rule: rule.uuid, name: rule.name };
     crate::activity::pool(&cx, pool, access.user.id, Some(ip), event).await;
     agents::push_pool(&cx, pool.id).await;
-    Ok(Redirect::to(here(pool)))
+    Ok(super::to(here(pool)))
 }
 
 /// `DELETE /pools/{pool}/rules/{rule}`. Owners and admins.
 pub async fn destroy(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
     access: ManagePool,
-    Path(RulePath { rule }): Path<RulePath>,
+    Params(RulePath { rule }): Params<RulePath>,
 ) -> Result<Redirect> {
     let pool = &access.pool;
     let rule = find(&cx, pool, rule).await?;
@@ -397,25 +406,26 @@ pub async fn destroy(
     tracing::info!(rule = %rule.uuid, "access rule deleted");
     crate::activity::pool(&cx, pool, access.user.id, Some(ip), Activity::AccessRuleDeleted { name: rule.name }).await;
     agents::push_pool(&cx, pool.id).await;
-    Ok(Redirect::to(here(pool)))
+    Ok(super::to(here(pool)))
 }
 
 /// `PATCH /pools/{pool}/access-mode`. Owners and admins, in sudo mode: turning
 /// default-deny on can cut machines off, turning it off opens the whole mesh.
 pub async fn mode(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
-    _: auth::RecentlyConfirmed<User>,
+    _: crate::sudo::RecentlyConfirmed,
     access: ManagePool,
-    input: Valid<Json<AccessModeChange>>,
+    input: Valid<AccessModeChange>,
 ) -> Result<Redirect> {
     let pool = &access.pool;
-    if pool.access_mode != input.mode {
-        cx.store.set_access_mode(pool.id, input.mode).await.map_err(server_error)?;
-        tracing::warn!(mode = ?input.mode, "access mode changed");
-        crate::activity::pool(&cx, pool, access.user.id, Some(ip), Activity::AccessModeChanged { mode: input.mode })
+    let mode: AccessMode = serde_json::from_value(serde_json::Value::String(input.mode.clone())).map_err(|_| laravel::abort(400))?;
+    if pool.access_mode != mode {
+        cx.store.set_access_mode(pool.id, mode).await.map_err(server_error)?;
+        tracing::warn!(?mode, "access mode changed");
+        crate::activity::pool(&cx, pool, access.user.id, Some(ip), Activity::AccessModeChanged { mode })
             .await;
         agents::push_pool(&cx, pool.id).await;
     }
-    Ok(Redirect::to(here(pool)))
+    Ok(super::to(here(pool)))
 }

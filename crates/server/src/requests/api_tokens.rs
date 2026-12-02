@@ -1,20 +1,19 @@
 //! API token forms.
 
+use laravel::validation::Validate;
 use serde::Deserialize;
-use validate::Validate;
-
-use crate::api_tokens::Scope;
 
 /// `POST /account/tokens`.
-#[derive(Deserialize, Validate)]
+#[derive(Debug, Deserialize, Validate)]
+#[validate(authenticated)]
 pub struct NewApiToken {
     /// e.g. "cli-macbook".
-    #[validate(required, max = 100)]
+    #[validate(required.message("This field is required."), max_length(100).message("Must be at most 100 characters."))]
     pub name: String,
-    /// At least one.
-    #[validate(required)]
-    pub scopes: Vec<Scope>,
+    /// At least one: `crate::api_tokens::Scope`s as text.
+    #[validate(required.message("This field is required."))]
+    pub scopes: Vec<String>,
     /// `None`: never expires.
-    #[validate(nullable, between(1, 365))]
+    #[validate(between(1, 365).message("Must be between 1 and 365."))]
     pub expires_in_days: Option<u32>,
 }

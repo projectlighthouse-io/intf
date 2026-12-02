@@ -12,9 +12,9 @@ use domain::{
     types::IpAddress,
 };
 use futures_util::{SinkExt, StreamExt};
-use route::{
-    IntoResponse,
-    http::{StatusCode, header, request::Parts},
+use laravel::{
+    axum::http::{StatusCode, header, request::Parts},
+    http::IntoResponse,
 };
 use tokio_tungstenite::tungstenite::Message;
 use tracing::Instrument;
@@ -63,10 +63,10 @@ pub async fn connect(
 ) -> laravel::axum::response::Response {
     let who = Subject { ip: Some(ip.0), machine: Some(machine.id.0), ..Subject::default() };
     if let Err(e) = app.limits.hit(Feature::AgentConnect, &who).await {
-        return crate::edge::axum_response(e.into_response());
+        return e.into_response().into_http();
     }
     let span = tracing::info_span!("agent", machine = %machine.uuid, name = %machine.name);
-    crate::edge::axum_response(ws.on_upgrade(move |socket| run(app, ip, machine, socket).instrument(span)))
+    ws.on_upgrade(move |socket| run(app, ip, machine, socket).instrument(span))
 }
 
 async fn run(app: App, ip: ClientIp, machine: Machine, mut socket: WebSocket) {

@@ -1,5 +1,7 @@
-//! Users, as the toolkit's `auth` crate sees them: the store behind login, "remember
-//! me", password resets and email verification. Adapted from `art publish auth`.
+//! Users: the store behind sign-in, "remember me", password resets and email verification.
+//! Adapted from `art publish auth`; the reset and verification rules are the toolkit's.
+
+use std::time::Duration;
 
 use db::Uuid;
 use serde::Serialize;
@@ -20,7 +22,7 @@ pub struct User {
     pub name: Option<String>,
     /// Sign-in address. Compared without case (`COLLATE NOCASE`).
     pub email: String,
-    /// Argon2id; `None` for accounts that sign in with a passkey or provider only.
+    /// bcrypt (argon2 from before the switch); `None` for accounts that sign in with a passkey or provider only.
     #[serde(skip)]
     pub password_hash: Option<String>,
     /// "Remember me" token.
@@ -41,9 +43,6 @@ impl std::fmt::Debug for User {
     }
 }
 
-/// Where sessions live, for "Browsers & devices".
-pub type Sessions = crate::backend::Sessions;
-
 /// The users table.
 #[derive(Clone)]
 pub struct UserStore {
@@ -52,11 +51,6 @@ pub struct UserStore {
 }
 
 impl UserStore {
-    /// The sessions table, to list and end a user's sessions.
-    pub fn sessions(&self) -> Sessions {
-        Sessions::new(&self.pool)
-    }
-
     /// Insert a user if sign-up is `open`, or if no account exists yet. `None` when
     /// refused. One statement, so two people racing for the first account can't both
     /// get one. The unique index on `email` rejects duplicates (any case).
@@ -141,151 +135,267 @@ impl UserStore {
     }
 }
 
-impl auth::Provider for UserStore {
-    type User = User;
-    type Id = i64;
+/// How long a reset link works.
+pub const RESET_EXPIRES: Duration = Duration::from_secs(60 * 60);
+/// How often a user can be sent a new reset link.
+pub const RESET_THROTTLE: Duration = Duration::from_secs(60);
+/// How long a verification link works.
+pub const VERIFY_EXPIRES: Duration = Duration::from_secs(60 * 60);
+/// How often a user can be sent a new verification link.
+pub const VERIFY_THROTTLE: Duration = Duration::from_secs(60);
 
-    async fn find(&self, id: i64) -> Result<Option<User>, auth::Error> {
-        store::run!(&self.pool, |p| {
-            Ok(sqlx::query_as(sqlx::AssertSqlSafe(&*format!("SELECT {USER} FROM users WHERE id = $1")))
-                .bind(id)
-                .fetch_optional(p)
-                .await?)
-        })
-    }
+fn now() -> i64 {
+    domain::time::Timestamp::now().secs()
+}
 
-    fn id(&self, user: &User) -> i64 {
-        user.id
+fn secs(d: Duration) -> i64 {
+    i64::try_from(d.as_secs()).unwrap_or(i64::MAX)
+}
+
+/// 32 random bytes, base64url: a token for a link or a cookie.
+pub fn random_token() -> String {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let mut b = [0u8; 32];
+    // No secure fallback exists: a guessable token must not be issued.
+    #[allow(clippy::expect_used, reason = "the OS random source failed; there is no safe fallback")]
+    getrandom::fill(&mut b).expect("OS random source");
+    URL_SAFE_NO_PAD.encode(b)
+}
+
+/// SHA-256 of `token`, lowercase hex: how reset tokens and API tokens are stored.
+pub fn hash_token(token: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Why a reset step failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ResetError {
+    /// No user has that address. Answer as for success, so the form doesn't reveal who has
+    /// an account.
+    #[error("no user with that address")]
+    UnknownUser,
+    /// A link was made less than [`RESET_THROTTLE`] ago.
+    #[error("a reset link was sent moments ago")]
+    Throttled,
+    /// The token is wrong, used or older than [`RESET_EXPIRES`].
+    #[error("this password reset token is invalid")]
+    InvalidToken,
+    /// The database, or hashing.
+    #[error("password reset failed: {0}")]
+    Other(String),
+}
+
+impl From<sqlx::Error> for ResetError {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Other(e.to_string())
     }
 }
 
-/// Sign-in with email and password.
-impl auth::Credentials for UserStore {
-    async fn by_login(&self, email: &str) -> Result<Option<User>, auth::Error> {
-        Ok(self.by_email(email.trim()).await?)
-    }
-
-    fn password_hash(&self, user: &User) -> Option<String> {
-        user.password_hash.clone()
-    }
-
-    async fn set_password_hash(&self, id: i64, hash: String) -> Result<(), auth::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2").bind(hash).bind(id).execute(p).await?;
-            Ok(())
-        })
-    }
+/// Why a verification step failed.
+#[derive(Debug, thiserror::Error)]
+pub enum VerifyError {
+    /// The current address is already verified (and no new one was given).
+    #[error("the email address is already verified")]
+    AlreadyVerified,
+    /// A link was made less than [`VERIFY_THROTTLE`] ago; try again after this long.
+    #[error("a verification link was sent moments ago")]
+    Throttled(Duration),
+    /// Another account has this address.
+    #[error("the email address is taken")]
+    EmailTaken,
+    /// The token is wrong, used, or older than [`VERIFY_EXPIRES`].
+    #[error("this verification link is invalid or has expired")]
+    InvalidToken,
+    /// The database.
+    #[error("email verification failed: {0}")]
+    Other(#[from] sqlx::Error),
 }
 
-/// "Keep me signed in".
-impl auth::Remember for UserStore {
-    fn remember_token(&self, user: &User) -> Option<String> {
-        user.remember_token.clone()
-    }
-
-    async fn set_remember_token(&self, id: i64, token: Option<String>) -> Result<(), auth::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query("UPDATE users SET remember_token = $1 WHERE id = $2").bind(token).bind(id).execute(p).await?;
-            Ok(())
-        })
-    }
+/// A stored verification link.
+struct Verification {
+    id: i64,
+    user: i64,
+    email: String,
+    expires_at: i64,
+    verified_at: Option<i64>,
 }
 
-/// "Forgot password": one hashed token per user.
-impl auth::Resets for UserStore {
-    async fn store_reset(&self, id: i64, hash: String, created_at: i64) -> Result<(), auth::Error> {
+/// "Forgot password" (one hashed token per user, `password_resets`) and email verification
+/// (`email_verifications`, also for changing the address): the toolkit's rules, on the same
+/// tables.
+impl UserStore {
+    /// A reset token for the account with `email`. Returns the user (to address the mail) and
+    /// the plain token for the link; only its hash is stored, replacing any older one.
+    ///
+    /// # Errors
+    /// [`ResetError::UnknownUser`], [`ResetError::Throttled`] (one link a minute), the database.
+    pub async fn reset_link_token(&self, email: &str) -> Result<(User, String), ResetError> {
+        let user = self.by_email(email.trim()).await?.ok_or(ResetError::UnknownUser)?;
+        let now = now();
+        if let Some((_, created)) = self.find_reset(user.id).await?
+            && now - created < secs(RESET_THROTTLE)
+        {
+            return Err(ResetError::Throttled);
+        }
+        let token = random_token();
+        let hash = hash_token(&token);
         store::run!(&self.pool, |p| {
             let mut tx = p.begin().await?;
-            sqlx::query("DELETE FROM password_resets WHERE user_id = $1").bind(id).execute(&mut *tx).await?;
+            sqlx::query("DELETE FROM password_resets WHERE user_id = $1").bind(user.id).execute(&mut *tx).await?;
             sqlx::query("INSERT INTO password_resets (user_id, token_hash, created_at) VALUES ($1, $2, $3)")
-                .bind(id)
-                .bind(hash)
-                .bind(created_at)
+                .bind(user.id)
+                .bind(&hash)
+                .bind(now)
                 .execute(&mut *tx)
                 .await?;
-            tx.commit().await?;
-            Ok(())
-        })
+            tx.commit().await
+        })?;
+        Ok((user, token))
     }
 
-    async fn find_reset(&self, id: i64) -> Result<Option<(String, i64)>, auth::Error> {
+    async fn find_reset(&self, id: i64) -> Result<Option<(String, i64)>, sqlx::Error> {
         store::run!(&self.pool, |p| {
-            Ok(sqlx::query_as("SELECT token_hash, created_at FROM password_resets WHERE user_id = $1")
+            sqlx::query_as("SELECT token_hash, created_at FROM password_resets WHERE user_id = $1")
                 .bind(id)
                 .fetch_optional(p)
-                .await?)
+                .await
         })
     }
 
-    async fn delete_reset(&self, id: i64) -> Result<(), auth::Error> {
+    /// Set `hash` (made from the new password) as the password of the account with `email` if
+    /// `token` is its current, unexpired reset token. The token is used up. Returns the user.
+    ///
+    /// # Errors
+    /// [`ResetError::InvalidToken`] (also for an unknown address), the database.
+    pub async fn reset_password(&self, email: &str, token: &str, hash: &str) -> Result<User, ResetError> {
+        let user = self.by_email(email.trim()).await?.ok_or(ResetError::InvalidToken)?;
+        let stored = self.find_reset(user.id).await?;
+        let fresh = |created: i64| now() - created < secs(RESET_EXPIRES);
+        let given = hash_token(token);
+        if !stored.is_some_and(|(hash, created)| constant_time_eq(hash.as_bytes(), given.as_bytes()) && fresh(created))
+        {
+            return Err(ResetError::InvalidToken);
+        }
+        self.store_password_hash(user.id, hash).await?;
         store::run!(&self.pool, |p| {
-            sqlx::query("DELETE FROM password_resets WHERE user_id = $1").bind(id).execute(p).await?;
-            Ok(())
+            sqlx::query("DELETE FROM password_resets WHERE user_id = $1").bind(user.id).execute(p).await.map(drop)
+        })?;
+        Ok(user)
+    }
+
+    /// Clear the "remember me" token: every remember cookie stops working.
+    pub async fn forget_remember_token(&self, id: i64) -> Result<(), sqlx::Error> {
+        store::run!(&self.pool, |p| {
+            sqlx::query("UPDATE users SET remember_token = NULL WHERE id = $1").bind(id).execute(p).await.map(drop)
         })
     }
-}
 
-/// Email verification, also for changing the address.
-impl auth::Verifications for UserStore {
-    fn email(&self, user: &User) -> String {
-        user.email.clone()
+    /// When the user's newest verification link was made (unix seconds).
+    pub async fn last_verification_at(&self, id: i64) -> Result<Option<i64>, sqlx::Error> {
+        store::run!(&self.pool, |p| {
+            sqlx::query_scalar("SELECT MAX(created_at) FROM email_verifications WHERE user_id = $1")
+                .bind(id)
+                .fetch_one(p)
+                .await
+        })
     }
 
-    fn email_verified_at(&self, user: &User) -> Option<i64> {
-        user.email_verified_at
-    }
-
-    async fn store_verification(&self, link: auth::NewVerification<i64>) -> Result<(), auth::Error> {
+    /// A verification link token for `user`: for their current address, or with `new_email`
+    /// for an address to change to (it replaces the current one only once verified). Returns
+    /// the plain token; send the mail to the address being verified. At most one link per
+    /// [`VERIFY_THROTTLE`]; a new link replaces the user's older unused one.
+    ///
+    /// # Errors
+    /// [`VerifyError::AlreadyVerified`], [`VerifyError::EmailTaken`], [`VerifyError::Throttled`],
+    /// the database.
+    pub async fn verification_token(&self, user: &User, new_email: Option<&str>) -> Result<String, VerifyError> {
+        let email = match new_email.map(str::trim) {
+            Some(new) => {
+                if self.by_email(new).await?.is_some_and(|other| other.id != user.id) {
+                    return Err(VerifyError::EmailTaken);
+                }
+                new.to_owned()
+            }
+            None if user.email_verified_at.is_some() => return Err(VerifyError::AlreadyVerified),
+            None => user.email.clone(),
+        };
+        let now = now();
+        if let Some(last) = self.last_verification_at(user.id).await? {
+            let wait = secs(VERIFY_THROTTLE) - (now - last);
+            if wait > 0 {
+                return Err(VerifyError::Throttled(Duration::from_secs(u64::try_from(wait).unwrap_or(1))));
+            }
+        }
+        let token = random_token();
+        let hash = verification_hash(&token);
         store::run!(&self.pool, |p| {
             let mut tx = p.begin().await?;
             // One open link per user: a new one replaces any older one.
             sqlx::query("DELETE FROM email_verifications WHERE user_id = $1 AND verified_at IS NULL")
-                .bind(link.user)
+                .bind(user.id)
                 .execute(&mut *tx)
                 .await?;
             sqlx::query(
-            "INSERT INTO email_verifications (user_id, email, token_hash, expires_at, created_at) VALUES ($1, $2, $3, $4, $5)",
-        )
-        .bind(link.user)
-        .bind(link.email)
-        .bind(link.token_hash)
-        .bind(link.expires_at)
-        .bind(link.created_at)
-        .execute(&mut *tx)
-        .await?;
-            tx.commit().await?;
-            Ok(())
-        })
+                "INSERT INTO email_verifications (user_id, email, token_hash, expires_at, created_at) \
+                 VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(user.id)
+            .bind(&email)
+            .bind(&hash)
+            .bind(now + secs(VERIFY_EXPIRES))
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await
+        })?;
+        Ok(token)
     }
 
-    async fn last_verification_at(&self, id: i64) -> Result<Option<i64>, auth::Error> {
-        store::run!(&self.pool, |p| {
-            Ok(sqlx::query_scalar("SELECT MAX(created_at) FROM email_verifications WHERE user_id = $1")
-                .bind(id)
-                .fetch_one(p)
-                .await?)
-        })
-    }
-
-    async fn verification_by_token(&self, hash: &[u8]) -> Result<Option<auth::Verification<i64>>, auth::Error> {
-        store::run!(&self.pool, |p| {
-            let row: Option<(i64, i64, String, i64, Option<i64>)> = sqlx::query_as(
+    /// Follow a verification link: the address is verified (and becomes the user's email, for
+    /// a change of address). Works without being signed in: the token is the proof. Returns
+    /// the user.
+    ///
+    /// # Errors
+    /// [`VerifyError::InvalidToken`] (wrong, used or expired), [`VerifyError::EmailTaken`],
+    /// the database.
+    pub async fn verify_email(&self, token: &str) -> Result<User, VerifyError> {
+        let hash = verification_hash(token);
+        let row: Option<(i64, i64, String, i64, Option<i64>)> = store::run!(&self.pool, |p| {
+            sqlx::query_as(
                 "SELECT id, user_id, email, expires_at, verified_at FROM email_verifications WHERE token_hash = $1",
             )
-            .bind(hash)
+            .bind(&hash)
             .fetch_optional(p)
-            .await?;
-            Ok(row.map(|(id, user, email, expires_at, verified_at)| auth::Verification {
-                id,
-                user,
-                email,
-                expires_at,
-                verified_at,
-            }))
-        })
+            .await
+        })?;
+        let link = row.map(|(id, user, email, expires_at, verified_at)| Verification {
+            id,
+            user,
+            email,
+            expires_at,
+            verified_at,
+        });
+        let Some(link) = link.filter(|l| l.verified_at.is_none() && l.expires_at > now()) else {
+            return Err(VerifyError::InvalidToken);
+        };
+        let user = self.by_id(link.user).await?.ok_or(VerifyError::InvalidToken)?;
+        if self.by_email(&link.email).await?.is_some_and(|other| other.id != user.id) {
+            return Err(VerifyError::EmailTaken);
+        }
+        let now = now();
+        let used = self.complete_verification(link.id, user.id, &link.email, now).await?;
+        if !used {
+            return Err(VerifyError::InvalidToken);
+        }
+        self.by_id(user.id).await?.ok_or(VerifyError::InvalidToken)
     }
+}
 
-    async fn complete_verification(&self, link: i64, user: i64, email: &str, now: i64) -> Result<bool, auth::Error> {
+impl UserStore {
+    /// In one transaction: mark the link used (only if unused), set the user's email and
+    /// `email_verified_at`. `false` if the link was already used.
+    async fn complete_verification(&self, link: i64, user: i64, email: &str, now: i64) -> Result<bool, sqlx::Error> {
         store::run!(&self.pool, |p| {
             let mut tx = p.begin().await?;
             let used =
@@ -307,4 +417,15 @@ impl auth::Verifications for UserStore {
             Ok(true)
         })
     }
+}
+
+/// SHA-256 of a verification token, as stored (raw bytes).
+fn verification_hash(token: &str) -> Vec<u8> {
+    use sha2::Digest;
+    sha2::Sha256::digest(token.as_bytes()).to_vec()
+}
+
+/// Equal bytes, in time that depends only on the lengths.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0_u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }

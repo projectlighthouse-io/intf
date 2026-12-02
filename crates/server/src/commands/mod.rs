@@ -1,7 +1,7 @@
 //! Commands the binary runs (`intf <command>`), as Laravel for Rust console commands.
 //! `serve` runs when none is given. Each one builds the app's state itself; registered by
-//! the application, they replace Laravel's commands of the same name (`serve`, `route:list`,
-//! `migrate`).
+//! the application, they replace Laravel's commands of the same name (`serve`, `migrate`).
+//! `route:list` is Laravel's own.
 
 use laravel::console::Commands;
 
@@ -11,7 +11,6 @@ use crate::{error::AppError, state::App};
 pub fn register(commands: &mut Commands) {
     commands
         .add::<Serve>()
-        .add::<RouteList>()
         .add::<ConfigShow>()
         .add::<Migrate>()
         .add::<Backup>()
@@ -92,20 +91,6 @@ async fn state() -> Result<App, AppError> {
     App::new(cfg, db)
 }
 
-/// Run one of the toolkit's command functions, whose futures aren't `Send` (Laravel's
-/// commands must be), on a blocking thread.
-// ponytail: goes away with the `route` and `session` swaps.
-async fn toolkit<F, Fut, T>(f: F) -> T
-where
-    F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = T>,
-    T: Send + 'static,
-{
-    tokio::task::spawn_blocking(move || tokio::runtime::Handle::current().block_on(f()))
-        .await
-        .expect("command thread panicked")
-}
-
 /// The exit code for a command's result; errors print the way they always have.
 fn exit<E: std::fmt::Display>(result: Result<(), E>) -> laravel::Result<u8> {
     Ok(result.map_or_else(
@@ -131,32 +116,9 @@ impl Serve {
         exit(
             async {
                 let app = state().await?;
-                crate::framework::mount(laravel, crate::routes::build(app.clone())?, app.clone()).await;
+                crate::framework::mount(laravel, app.clone()).await;
                 laravel.boot().await.map_err(|e| AppError::Config(format!("boot: {e}")))?;
                 serve(&app, laravel.clone().into_router(), self.args).await
-            }
-            .await,
-        )
-    }
-}
-
-/// List the panel's routes.
-#[derive(clap::Parser)]
-#[command(name = "route:list")]
-struct RouteList {
-    #[command(flatten)]
-    args: route::command::ListArgs,
-}
-
-#[laravel::console::command]
-impl RouteList {
-    async fn handle(self) -> laravel::Result<u8> {
-        exit(
-            async {
-                let app = state().await?;
-                let routes = crate::routes::build(app.clone())?;
-                let Ok(()) = toolkit(move || async move { route::command::list(&routes)(&app, self.args).await }).await;
-                Ok::<_, AppError>(())
             }
             .await,
         )
@@ -223,10 +185,7 @@ impl Restore {
 /// Delete expired sessions.
 #[derive(clap::Parser)]
 #[command(name = "session:prune")]
-struct SessionPrune {
-    #[command(flatten)]
-    args: session::command::PruneArgs,
-}
+struct SessionPrune;
 
 #[laravel::console::command]
 impl SessionPrune {
@@ -234,11 +193,16 @@ impl SessionPrune {
         exit(
             async {
                 let app = state().await?;
-                toolkit(move || async move {
-                    session::command::prune(crate::backend::Sessions::new(&app.pool))(&app, self.args).await
-                })
-                .await
-                .map_err(|e| AppError::Config(e.to_string()))
+                let now = domain::time::Timestamp::now().secs();
+                let n = store::run!(&app.pool, |p| {
+                    sqlx::query("DELETE FROM sessions WHERE expires_at <= $1")
+                        .bind(now)
+                        .execute(p)
+                        .await
+                        .map(|r| r.rows_affected())
+                })?;
+                println!("pruned {n} expired session(s)");
+                Ok::<_, AppError>(())
             }
             .await,
         )

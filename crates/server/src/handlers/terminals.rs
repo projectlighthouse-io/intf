@@ -2,7 +2,15 @@
 //! browser's WebSocket must come from the panel itself (Origin) and belong to the user who
 //! opened the session. Only who, when, as whom and why it ended are kept, never contents.
 
-use auth::RecentlyConfirmed;
+use laravel::{
+    auth::{Auth, Authenticated},
+    axum::{Json, extract::Query},
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use domain::{
     activity::{Activity, Actor, NewActivity},
@@ -12,10 +20,6 @@ use domain::{
     time::{Rfc3339, Timestamp},
 };
 use futures_util::{SinkExt, StreamExt};
-use route::{
-    Body, Cx, IntoResponse, Path, Query, Redirect,
-    http::{Response, StatusCode},
-};
 use serde::{Deserialize, Serialize};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -30,7 +34,7 @@ use crate::{
     ws::{WebSocket, WebSocketUpgrade},
 };
 
-type Result<T> = std::result::Result<T, Response<Body>>;
+use super::Result;
 
 fn base(access: &MachineAccess) -> String {
     format!("/pools/{}/machines/{}/terminal", access.pool.pool.uuid, access.machine.uuid)
@@ -46,15 +50,15 @@ pub struct OpenQuery {
 /// page. The shell itself starts when the page's WebSocket attaches. Limited per user by
 /// `[rate_limits] terminal_open`.
 pub async fn open(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
     access: MachineAccess,
-    user: RecentlyConfirmed<User>,
+    user: crate::sudo::RecentlyConfirmed,
     Query(q): Query<OpenQuery>,
 ) -> Result<Redirect> {
     // A shell on the machine: owners and admins only.
     if !access.pool.role.opens_terminals() {
-        return Err(StatusCode::FORBIDDEN.into_response());
+        return Err(super::forbidden());
     }
     let who = Subject { ip: Some(ip.0), user: Some(user.id), ..Subject::default() };
     cx.limits.hit(Feature::TerminalOpen, &who).await.map_err(|e| limited("terminal", e))?;
@@ -73,7 +77,7 @@ pub async fn open(
         .await
         .map_err(server_error)?;
     record(&cx, &access, user.id, Some(ip), Activity::TerminalOpened { session: session.uuid }).await;
-    Ok(Redirect::to(format!("{}/{}", base(&access), session.uuid)))
+    Ok(super::to(format!("{}/{}", base(&access), session.uuid)))
 }
 
 /// A session in the switcher.
@@ -131,16 +135,16 @@ pub struct SessionPath {
 async fn own_session(cx: &App, access: &MachineAccess, session: TerminalSessionUuid) -> Result<TerminalSession> {
     match cx.store.terminal(session).await.map_err(server_error)? {
         Some(s) if s.machine_id == access.machine.id && s.user_id.0 == access.pool.user.id => Ok(s),
-        _ => Err(StatusCode::NOT_FOUND.into_response()),
+        _ => Err(super::not_found()),
     }
 }
 
 /// `GET …/terminal/{session}`.
 pub async fn show(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     access: MachineAccess,
-    Path(SessionPath { session }): Path<SessionPath>,
-) -> Result<inertia::Page<TerminalPage>> {
+    Params(SessionPath { session }): Params<SessionPath>,
+) -> Result<inertia::Page> {
     let s = own_session(&cx, &access, session).await?;
     let names = cx.store.machines(access.pool.pool.id).await.map_err(server_error)?;
     let name_of = |id: domain::ids::MachineId| {
@@ -195,10 +199,10 @@ fn ws_origin(app_url: &str) -> String {
 
 /// `DELETE …/terminal/{session}`: end it.
 pub async fn close(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
     access: MachineAccess,
-    Path(SessionPath { session }): Path<SessionPath>,
+    Params(SessionPath { session }): Params<SessionPath>,
 ) -> Result<Redirect> {
     let s = own_session(&cx, &access, session).await?;
     // End it in the store before detaching: the browser's bridge then finds it ended and
@@ -216,7 +220,7 @@ pub async fn close(
         )
         .await;
     }
-    Ok(Redirect::to(format!("/pools/{}/machines/{}", access.pool.pool.uuid, access.machine.uuid)))
+    Ok(super::to(format!("/pools/{}/machines/{}", access.pool.pool.uuid, access.machine.uuid)))
 }
 
 /// Cross-site WebSocket hijacking: browsers attach cookies to a WebSocket opened by any
@@ -235,23 +239,23 @@ enum FromBrowser {
 
 /// `GET …/terminal/{session}/socket` (WebSocket).
 pub async fn socket(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     access: MachineAccess,
-    Path(SessionPath { session }): Path<SessionPath>,
+    Params(SessionPath { session }): Params<SessionPath>,
     ws: WebSocketUpgrade,
-) -> Result<Response<Body>> {
+) -> Result<Response> {
     if !same_origin(ws.origin(), &cx.cfg.app.url) {
-        return Err(StatusCode::FORBIDDEN.into_response());
+        return Err(super::forbidden());
     }
     let s = own_session(&cx, &access, session).await?;
     if s.ended_at.is_some() {
-        return Err(StatusCode::GONE.into_response());
+        return Err(laravel::abort(410));
     }
     if !cx.agents.is_connected(access.machine.id).await {
-        return Err((StatusCode::CONFLICT, "the machine's agent isn't connected").into_response());
+        return Err(laravel::abort_with(409, "the machine's agent isn't connected"));
     }
     let app = (*cx).clone();
-    Ok(ws.on_upgrade(move |socket| bridge(app, access, s, socket)))
+    Ok(ws.on_upgrade(move |socket| bridge(app, access, s, socket)).into_response())
 }
 
 async fn bridge(app: App, access: MachineAccess, s: TerminalSession, mut socket: WebSocket) {

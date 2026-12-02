@@ -1,6 +1,7 @@
 //! The switch's foundation on Laravel (session, CSRF, sign-in, sudo mode, current team,
 //! Inertia, validation, carrying toolkit sign-ins over), on test routes under `/_t/` in the
-//! `web` group. The app's own pages are still the toolkit's.
+//! `web` group, beside the app's own pages. What the toolkit wrote (argon2 hashes, its session
+//! rows and cookies) is written here as it did.
 
 mod common;
 
@@ -124,11 +125,54 @@ fn set_cookie(res: &common::Res, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Sam signs up through the toolkit's pages (an argon2 hash, as before the switch), and the
-/// browser forgets the toolkit's cookies.
+/// Sam signs up, and the browser forgets its cookies. His password hash is argon2, as the
+/// toolkit wrote them before the switch.
 async fn sam(t: &TestApp) {
+    use argon2::{Argon2, PasswordHasher, password_hash::SaltString};
     t.register_sam().await;
     t.new_browser();
+    let salt = SaltString::encode_b64(b"intf-test-salt16").expect("salt");
+    let hash = Argon2::default().hash_password(PASSWORD.as_bytes(), &salt).expect("hash").to_string();
+    store::run!(&t.app.pool, |p| {
+        sqlx::query("UPDATE users SET password_hash = $1 WHERE email = 'sam@example.com'")
+            .bind(&hash)
+            .execute(p)
+            .await
+            .map(drop)
+    })
+    .expect("argon2");
+}
+
+/// The toolkit's cookie codec, keyed from APP_KEY.
+fn codec(t: &TestApp) -> securecookie::Codec {
+    securecookie::Codec::new(
+        securecookie::Keys::parse(configured::ExposeSecret::expose_secret(&t.app.cfg.crypt.app_key)).expect("keys"),
+    )
+}
+
+/// A toolkit session row signed in as `email` and its cookie, as the toolkit wrote them. Returns
+/// the row's public id.
+async fn toolkit_session(t: &TestApp, email: &str) -> uuid::Uuid {
+    let user = t.user_id(email).await;
+    let (id, public) = ("toolkit-session-id", uuid::Uuid::now_v7());
+    let data = json!({ "data": { "_auth_id": user, "_token": "t" }, "flash": [] }).to_string().into_bytes();
+    let expires = i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("now").as_secs())
+        .expect("secs")
+        + 3600;
+    store::run!(&t.app.pool, |p| {
+        sqlx::query("INSERT INTO sessions (id, data, expires_at, user_id, public_id) VALUES ($1, $2, $3, $4, $5)")
+            .bind(id)
+            .bind(&data)
+            .bind(expires)
+            .bind(user)
+            .bind(public)
+            .execute(p)
+            .await
+            .map(drop)
+    })
+    .expect("toolkit row");
+    t.set_cookie("session", &codec(t).encrypt("session", &id).expect("encrypt"));
+    public
 }
 
 /// Sign in on the Laravel side.
@@ -423,11 +467,10 @@ async fn toolkit_sessions_carry_over() {
     let t = app().await;
     // Signed in by the toolkit: its session cookie and row.
     t.register_sam().await;
+    t.new_browser();
+    store::run!(&t.app.pool, |p| sqlx::query("DELETE FROM sessions").execute(p).await.map(drop)).expect("clean");
+    let public = toolkit_session(&t, "sam@example.com").await;
     let toolkit = t.cookie("session").expect("the toolkit's session cookie");
-    let public: uuid::Uuid = store::run!(&t.app.pool, |p| {
-        sqlx::query_scalar("SELECT public_id FROM sessions WHERE user_id IS NOT NULL").fetch_one(p).await
-    })
-    .expect("the toolkit's row");
 
     let res = t.get("/_t/me").await;
     assert_eq!(res.json()["email"], "sam@example.com", "signed in on Laravel");
@@ -445,9 +488,13 @@ async fn toolkit_remember_cookies_carry_over() {
     let t = app().await;
     t.register_sam().await;
     t.new_browser();
-    let res = t.post("/login", json!({ "email": "sam@example.com", "password": PASSWORD, "remember": true })).await;
-    assert!(res.status.is_redirection(), "{}", res.text());
-    let remember = t.cookie("remember").expect("the toolkit's remember cookie");
+    // The toolkit's remember cookie: signed `(user id, token)`, the token in `users`.
+    let user = t.user_id("sam@example.com").await;
+    store::run!(&t.app.pool, |p| {
+        sqlx::query("UPDATE users SET remember_token = 'toolkit-token' WHERE id = $1").bind(user).execute(p).await.map(drop)
+    })
+    .expect("token");
+    let remember = codec(&t).sign("remember", &(json!(user), "toolkit-token")).expect("sign");
 
     // A browser with only the remember cookie left.
     t.new_browser();
@@ -459,10 +506,6 @@ async fn toolkit_remember_cookies_carry_over() {
 
     // A forged token signs nobody in.
     t.new_browser();
-    let codec = securecookie::Codec::new(
-        securecookie::Keys::parse(configured::ExposeSecret::expose_secret(&t.app.cfg.crypt.app_key)).expect("keys"),
-    );
-    let user = t.user_id("sam@example.com").await;
-    t.set_cookie("remember", &codec.sign("remember", &(json!(user), "not the token")).expect("sign"));
+    t.set_cookie("remember", &codec(&t).sign("remember", &(json!(user), "not the token")).expect("sign"));
     assert_eq!(t.get("/_t/me").await.json()["email"], Value::Null);
 }

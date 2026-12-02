@@ -176,7 +176,7 @@ async fn alerts_page_channels_rules_test_and_the_bell() {
     // Channels: checked per kind, a webhook's secret shown once.
     let channels = format!("/pools/{uuid}/alert-channels");
     let bad = t.post_json(&channels, json!({ "kind": "discord", "url": "https://example.com/hook" })).await;
-    assert_eq!(bad.status, route::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad.status, laravel::axum::http::StatusCode::UNPROCESSABLE_ENTITY);
     let (rx, url) = Receiver::start().await;
     assert!(
         t.post(&channels, json!({ "kind": "webhook", "url": url, "label": "test hook" })).await.status.is_redirection()
@@ -193,7 +193,7 @@ async fn alerts_page_channels_rules_test_and_the_bell() {
     let res = t
         .request_json("PATCH", &rule, json!({ "enabled": true, "threshold_pct": 0, "for_secs": 60, "channels": [] }))
         .await;
-    assert_eq!(res.status, route::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(res.status, laravel::axum::http::StatusCode::UNPROCESSABLE_ENTITY);
     let ok = json!({ "enabled": true, "threshold_pct": 80, "for_secs": 120, "channels": [channel] });
     assert!(t.request("PATCH", &rule, Some(ok)).await.status.is_redirection());
     let page = t.visit(&page_path).await.json();

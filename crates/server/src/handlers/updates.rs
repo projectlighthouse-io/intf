@@ -1,6 +1,15 @@
 //! A pool's Updates page: the agent this panel ships, each machine's version, and rolling
 //! the new one out (owners and admins, in sudo mode).
 
+use laravel::{
+    auth::{Auth, Authenticated},
+    axum::{Json, extract::Query},
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+    session::Session,
+    validation::Valid,
+};
 use domain::{
     activity::Activity,
     ids::MachineUuid,
@@ -8,7 +17,6 @@ use domain::{
     store::{MachineStore, RolloutStore},
     time::Timestamp,
 };
-use route::{Body, Cx, Redirect, http::Response};
 use serde::Serialize;
 
 use super::{invalid, pools::PoolSummary, server_error};
@@ -20,7 +28,7 @@ use crate::{
     users::User,
 };
 
-type Result<T> = std::result::Result<T, Response<Body>>;
+use super::Result;
 
 /// A machine on the Updates page.
 #[derive(Serialize, ts_rs::TS)]
@@ -55,7 +63,7 @@ pub struct UpdatesPage {
 }
 
 /// `GET /pools/{pool}/updates`.
-pub async fn index(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<UpdatesPage>> {
+pub async fn index(cx: crate::edge::Intf, access: PoolAccess) -> Result<inertia::Page> {
     let pool = &access.pool;
     let version = releases::version();
     let machines = cx.store.machines(pool.id).await.map_err(server_error)?;
@@ -94,9 +102,9 @@ pub async fn index(cx: Cx<App>, access: PoolAccess) -> Result<inertia::Page<Upda
 /// `POST /pools/{pool}/agent-rollouts`: update every machine not on this version, one at a
 /// time, the hub last. Owners and admins, sudo mode.
 pub async fn store(
-    cx: Cx<App>,
+    cx: crate::edge::Intf,
     ip: ClientIp,
-    _: auth::RecentlyConfirmed<User>,
+    _: crate::sudo::RecentlyConfirmed,
     access: ManagePool,
 ) -> Result<Redirect> {
     let pool = &access.pool;
@@ -134,5 +142,5 @@ pub async fn store(
     tracing::info!(version, machines = added, "rollout started");
     let event = Activity::RolloutStarted { version: version.to_owned(), machines: usize::try_from(added).unwrap_or(0) };
     crate::activity::pool(&cx, pool, user, Some(ip), event).await;
-    Ok(Redirect::to(format!("/pools/{}/updates", pool.uuid)))
+    Ok(super::to(format!("/pools/{}/updates", pool.uuid)))
 }

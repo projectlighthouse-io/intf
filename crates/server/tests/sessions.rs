@@ -5,7 +5,7 @@
 mod common;
 
 use common::{PASSWORD, TestApp, link_in_last_mail, path_of};
-use route::http::StatusCode;
+use laravel::axum::http::StatusCode;
 use serde_json::json;
 use server::rate_limit::{Feature, KeySpec, Per, RateLimit};
 
@@ -13,7 +13,7 @@ const UA_FIREFOX: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14.5; rv:128.0)
 
 fn set_cookie<'a>(res: &'a common::Res, name: &str) -> Option<&'a str> {
     res.headers
-        .get_all(route::http::header::SET_COOKIE)
+        .get_all(laravel::axum::http::header::SET_COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .find(|c| c.starts_with(&format!("{name}=")))
@@ -175,24 +175,24 @@ async fn remember_me_outlives_the_session_until_sign_out() {
     t.register_sam().await;
     t.post("/logout", json!({})).await;
     let res = t.post("/login", json!({ "email": "sam@example.com", "password": PASSWORD, "remember": true })).await;
-    assert!(set_cookie(&res, "remember").is_some(), "remember cookie set");
-    let remember = t.cookie("remember").expect("remember");
+    assert!(set_cookie(&res, "remember_web").is_some(), "remember cookie set");
+    let remember = t.cookie("remember_web").expect("remember");
 
     // A browser with only that cookie is signed back in, with a new session.
     t.new_browser();
-    t.set_cookie("remember", &remember);
+    t.set_cookie("remember_web", &remember);
     let res = t.visit("/account").await;
     assert_eq!(res.json()["component"], "account/show", "{} {}", res.status, res.text());
     assert!(set_cookie(&res, "session").is_some());
 
     let out = t.post("/logout", json!({})).await;
-    assert!(set_cookie(&out, "remember").is_some_and(|c| c.to_ascii_lowercase().contains("max-age=0")), "expired");
+    assert!(set_cookie(&out, "remember_web").is_some_and(|c| c.to_ascii_lowercase().contains("max-age=0")), "expired");
     t.new_browser();
-    t.set_cookie("remember", &remember);
+    t.set_cookie("remember_web", &remember);
     assert_eq!(t.visit("/account").await.location(), Some("/login"), "dead after sign-out");
 
     t.new_browser();
-    t.set_cookie("remember", "forged");
+    t.set_cookie("remember_web", "forged");
     assert_eq!(t.visit("/account").await.location(), Some("/login"));
 }
 
@@ -202,7 +202,7 @@ async fn changing_the_password_rotates_everything_but_this_browser() {
     t.register_sam().await;
     t.post("/logout", json!({})).await;
     t.post("/login", json!({ "email": "sam@example.com", "password": PASSWORD, "remember": true })).await;
-    let (old_session, old_remember) = (t.cookie("session").expect("s"), t.cookie("remember").expect("r"));
+    let (old_session, old_remember) = (t.cookie("session").expect("s"), t.cookie("remember_web").expect("r"));
     let new = "a much longer new passphrase";
 
     let wrong = t
@@ -222,13 +222,13 @@ async fn changing_the_password_rotates_everything_but_this_browser() {
         .await;
     assert_eq!(res.location(), Some("/account"), "{}", res.text());
     assert_ne!(t.cookie("session").as_deref(), Some(old_session.as_str()), "new session");
-    assert!(set_cookie(&res, "remember").is_some_and(|c| c.to_ascii_lowercase().contains("max-age=0")));
+    assert!(set_cookie(&res, "remember_web").is_some_and(|c| c.to_ascii_lowercase().contains("max-age=0")));
     let page = t.visit("/account").await.json();
     assert_eq!(page["component"], "account/show", "this browser stays in");
     assert!(page["props"]["status"].is_string(), "a status flash: {page}");
     assert!(t.visit("/account").await.json()["props"]["status"].is_null(), "shown once");
 
-    for (name, value) in [("session", old_session), ("remember", old_remember)] {
+    for (name, value) in [("session", old_session), ("remember_web", old_remember)] {
         t.new_browser();
         t.set_cookie(name, &value);
         assert_eq!(t.visit("/account").await.location(), Some("/login"), "old {name} cookie is dead");

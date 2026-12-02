@@ -1,36 +1,26 @@
 //! The client's real IP, through trusted reverse proxies.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use ipnet::IpNet;
-use route::{
-    Body, ClientAddr, FromRequestParts, IntoResponse,
-    http::{HeaderMap, Request, Response, StatusCode, request::Parts},
+use laravel::axum::{
+    extract::{ConnectInfo, FromRequestParts},
+    http::{HeaderMap, Request, header, request::Parts},
 };
 
-/// The client IP for this request, in request extensions. Missing only when the
-/// request did not come through `route::serve` (some tests).
+/// The client IP for this request, in request extensions ([`tag`] puts it there).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClientIp(pub IpAddr);
 
 /// As a handler input. Missing only if the client-IP layer didn't run, a wiring bug.
 impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
-    async fn from_request_parts(parts: &mut Parts, _: &std::sync::Arc<S>) -> Result<Self, Response<Body>> {
+    type Rejection = laravel::Error;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
         parts.extensions.get::<Self>().copied().ok_or_else(|| {
             tracing::error!("no client IP on the request; is the client-IP layer installed?");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            laravel::abort(500)
         })
-    }
-}
-
-/// The same, in a Laravel handler: `client_ip::tag` ran as the route group's layer.
-impl laravel::axum::extract::FromRequestParts<()> for ClientIp {
-    type Rejection = laravel::axum::response::Response;
-
-    async fn from_request_parts(parts: &mut Parts, (): &()) -> Result<Self, Self::Rejection> {
-        <Self as FromRequestParts<()>>::from_request_parts(parts, &std::sync::Arc::new(()))
-            .await
-            .map_err(crate::edge::axum_response)
     }
 }
 
@@ -44,23 +34,25 @@ pub struct Visitor {
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Visitor {
-    async fn from_request_parts(parts: &mut Parts, app: &std::sync::Arc<S>) -> Result<Self, Response<Body>> {
-        let ip = ClientIp::from_request_parts(parts, app).await?;
-        let ua = parts.headers.get(route::http::header::USER_AGENT).and_then(|v| v.to_str().ok());
+    type Rejection = laravel::Error;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let ip = ClientIp::from_request_parts(parts, state).await?;
+        let ua = parts.headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
         Ok(Self { ip, user_agent: ua.map(|s| s.chars().take(512).collect()) })
     }
 }
 
 /// Resolve the client IP and store it as [`ClientIp`]. For `tower::util::MapRequestLayer`.
 ///
-/// `ClientAddr` is rewritten to the client's address too: toolkit layers (login
-/// throttling, the session's device list) read it, and behind a proxy it would
-/// otherwise be the proxy for everyone.
+/// The connection's `ConnectInfo` is rewritten to the client's address too: Laravel reads it
+/// (the session's browser list), and behind a proxy it would otherwise be the proxy for
+/// everyone.
 pub fn tag<B>(mut req: Request<B>, trusted: &[IpNet]) -> Request<B> {
-    if let Some(&ClientAddr(peer)) = req.extensions().get::<ClientAddr>() {
+    if let Some(&ConnectInfo(peer)) = req.extensions().get::<ConnectInfo<SocketAddr>>() {
         let ip = resolve(peer.ip(), req.headers(), trusted);
         req.extensions_mut().insert(ClientIp(ip));
-        req.extensions_mut().insert(ClientAddr(std::net::SocketAddr::new(ip, peer.port())));
+        req.extensions_mut().insert(ConnectInfo(SocketAddr::new(ip, peer.port())));
     }
     req
 }
@@ -94,7 +86,7 @@ pub fn resolve(peer: IpAddr, headers: &HeaderMap, trusted: &[IpNet]) -> IpAddr {
 
 #[cfg(test)]
 mod tests {
-    use route::http::HeaderValue;
+    use laravel::axum::http::HeaderValue;
 
     use super::*;
 
@@ -115,13 +107,13 @@ mod tests {
     }
 
     #[test]
-    fn tag_rewrites_client_addr_for_toolkit_layers() {
+    fn tag_rewrites_the_connection_for_laravel() {
         let mut req = Request::new(());
         req.headers_mut().append("x-forwarded-for", HeaderValue::from_static("1.2.3.4"));
-        req.extensions_mut().insert(ClientAddr("127.0.0.1:5000".parse().expect("addr")));
+        req.extensions_mut().insert(ConnectInfo::<SocketAddr>("127.0.0.1:5000".parse().expect("addr")));
         let req = tag(req, &proxies());
         assert_eq!(req.extensions().get::<ClientIp>(), Some(&ClientIp(ip("1.2.3.4"))));
-        assert_eq!(req.extensions().get::<ClientAddr>().map(|a| a.0.ip()), Some(ip("1.2.3.4")));
+        assert_eq!(req.extensions().get::<ConnectInfo<SocketAddr>>().map(|a| a.0.ip()), Some(ip("1.2.3.4")));
     }
 
     #[test]

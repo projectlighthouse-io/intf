@@ -3,7 +3,7 @@
 mod common;
 
 use common::{PASSWORD, TestApp};
-use route::http::StatusCode;
+use laravel::axum::http::StatusCode;
 use serde_json::json;
 
 #[tokio::test]

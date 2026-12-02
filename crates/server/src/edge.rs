@@ -13,12 +13,21 @@ use laravel::{
 use crate::state::App;
 
 /// The app's state in a Laravel handler, once [`crate::framework::mount`] has run.
+#[derive(Clone)]
 pub struct Intf(pub App);
 
-impl FromRequestParts<()> for Intf {
+impl std::ops::Deref for Intf {
+    type Target = App;
+
+    fn deref(&self) -> &App {
+        &self.0
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Intf {
     type Rejection = Response;
 
-    async fn from_request_parts(_: &mut Parts, _: &()) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(_: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
         crate::framework::state()
             .await
             .map(Self)
@@ -26,13 +35,8 @@ impl FromRequestParts<()> for Intf {
     }
 }
 
-/// A toolkit response as an Axum one, for Laravel handlers that still call toolkit-style code.
-pub fn axum_response(res: route::http::Response<route::Body>) -> Response {
-    res.map(laravel::axum::body::Body::new)
-}
-
-/// Content-Security-Policy, HSTS when on, and the other security headers, as the toolkit
-/// routes send them.
+/// Content-Security-Policy, HSTS when on, and the other security headers.
+#[derive(Clone)]
 pub struct Headers {
     /// The policy, from `middleware::csp`.
     pub csp: HeaderValue,

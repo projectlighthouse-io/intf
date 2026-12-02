@@ -218,3 +218,18 @@ async fn the_feed_shows_the_teams_sign_ins_and_sign_outs() {
         feed["props"]["events"].as_array().expect("events").iter().filter_map(|e| e["data"]["text"].as_str()).collect();
     assert!(texts.contains(&"signed out of the panel") && texts.contains(&"signed in to the panel"), "{texts:?}");
 }
+
+#[tokio::test]
+async fn updates_page_lists_each_machine() {
+    let t = TestApp::new().await;
+    t.sam_with_team().await;
+    let uuid = t.create_pool(json!({ "name": "home" })).await;
+    let pool = pool_id(&t, &uuid).await;
+    add_machine(&t, &pool, "pi", 1, None).await;
+
+    let res = t.visit(&format!("/pools/{uuid}/updates")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    let page = res.json();
+    assert_eq!(page["component"], "pools/updates");
+    assert_eq!(page["props"]["machines"][0]["name"], "pi", "{page}");
+}

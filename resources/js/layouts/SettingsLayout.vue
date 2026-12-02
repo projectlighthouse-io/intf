@@ -5,7 +5,7 @@ import { computed } from 'vue'
 import AppLayout from './AppLayout.vue'
 import { useFeatures } from '../lib/shared'
 
-export type SettingsPage = 'general' | 'tokens' | 'alerts' | 'account'
+export type SettingsPage = 'general' | 'tokens' | 'alerts' | 'updates' | 'account'
 
 /** `pool` is unset on the account page before the team has a pool: then only "Your account". */
 const props = defineProps<{ title: string; pool?: string; page: SettingsPage }>()
@@ -16,6 +16,7 @@ const items = computed(() =>
     props.pool ? { key: 'general', label: 'General & mesh', href: `/pools/${props.pool}/settings` } : null,
     props.pool ? { key: 'tokens', label: 'Join tokens', href: `/pools/${props.pool}/settings/tokens` } : null,
     props.pool && features.value.alerts ? { key: 'alerts', label: 'Alerts', href: `/pools/${props.pool}/settings/alerts` } : null,
+    props.pool ? { key: 'updates', label: 'Agent updates', href: `/pools/${props.pool}/updates` } : null,
     { key: 'account', label: 'Your account', href: '/account' },
   ].filter((i) => i !== null),
 )

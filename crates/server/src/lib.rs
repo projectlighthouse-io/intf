@@ -30,6 +30,7 @@ pub mod routes;
 pub mod sealer;
 pub mod secrets;
 pub mod serve;
+pub mod session_store;
 pub mod shared;
 pub mod social;
 pub mod state;

@@ -46,7 +46,7 @@ pub struct Config {
     pub session: session::Config,
     /// Outgoing mail. Defaults to the `log` driver.
     #[serde(default)]
-    pub mail: mail::Config,
+    pub mail: crate::mailer::MailConfig,
     /// Encryption keys for values at rest.
     pub crypt: CryptConfig,
     /// One limit per feature; every [`crate::rate_limit::Feature`] must be present.
@@ -289,6 +289,7 @@ impl Config {
         if self.accounts.min_password_length < floor || self.accounts.min_password_length > 128 {
             return Err(AppError::Config(format!("accounts.min_password_length: between {floor} and 128")));
         }
+        crate::mailer::from_env(&self.mail).map_err(|e| AppError::Config(format!("mail.from: {e}")))?;
         if self.mail.queue {
             return Err(AppError::Config("mail.queue: there is no queue worker yet; set it to false".into()));
         }
@@ -328,6 +329,8 @@ pub fn laravel_env(cfg: &Config) -> laravel::config::Env {
     if !previous.is_empty() {
         env.push(("APP_PREVIOUS_KEYS", previous));
     }
+    // A bad sender stops startup in `check`; here it only leaves Laravel's default.
+    env.extend(crate::mailer::from_env(&cfg.mail).unwrap_or_default());
     if let Ok(app_env) = std::env::var("APP_ENV") {
         env.push(("APP_ENV", app_env));
     }

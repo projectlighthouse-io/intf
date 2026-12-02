@@ -149,7 +149,7 @@ pub async fn forgot(
 
 async fn send_reset_link(cx: &App, email: &str, token: &str) {
     let link = format!("{}/reset-password/{token}?email={}", cx.cfg.app.url, url_encode(email));
-    deliver(cx, include_str!("../../../../resources/mail/reset-password.md"), email, &[("link", &link)]).await;
+    deliver(include_str!("../../../../resources/mail/reset-password.md"), email, &[("link", &link)]).await;
 }
 
 /// Percent-encode everything outside the unreserved set.
@@ -217,13 +217,8 @@ pub async fn reset(cx: Cx<App>, auth: Auth<User>, ip: ClientIp, input: Valid<Jso
 /// Mail a verification link for `email` (the address being verified).
 pub(crate) async fn send_verification_link(cx: &App, email: &str, token: &str) {
     let link = format!("{}/verify-email/{token}", cx.cfg.app.url);
-    deliver(
-        cx,
-        include_str!("../../../../resources/mail/verify-email.md"),
-        email,
-        &[("email", email), ("link", &link)],
-    )
-    .await;
+    deliver(include_str!("../../../../resources/mail/verify-email.md"), email, &[("email", email), ("link", &link)])
+        .await;
 }
 
 /// Props for `auth/verify-email`.

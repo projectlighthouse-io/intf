@@ -26,8 +26,6 @@ pub struct App {
     pub agents: crate::agents::Agents,
     /// Who runs each background job.
     pub lease: crate::lease::LocalLease,
-    /// Outgoing mail.
-    pub mailer: Arc<dyn mail::Mailer>,
     /// Seals secrets at rest (alert channel settings), keyed from `APP_KEY`.
     pub crypt: Arc<crypt::Encrypter>,
     /// Two-factor sign-in.
@@ -46,10 +44,9 @@ pub type Passkeys = passkeys::Passkeys<PasskeyStore>;
 pub type TwoFactor = factor2::TwoFactor<TwoFactorStore>;
 
 impl App {
-    /// Wrap the config and database, and build the rate limiters and mailer from the config.
+    /// Wrap the config and database, and build the rate limiters from the config.
     pub fn new(cfg: Config, pool: Pool) -> Result<Self, AppError> {
         let limits = RateLimiter::new(&cfg.rate_limits)?;
-        let mailer = crate::mailer::from_config(&cfg)?;
         let crypt = Arc::new(encrypter(&cfg)?);
         let two_factor = Arc::new(two_factor(&cfg, &pool, &limits)?);
         let passkeys = Arc::new(passkeys(&cfg, &pool, &limits)?);
@@ -62,7 +59,6 @@ impl App {
             limits,
             agents,
             lease: crate::lease::LocalLease::default(),
-            mailer,
             crypt,
             two_factor,
             passkeys,

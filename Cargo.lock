@@ -3188,17 +3188,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
-name = "mail"
-version = "0.1.0"
-source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
-dependencies = [
- "configured",
- "lettre",
- "serde",
- "tracing",
-]
-
-[[package]]
 name = "mail-builder"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4587,7 +4576,7 @@ dependencies = [
  "inertia",
  "ipnet",
  "laravel-rust",
- "mail",
+ "lettre",
  "passkeys",
  "proto",
  "reqwest 0.12.28",

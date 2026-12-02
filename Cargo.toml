@@ -14,7 +14,6 @@ license = "AGPL-3.0-only"
 auth = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 crypt = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 configured = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
-mail = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 db = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 passkeys = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 route = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }

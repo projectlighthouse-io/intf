@@ -154,10 +154,7 @@ pub async fn send(app: &App, config: &ChannelConfig, m: &Message<'_>) -> Result<
         ChannelConfig::Email { to } => {
             let template = include_str!("../../../../resources/mail/alert.md");
             let link = m.link.unwrap_or(&app.cfg.app.url);
-            let message = mail::Template::parse(template)
-                .and_then(|t| t.message(to, &[("title", m.title), ("body", m.body), ("link", link)]))
-                .map_err(|e| e.to_string())?;
-            app.mailer.send(message).await.map_err(|e| e.to_string())
+            crate::mailer::send(template, to, &[("title", m.title), ("body", m.body), ("link", link)]).await
         }
         ChannelConfig::Discord { url } => {
             post(

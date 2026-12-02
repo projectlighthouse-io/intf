@@ -30,7 +30,7 @@ struct Mounted(OnceLock<Routes>);
 /// off, so `Routes` sees exactly what it saw before. The router rewrite decides them per group.
 pub fn configure(cfg: &Config) -> Result<ApplicationBuilder, AppError> {
     let (name, connection) = crate::database::laravel_connection(&cfg.database)?;
-    Ok(Application::configure()
+    let app = Application::configure()
         .replace_env(crate::config::laravel_env(cfg))
         .with_config(move |config, _| {
             config.database.default = name.to_owned();
@@ -56,7 +56,8 @@ pub fn configure(cfg: &Config) -> Result<ApplicationBuilder, AppError> {
                     .middleware(Timeout::none());
             });
         })
-        .with_commands(|c, _| crate::commands::register(c)))
+        .with_commands(|c, _| crate::commands::register(c));
+    crate::mailer::configure(app, cfg)
 }
 
 /// Give `app` our routes. Once per application.

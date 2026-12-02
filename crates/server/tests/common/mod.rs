@@ -45,7 +45,7 @@ pub fn config() -> Config {
             pool: db::PoolConfig { max_connections: 1, ..db::PoolConfig::default() },
         },
         logging: LoggingConfig { filter: "off".into(), format: LogFormat::Pretty },
-        mail: mail::Config::default(),
+        mail: server::mailer::MailConfig { url: "memory".into(), ..Default::default() },
         crypt: CryptConfig { app_key: crypt::Keys::generate().into() },
         rate_limits: Feature::ALL
             .iter()
@@ -77,7 +77,7 @@ pub struct TestApp {
     version: String,
     pub app: App,
     /// Every mail the app sent.
-    pub mail: mail::MemoryMailer,
+    pub mail: server::mailer::Outbox,
     pub routes: Routes,
     /// The Laravel application, as `intf serve` runs it: it owns the database pool, and its
     /// router (in front of `routes`) is what `request` and friends go through.
@@ -164,20 +164,19 @@ impl TestApp {
             cfg.database.pool.max_connections = 5;
         }
         let laravel = server::framework::configure(&cfg).expect("configure").create();
-        let mut app = laravel
+        let app = laravel
             .scope(async || {
                 let db = database::pool(&cfg.database).await.expect("db");
                 database::migrate(&db).await.expect("migrate");
                 App::new(cfg, db).expect("app")
             })
             .await;
-        let mail = mail::MemoryMailer::new("intf <noreply@intf.test>");
-        app.mailer = std::sync::Arc::new(mail.clone());
         let routes = routes::build(app.clone()).expect("routes");
         let version = vite::Vite::load(app.cfg.server.root.join("public"), &["resources/js/app.ts"])
             .map(|v| v.manifest_hash().to_owned())
             .unwrap_or_default();
         server::framework::mount(&laravel, routes.clone()).await;
+        let mail = (*laravel.resolve::<server::mailer::Outbox>().await).clone();
         laravel.boot().await.expect("boot");
         let web = laravel.clone().into_router();
         Self { version, app, mail, routes, laravel, web, cookies: Mutex::new(HashMap::new()) }

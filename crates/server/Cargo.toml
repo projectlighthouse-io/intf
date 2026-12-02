@@ -57,6 +57,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["json"] }
 uuid = { workspace = true }
 laravel = { workspace = true }
+identity = { path = "../identity" }
 
 [lints]
 workspace = true

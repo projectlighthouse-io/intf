@@ -27,6 +27,7 @@ pub mod rate_limit;
 pub mod releases;
 pub mod requests;
 pub mod routes;
+pub mod sealer;
 pub mod secrets;
 pub mod serve;
 pub mod shared;

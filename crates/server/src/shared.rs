@@ -63,7 +63,7 @@ struct SharedUser {
 #[ts(export, export_to = "shared.ts")]
 struct SharedTeam {
     #[ts(type = "string")]
-    uuid: teams::Uuid<teams::Team>,
+    uuid: uuid::Uuid,
     name: String,
     /// Owners and admins may open terminals; the UI hides the way in from members.
     can_open_terminals: bool,
@@ -145,16 +145,48 @@ async fn build(app: &App, parts: &mut route::http::request::Parts) -> Shared {
     let user = Auth::<User>::from_request_parts(parts, &unit).await.ok().and_then(|a| a.user().cloned());
     let current =
         CurrentTeam::<TeamRole>::from_request_parts(parts, &unit).await.ok().and_then(CurrentTeam::into_inner);
-    let wants_palette = parts
-        .headers
-        .get("x-inertia-partial-data")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(',').any(|p| p.trim() == "palette"));
-    let wants_notifications = parts
-        .headers
-        .get("x-inertia-partial-data")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(',').any(|p| p.trim() == "notifications"));
+    let team = current.map(|m| SharedTeamOf {
+        id: m.team.id,
+        uuid: m.team.uuid.as_uuid(),
+        name: m.team.name,
+        opens_terminals: m.role.opens_terminals(),
+    });
+    let partial = parts.headers.get("x-inertia-partial-data").and_then(|v| v.to_str().ok());
+    collect(app, user, team, partial).await
+}
+
+/// The current team, as the shared props need it.
+pub struct SharedTeamOf {
+    /// Internal id, for queries.
+    pub id: i64,
+    /// Public id.
+    pub uuid: uuid::Uuid,
+    /// Name.
+    pub name: String,
+    /// The user's role may open terminals.
+    pub opens_terminals: bool,
+}
+
+impl From<&identity::teams::Membership> for SharedTeamOf {
+    fn from(m: &identity::teams::Membership) -> Self {
+        Self { id: m.team.id, uuid: m.team.uuid, name: m.team.name.clone(), opens_terminals: m.role.opens_terminals() }
+    }
+}
+
+/// Every shared prop, as JSON, for `user` and their current `team`. `partial` is the
+/// `X-Inertia-Partial-Data` header: `palette` and `notifications` are only there when it asks.
+pub async fn props(
+    app: &App,
+    user: Option<User>,
+    team: Option<SharedTeamOf>,
+    partial: Option<&str>,
+) -> serde_json::Value {
+    serde_json::to_value(collect(app, user, team, partial).await).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+async fn collect(app: &App, user: Option<User>, current: Option<SharedTeamOf>, partial: Option<&str>) -> Shared {
+    let asks = |prop: &str| partial.is_some_and(|v| v.split(',').any(|p| p.trim() == prop));
+    let (wants_palette, wants_notifications) = (asks("palette"), asks("notifications"));
     let unread = match &user {
         Some(u) => domain::store::NotificationStore::unread_notifications(&app.store, domain::ids::UserId(u.id))
             .await
@@ -169,7 +201,7 @@ async fn build(app: &App, parts: &mut route::http::request::Parts) -> Shared {
     let mut pools = Vec::new();
     let mut palette = None;
     if let Some(team) = &current {
-        let summaries = app.store.pools(TeamId(team.team.id)).await.unwrap_or_default();
+        let summaries = app.store.pools(TeamId(team.id)).await.unwrap_or_default();
         if wants_palette {
             let mut found = Vec::new();
             for p in &summaries {
@@ -208,11 +240,7 @@ async fn build(app: &App, parts: &mut route::http::request::Parts) -> Shared {
             let name = u.name.clone().unwrap_or_else(|| u.email.clone());
             SharedUser { uuid: u.uuid, initials: initials(&name), name, email: u.email }
         }),
-        team: current.map(|m| SharedTeam {
-            uuid: m.team.uuid,
-            name: m.team.name,
-            can_open_terminals: m.role.opens_terminals(),
-        }),
+        team: current.map(|t| SharedTeam { uuid: t.uuid, name: t.name, can_open_terminals: t.opens_terminals }),
         unread_notifications: u32::try_from(unread).unwrap_or(u32::MAX),
         features: Features { alerts: true, updates: false, apps: false },
         pools,

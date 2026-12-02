@@ -37,6 +37,20 @@ struct ErrorPage {
     at: Rfc3339,
 }
 
+/// The `errors/show` props for `status` on `request` (`"GET /path"`), with the request id a
+/// server error shows.
+pub fn props(status: StatusCode, request: String, id: Option<String>) -> serde_json::Value {
+    let page = ErrorPage {
+        status: status.as_u16(),
+        request,
+        back: (status != StatusCode::INTERNAL_SERVER_ERROR).then_some(Back { label: "Back to your pools", href: "/" }),
+        request_id: (status == StatusCode::INTERNAL_SERVER_ERROR).then_some(id).flatten(),
+        version: env!("CARGO_PKG_VERSION"),
+        at: Rfc3339(Timestamp::now()),
+    };
+    serde_json::to_value(page).unwrap_or_else(|_| serde_json::json!({ "status": status.as_u16() }))
+}
+
 /// See the module docs.
 #[derive(Clone, Copy, Default)]
 pub struct ErrorPagesLayer;
@@ -85,16 +99,7 @@ where
             {
                 return Ok(res);
             }
-            let page = ErrorPage {
-                status: status.as_u16(),
-                request,
-                back: (status != StatusCode::INTERNAL_SERVER_ERROR)
-                    .then_some(Back { label: "Back to your pools", href: "/" }),
-                request_id: (status == StatusCode::INTERNAL_SERVER_ERROR).then_some(id).flatten(),
-                version: env!("CARGO_PKG_VERSION"),
-                at: Rfc3339(Timestamp::now()),
-            };
-            let mut rendered = inertia::render("errors/show", page).into_response();
+            let mut rendered = inertia::render("errors/show", props(status, request, id)).into_response();
             *rendered.status_mut() = status;
             Ok(rendered)
         })

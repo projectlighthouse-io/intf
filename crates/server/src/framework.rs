@@ -34,22 +34,39 @@ pub fn configure(cfg: &Config) -> Result<ApplicationBuilder, AppError> {
     let csp = laravel::axum::http::HeaderValue::from_str(&csp).map_err(|e| AppError::Config(format!("csp: {e}")))?;
     let hsts = cfg.server.hsts;
     let trusted: std::sync::Arc<[ipnet::IpNet]> = cfg.server.trusted_proxies.clone().into();
+    let session = crate::web::SessionSettings::new(cfg);
+    let legacy = crate::legacy_sign_in::Capture::new(cfg)?;
+    let pages = crate::pages::Pages::new(&cfg.server.root)?;
     let app = Application::configure()
         .replace_env(crate::config::laravel_env(cfg))
         .with_config(move |config, _| {
             config.database.default = name.to_owned();
             config.database.add_connection(name, connection);
+            session.apply(config);
         })
         .with_services(|app| {
             app.instance(Mounted::default());
+            app.instance(crate::guard::Users);
+            // Sessions live in our `sessions` table, through the app's pool once mounted.
+            app.sessions().extend(crate::web::DRIVER, |app| async move {
+                let mounted = app.resolve::<Mounted>().await?;
+                let pool = mounted.0.get().map(|(_, state)| state.pool.clone());
+                pool.map(crate::session_store::Sessions)
+                    .ok_or_else(|| laravel::Error::new(503, crate::error::AppError::Config("starting".into())))
+            });
         })
-        .with_middleware(|m, _| {
+        .with_auth(|auth, _| {
+            auth.session::<crate::guard::Users>();
+        })
+        .with_errors(|errors, _| crate::pages::error_pages(errors))
+        .with_middleware(move |m, _| {
             m.remove::<SecurityHeaders>()
                 .remove::<TrustHosts>()
                 .remove::<HandleCors>()
                 .remove::<SpoofMethods>()
                 .remove::<TrimStrings>()
                 .remove::<ConvertEmptyStringsToNull>();
+            m.web(|web| crate::web::group(web, legacy, pages));
         })
         .with_routing(move |routing, _| {
             routing.routes(move |route| {

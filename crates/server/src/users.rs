@@ -93,6 +93,32 @@ impl UserStore {
         })
     }
 
+    /// The user with this internal id.
+    pub async fn by_id(&self, id: i64) -> Result<Option<User>, sqlx::Error> {
+        store::run!(&self.pool, |p| {
+            sqlx::query_as(sqlx::AssertSqlSafe(&*format!("SELECT {USER} FROM users WHERE id = $1")))
+                .bind(id)
+                .fetch_optional(p)
+                .await
+        })
+    }
+
+    /// Store a new password hash (a rehash, or a changed password).
+    pub async fn store_password_hash(&self, id: i64, hash: &str) -> Result<(), sqlx::Error> {
+        store::run!(&self.pool, |p| {
+            sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2").bind(hash).bind(id).execute(p).await?;
+            Ok(())
+        })
+    }
+
+    /// Store a new "remember me" token.
+    pub async fn store_remember_token(&self, id: i64, token: &str) -> Result<(), sqlx::Error> {
+        store::run!(&self.pool, |p| {
+            sqlx::query("UPDATE users SET remember_token = $1 WHERE id = $2").bind(token).bind(id).execute(p).await?;
+            Ok(())
+        })
+    }
+
     /// Whether any account exists. Before the first one, sign-up is open.
     pub async fn any(&self) -> Result<bool, sqlx::Error> {
         store::run!(&self.pool, |p| { sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users)").fetch_one(p).await })

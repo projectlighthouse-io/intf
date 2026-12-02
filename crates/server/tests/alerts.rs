@@ -94,7 +94,7 @@ async fn offline_alert_opens_once_sends_signed_and_closes() {
         pool_id: pool.id,
         kind: ChannelKind::Webhook,
         name: "test".into(),
-        config: config.seal(&t.app.crypt).expect("seal"),
+        config: config.seal(&*t.app.sealer).expect("seal"),
         created_by: UserId(1),
     };
     let channel = t.app.store.create_alert_channel(channel, Timestamp::now()).await.expect("channel");

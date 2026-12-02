@@ -6,8 +6,8 @@ use domain::alerts::ChannelKind;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
-/// `crypt` purpose: a sealed channel config opens only as one.
-const PURPOSE: &[u8] = b"intf.alert_channel.v1";
+/// Sealer purpose: a sealed channel config opens only as one.
+pub const PURPOSE: &str = "intf.alert_channel.v1";
 
 /// A channel's settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,18 +134,17 @@ impl ChannelConfig {
     ///
     /// # Errors
     /// Encryption failed.
-    pub fn seal(&self, crypt: &crypt::Encrypter) -> Result<Vec<u8>, String> {
+    pub fn seal(&self, sealer: &dyn identity::Sealer) -> Result<Vec<u8>, String> {
         let json = serde_json::to_vec(self).map_err(|e| e.to_string())?;
-        crypt.encrypt(PURPOSE, &json).map_err(|e| e.to_string())
+        sealer.seal(PURPOSE, &json).map_err(|e| e.to_string())
     }
 
     /// Open what [`seal`](Self::seal) made.
     ///
     /// # Errors
     /// Wrong key (APP_KEY changed) or a damaged value.
-    pub fn open(sealed: &[u8], crypt: &crypt::Encrypter) -> Result<Self, String> {
-        let json =
-            crypt.decrypt(PURPOSE, sealed).map_err(|_| "can't open the channel's settings: was APP_KEY changed?")?;
+    pub fn open(sealed: &[u8], sealer: &dyn identity::Sealer) -> Result<Self, String> {
+        let json = sealer.open(PURPOSE, sealed).ok_or("can't open the channel's settings: was APP_KEY changed?")?;
         serde_json::from_slice(&json).map_err(|e| e.to_string())
     }
 }
@@ -195,12 +194,18 @@ mod tests {
 
     #[test]
     fn sealed_configs_open_only_with_the_same_key() {
-        let a = crypt::Encrypter::new(crypt::Keys::parse(&crypt::Keys::generate()).expect("keys"));
-        let b = crypt::Encrypter::new(crypt::Keys::parse(&crypt::Keys::generate()).expect("keys"));
+        let key = crypt::Keys::generate();
+        let a = crate::sealer::AppSealer::from_app_key(&key).expect("keys");
+        let b = crate::sealer::AppSealer::from_app_key(&crypt::Keys::generate()).expect("keys");
         let cfg = ChannelConfig::Ntfy { url: "https://ntfy.sh/t".into(), token: Some("tk".into()) };
         let sealed = cfg.seal(&a).expect("seal");
         assert!(!String::from_utf8_lossy(&sealed).contains("tk"), "the token isn't readable at rest");
         assert_eq!(ChannelConfig::open(&sealed, &a).expect("open"), cfg);
         assert!(ChannelConfig::open(&sealed, &b).is_err());
+
+        // A config the toolkit sealed (before Laravel) still opens.
+        let toolkit = crypt::Encrypter::new(crypt::Keys::parse(&key).expect("keys"));
+        let old = toolkit.encrypt(PURPOSE.as_bytes(), &serde_json::to_vec(&cfg).expect("json")).expect("seal");
+        assert_eq!(ChannelConfig::open(&old, &a).expect("open old"), cfg);
     }
 }

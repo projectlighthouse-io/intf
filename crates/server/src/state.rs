@@ -26,8 +26,9 @@ pub struct App {
     pub agents: crate::agents::Agents,
     /// Who runs each background job.
     pub lease: crate::lease::LocalLease,
-    /// Seals secrets at rest (alert channel settings), keyed from `APP_KEY`.
-    pub crypt: Arc<crypt::Encrypter>,
+    /// Seals secrets at rest (alert channel settings), keyed from `APP_KEY`: Laravel's format,
+    /// still opening the toolkit's.
+    pub sealer: Arc<crate::sealer::AppSealer>,
     /// Two-factor sign-in.
     pub two_factor: Arc<TwoFactor>,
     /// Passkey sign-in and management.
@@ -47,7 +48,7 @@ impl App {
     /// Wrap the config and database, and build the rate limiters from the config.
     pub fn new(cfg: Config, pool: Pool) -> Result<Self, AppError> {
         let limits = RateLimiter::new(&cfg.rate_limits)?;
-        let crypt = Arc::new(encrypter(&cfg)?);
+        let sealer = Arc::new(crate::sealer::AppSealer::new(&cfg)?);
         let two_factor = Arc::new(two_factor(&cfg, &pool, &limits)?);
         let passkeys = Arc::new(passkeys(&cfg, &pool, &limits)?);
         let store = store::SqlStore::new(pool.clone());
@@ -59,7 +60,7 @@ impl App {
             limits,
             agents,
             lease: crate::lease::LocalLease::default(),
-            crypt,
+            sealer,
             two_factor,
             passkeys,
             draining: Arc::new(tokio::sync::watch::channel(false).0),
@@ -75,14 +76,6 @@ impl App {
     pub fn is_draining(&self) -> bool {
         *self.draining.borrow()
     }
-}
-
-/// The encrypter `APP_KEY` keys.
-fn encrypter(cfg: &Config) -> Result<crypt::Encrypter, AppError> {
-    use configured::ExposeSecret;
-    let keys = crypt::Keys::parse(cfg.crypt.app_key.expose_secret())
-        .map_err(|e| AppError::Config(format!("crypt.app_key: {e}")))?;
-    Ok(crypt::Encrypter::new(keys))
 }
 
 /// TOTP secrets sealed with `crypt` (keyed from `APP_KEY`), the trusted-browser cookie

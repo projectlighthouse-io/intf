@@ -60,7 +60,7 @@ async fn deliver(app: &App, d: &Delivery) -> Result<(), String> {
     if deleted {
         return Err("the channel was removed".into());
     }
-    let config = ChannelConfig::open(&channel.config, &app.crypt)?;
+    let config = ChannelConfig::open(&channel.config, &*app.sealer)?;
     let id = d.uuid.to_string();
     let event = match d.event {
         DeliveryEvent::Opened => "opened",

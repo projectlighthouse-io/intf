@@ -280,7 +280,7 @@ pub async fn store(
     if matches!(&config, ChannelConfig::Webhook { secret, .. } if secret.is_empty()) {
         return Err(server_error("no randomness for a webhook secret"));
     }
-    let sealed = config.seal(&cx.crypt).map_err(server_error)?;
+    let sealed = config.seal(&*cx.sealer).map_err(server_error)?;
     let new = domain::store::NewChannel {
         pool_id: pool.id,
         kind: form.kind,
@@ -338,7 +338,7 @@ pub async fn test(
     let who = Subject { ip: Some(ip.0), user: Some(access.user.id), ..Subject::default() };
     cx.limits.hit(Feature::AlertTest, &who).await.map_err(|e| super::limited("channel", e))?;
     let c = find(&cx, pool, channel).await?;
-    let config = ChannelConfig::open(&c.config, &cx.crypt).map_err(server_error)?;
+    let config = ChannelConfig::open(&c.config, &*cx.sealer).map_err(server_error)?;
     let link = format!("{}{}", cx.cfg.app.url.trim_end_matches('/'), here(pool));
     let id = uuid::Uuid::now_v7().to_string();
     let m = send::Message {

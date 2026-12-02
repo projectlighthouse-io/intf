@@ -47,6 +47,35 @@ Rule for the whole migration: use Laravel for Rust where it can do the job; intf
 ### Deleted at the end
 `route` (router), `session`, `auth`, `csrf`, `securecookie`, `crypt`, `inertia`, `validate`, `socialite`, `teams`, `factor2`, `passkeys`, `framework::forward` and the fallback. `db`, `configured`, `throttle` only if nothing else needs them. Dev-dependencies on toolkit crates in `crates/identity` (compatibility tests) may stay.
 
+## Foundation (phase A): what handlers stand on
+
+Built on Laravel, wired in `framework::configure`, exercised only by `crates/server/tests/web_foundation.rs` on `/_t/*` test routes (`TestApp::with_web_routes`). No page route has moved yet.
+
+- `web`: the `web` group (`XsrfHeader`, `legacy_sign_in::Capture`, `EncryptCookies`, `StartSession`, `legacy_sign_in::SignIn`, `PreventRequestForgery`, Inertia `pages::Pages`); `SessionSettings` (Laravel's `session` section from `[session]`); `WebSession` (Laravel's session as `identity::SessionData`, also an extractor); `wants_json`, `see_other`.
+- `config::SessionConfig` replaces the toolkit's `session::Config`: same keys (`cookie_name`, `lifetime`, `same_site`, `secure` (ignored)), `deny_unknown_fields`, checked at load.
+- `session_store::PUBLIC_ID` (`_public_id`): the row's public id, in the session.
+- `guard`: `AuthUser` (`Authenticatable`, derefs to `users::User`), `Users` (`UserProvider`), `validate(email, password)`, `login(&auth, &user, remember)`, `attempt(&auth, email, password, remember)`.
+- `sudo`: `RecentlyConfirmed` (extractor), `RequireConfirmedPassword` (middleware), `mark_confirmed`, `recently_confirmed`, `intended`, `CONFIRM_PATH`, `TIMEOUT`; session keys `_auth_password_confirmed_at`, `_auth_intended` (the toolkit's).
+- `current_team`: `CurrentTeam { user, membership }` (extractor), `RequireCurrentTeam` (middleware), `MaybeTeam`.
+- `pages`: `Pages` (`laravel::inertia::Middleware`), `error_pages` (installed with `with_errors`); `shared::props` (the shared props from a user and `SharedTeamOf`).
+- `requests::teams::StoreTeam`: the worked validation example.
+- `legacy_sign_in`: `Capture`, `SignIn`.
+
+## Findings (phase A)
+
+- **XSRF cookie encoding.** Laravel encrypts every cookie value (its encrypter; an HMAC of the cookie name inside) and percent-encodes the base64 result in `Set-Cookie` (`%2B`, `%2F`, `%3D`). `PreventRequestForgery` decrypts `X-XSRF-TOKEN` exactly as sent. Browsers (axios) decode the cookie before sending it; `TestApp` echoes the raw cookie, which gave 419. `web::XsrfHeader` percent-decodes the header first (base64 never contains `%`, so a decoded value passes unchanged). `TestApp` needs no change.
+- **Session settings** go into Laravel's config in `with_config` (`web::SessionSettings::apply`), not through `laravel_env`: `SESSION_LIFETIME` is whole minutes and our lifetime is any duration. Driver `intf` (`Driver::Custom`), registered in `with_services` (`sessions().extend`), store built from the mounted app's pool. Cookie: `[session] cookie_name` (tests: `session`), `HttpOnly`, `SameSite` from config, `Secure` = `server.secure_cookies`, `Max-Age` = lifetime, `Path=/`. `XSRF-TOKEN`: same attributes, not `HttpOnly`.
+- **Public id across sign-in.** Laravel destroys the old row and writes a new one at `regenerate`. `session_store` now puts the row's `public_id` into the payload it reads (`_public_id`), and a new row takes the payload's `_public_id` when there is one, so the browser list id survives sign-in. A brand-new session gets its id when first written; the handler sees it from the next request.
+- **Remember cookie name: not configurable.** `remember_web` is a constant in `laravel-rust-http` (`auth/guard.rs`), value = encrypted JSON `{id, token, fingerprint}`, 400 days. The behaviour tests' `remember` cookie (`sessions.rs`) becomes `remember_web` when the sign-in handlers move.
+- **Password checks.** Laravel's `Auth::attempt`/`validate`, `Auth::check_password` and the `current_password` rule check bcrypt only. Use `guard::validate`/`attempt` (argon2 or bcrypt, rehash) and `passwords::check` for current-password fields. bcrypt reads at most 72 bytes and `hash::make` refuses longer passwords (422), while `MAX_PASSWORD` is 128 and `min_password_length` may be up to 128: `guard::validate` keeps the argon2 hash of a password over 72 bytes; sign-up and password change need a decision (cap at 72 bytes, or keep argon2 for long passwords).
+- **Fingerprints.** Laravel stores a keyed fingerprint of the password hash in the session and the remember cookie; a changed hash ends them. The argon2 → bcrypt rehash at a user's first password sign-in after the switch therefore signs out that user's other (carried-over) sessions once. The rehash happens before login, so the new session itself stays.
+- **Guests.** `Authenticated<AuthUser>` answers a guest with 401 until a handler is marked `#[laravel::auth::page(login)]`; then pages redirect to it (the toolkit sent 303 to `/login`). Mark it when the login page moves.
+- **Error pages.** Laravel's `error_page` renders the component with one prop, `error: {status, message}`; `errors/show` takes `{status, request, back, request_id, version, at}`. So `pages::error_pages` renders it from the error handler (`Errors::respond`) for 403/404/500 on Inertia routes that don't want JSON. It only sees errors (`laravel::abort!`, `Err`), not a handler's bare `StatusCode`: moved handlers return errors.
+- **Shared props** are lazy props (computed once, when a page renders); the user is read before the handler. `palette` and `notifications` are `inertia::optional`: only on a partial reload that names them, as before. Laravel adds `sharedProps` (the shared keys) to the page object; the Vue client ignores it. Page objects are otherwise `{component, props, url, version}` with `props.errors`, and first visits embed `<script data-page="app" type="application/json">` + `<div id="app">`, as the toolkit did.
+- **Validation.** `laravel::validation::Validate` derive with `.message("…")` per rule keeps the toolkit's messages; `required` treats blank text as missing; `max_length` counts characters. JSON: `422 {"message", "errors": {field: [messages]}}`. Inertia: redirect back (`302` after a `POST`; Inertia makes it `303` after `PUT`/`PATCH`/`DELETE`; the toolkit sent `303`) with `props.errors.<field>` = the first message on the next page, once.
+- **Legacy sign-in.** The toolkit session cookie has the same name as Laravel's, and `EncryptCookies` drops values that don't decrypt, so `legacy_sign_in::Capture` reads the toolkit's cookies before it. A browser's first non-GET request after the switch still carries the toolkit's `XSRF-TOKEN`: 419 until a page load gives it Laravel's.
+- **Tests** hash with bcrypt cost 4 (`TestApp::with_web_routes` sets `hashing.rounds`).
+
 ## Gates
 - `cargo test --workspace` green on SQLite and on Postgres (`TEST_DATABASE_URL=postgres://intf@127.0.0.1:5432/intf_test`; two agents.rs tests are flaky on Postgres on master too).
 - Test count ≥ 431; no `#[ignore]`; behaviour tests changed only as this document allows.

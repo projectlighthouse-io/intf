@@ -99,6 +99,17 @@ impl<S: Send + Sync> FromRequestParts<S> for WebSocketUpgrade {
     }
 }
 
+/// The same, in a Laravel handler.
+impl laravel::axum::extract::FromRequestParts<()> for WebSocketUpgrade {
+    type Rejection = laravel::axum::response::Response;
+
+    async fn from_request_parts(parts: &mut Parts, (): &()) -> Result<Self, Self::Rejection> {
+        <Self as FromRequestParts<()>>::from_request_parts(parts, &Arc::new(()))
+            .await
+            .map_err(crate::edge::axum_response)
+    }
+}
+
 impl<S: Send + Sync> route::FromRequest<S> for WebSocketUpgrade {
     fn from_request(
         req: route::http::Request<Body>,

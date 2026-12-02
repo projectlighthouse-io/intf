@@ -23,6 +23,17 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     }
 }
 
+/// The same, in a Laravel handler: `client_ip::tag` ran as the route group's layer.
+impl laravel::axum::extract::FromRequestParts<()> for ClientIp {
+    type Rejection = laravel::axum::response::Response;
+
+    async fn from_request_parts(parts: &mut Parts, (): &()) -> Result<Self, Self::Rejection> {
+        <Self as FromRequestParts<()>>::from_request_parts(parts, &std::sync::Arc::new(()))
+            .await
+            .map_err(crate::edge::axum_response)
+    }
+}
+
 /// Who is asking: the client IP and the `User-Agent`. The user agent is for telling one
 /// browser from another, never for trusting anything.
 pub struct Visitor {

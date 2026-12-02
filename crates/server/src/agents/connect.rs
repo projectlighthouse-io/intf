@@ -1,8 +1,6 @@
 //! `/agent/connect`: the long-lived connection. The agent proves who it is with its
 //! credential, says hello, then beats every few seconds; the server sends configs.
 
-use std::sync::Arc;
-
 use base64::{Engine, engine::general_purpose::STANDARD};
 use domain::{
     activity::{Activity, Actor},
@@ -15,8 +13,8 @@ use domain::{
 };
 use futures_util::{SinkExt, StreamExt};
 use route::{
-    Body, Cx, FromRequestParts, IntoResponse,
-    http::{Response, StatusCode, header, request::Parts},
+    IntoResponse,
+    http::{StatusCode, header, request::Parts},
 };
 use tokio_tungstenite::tungstenite::Message;
 use tracing::Instrument;
@@ -24,6 +22,7 @@ use tracing::Instrument;
 use crate::{
     bus,
     client_ip::ClientIp,
+    edge::Intf,
     rate_limit::{Feature, Subject},
     secrets,
     state::App,
@@ -33,21 +32,23 @@ use crate::{
 /// The machine whose credential is in `Authorization: Bearer`. 401 otherwise.
 pub struct AgentMachine(pub Machine);
 
-impl FromRequestParts<App> for AgentMachine {
-    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Response<Body>> {
-        let unauthorized = || StatusCode::UNAUTHORIZED.into_response();
+impl laravel::axum::extract::FromRequestParts<()> for AgentMachine {
+    type Rejection = StatusCode;
+
+    async fn from_request_parts(parts: &mut Parts, (): &()) -> Result<Self, Self::Rejection> {
+        let app = crate::framework::state().await.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         let token = parts
             .headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
-            .ok_or_else(unauthorized)?;
+            .ok_or(StatusCode::UNAUTHORIZED)?;
         match app.store.machine_by_agent_secret(&secrets::hash(token.trim())).await {
             Ok(Some(m)) => Ok(Self(m)),
-            Ok(None) => Err(unauthorized()),
+            Ok(None) => Err(StatusCode::UNAUTHORIZED),
             Err(e) => {
                 tracing::error!(error = %e, "agent credential");
-                Err(StatusCode::INTERNAL_SERVER_ERROR.into_response())
+                Err(StatusCode::INTERNAL_SERVER_ERROR)
             }
         }
     }
@@ -55,18 +56,17 @@ impl FromRequestParts<App> for AgentMachine {
 
 /// `GET /agent/connect` (WebSocket). Limited per machine by `[rate_limits] agent_connect`.
 pub async fn connect(
-    cx: Cx<App>,
+    Intf(app): Intf,
     ip: ClientIp,
     AgentMachine(machine): AgentMachine,
     ws: WebSocketUpgrade,
-) -> Response<Body> {
+) -> laravel::axum::response::Response {
     let who = Subject { ip: Some(ip.0), machine: Some(machine.id.0), ..Subject::default() };
-    if let Err(e) = cx.limits.hit(Feature::AgentConnect, &who).await {
-        return e.into_response();
+    if let Err(e) = app.limits.hit(Feature::AgentConnect, &who).await {
+        return crate::edge::axum_response(e.into_response());
     }
-    let app = (*cx).clone();
     let span = tracing::info_span!("agent", machine = %machine.uuid, name = %machine.name);
-    ws.on_upgrade(move |socket| run(app, ip, machine, socket).instrument(span))
+    crate::edge::axum_response(ws.on_upgrade(move |socket| run(app, ip, machine, socket).instrument(span)))
 }
 
 async fn run(app: App, ip: ClientIp, machine: Machine, mut socket: WebSocket) {

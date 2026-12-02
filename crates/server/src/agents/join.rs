@@ -17,11 +17,12 @@ use domain::{
     types::{IpAddress, MachineName, WgPublicKey},
 };
 use futures_util::{SinkExt, StreamExt};
-use route::{Body, Cx, IntoResponse, http::Response};
+use route::IntoResponse;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::{
     client_ip::ClientIp,
+    edge::Intf,
     mesh,
     rate_limit::{Feature, Subject},
     secrets,
@@ -33,13 +34,12 @@ use crate::{
 const FIRST_MESSAGE: Duration = Duration::from_secs(10);
 
 /// `GET /agent/join` (WebSocket). Limited per IP by `[rate_limits] join`.
-pub async fn join(cx: Cx<App>, ip: ClientIp, ws: WebSocketUpgrade) -> Response<Body> {
+pub async fn join(Intf(app): Intf, ip: ClientIp, ws: WebSocketUpgrade) -> laravel::axum::response::Response {
     let who = Subject { ip: Some(ip.0), ..Subject::default() };
-    if let Err(e) = cx.limits.hit(Feature::Join, &who).await {
-        return e.into_response();
+    if let Err(e) = app.limits.hit(Feature::Join, &who).await {
+        return crate::edge::axum_response(e.into_response());
     }
-    let app = (*cx).clone();
-    ws.on_upgrade(move |socket| handle(app, ip, socket))
+    crate::edge::axum_response(ws.on_upgrade(move |socket| handle(app, ip, socket)))
 }
 
 async fn handle(app: App, ip: ClientIp, mut socket: WebSocket) {

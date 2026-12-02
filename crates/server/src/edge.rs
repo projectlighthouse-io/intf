@@ -26,6 +26,11 @@ impl FromRequestParts<()> for Intf {
     }
 }
 
+/// A toolkit response as an Axum one, for Laravel handlers that still call toolkit-style code.
+pub fn axum_response(res: route::http::Response<route::Body>) -> Response {
+    res.map(laravel::axum::body::Body::new)
+}
+
 /// Content-Security-Policy, HSTS when on, and the other security headers, as the toolkit
 /// routes send them.
 pub struct Headers {

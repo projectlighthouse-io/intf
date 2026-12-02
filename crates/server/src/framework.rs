@@ -33,6 +33,7 @@ pub fn configure(cfg: &Config) -> Result<ApplicationBuilder, AppError> {
     let csp = crate::middleware::csp(&cfg.app.url, cfg.server.dev_origin.as_deref());
     let csp = laravel::axum::http::HeaderValue::from_str(&csp).map_err(|e| AppError::Config(format!("csp: {e}")))?;
     let hsts = cfg.server.hsts;
+    let trusted: std::sync::Arc<[ipnet::IpNet]> = cfg.server.trusted_proxies.clone().into();
     let app = Application::configure()
         .replace_env(crate::config::laravel_env(cfg))
         .with_config(move |config, _| {
@@ -53,12 +54,21 @@ pub fn configure(cfg: &Config) -> Result<ApplicationBuilder, AppError> {
         .with_routing(move |routing, _| {
             routing.routes(move |route| {
                 // No session: health checks and the installer, with our security headers.
-                route.middleware(crate::edge::Headers { csp, hsts }).group(|route| {
+                route.middleware(crate::edge::Headers { csp: csp.clone(), hsts }).group(|route| {
                     route.get("/up", crate::edge::up);
                     route.get("/health/live", crate::edge::live);
                     route.get("/health/ready", crate::edge::ready);
                     route.get("/install.sh", crate::edge::install_script);
                 });
+                // Agents: WebSockets, authenticated by their own credential. The client IP
+                // (through trusted proxies) is the join limit's key and goes on record.
+                let tag = tower::util::MapRequestLayer::new(move |req| crate::client_ip::tag(req, &trusted));
+                route.middleware((laravel::http::layer(tag), crate::edge::Headers { csp: csp.clone(), hsts })).group(
+                    |route| {
+                        route.get(proto::JOIN_PATH, crate::agents::join::join);
+                        route.get(proto::CONNECT_PATH, crate::agents::connect::connect);
+                    },
+                );
                 route
                     .fallback(forward)
                     .middleware(LimitBody::none())

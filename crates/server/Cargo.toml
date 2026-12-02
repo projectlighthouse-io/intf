@@ -68,3 +68,4 @@ wg = { path = "../wg" }
 http-body-util = "0.1"
 serde_json = { workspace = true }
 totp-rs = { version = "5.7", default-features = false }
+argon2 = "0.5"

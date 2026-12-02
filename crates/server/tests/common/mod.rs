@@ -258,6 +258,21 @@ impl TestApp {
         self.cookies.lock().expect("lock").get(name).cloned()
     }
 
+    /// This browser's cookies, to come back to it with [`set_jar`](Self::set_jar).
+    pub fn jar(&self) -> HashMap<String, String> {
+        self.cookies.lock().expect("lock").clone()
+    }
+
+    /// Switch to the browser whose cookies are `jar`.
+    pub fn set_jar(&self, jar: HashMap<String, String>) {
+        *self.cookies.lock().expect("lock") = jar;
+    }
+
+    /// Put a cookie in this browser by hand (a replayed or forged one).
+    pub fn set_cookie(&self, name: &str, value: &str) {
+        self.cookies.lock().expect("lock").insert(name.to_owned(), value.to_owned());
+    }
+
     /// A plain GET, as a browser's first visit.
     pub async fn get(&self, path: &str) -> Res {
         self.send("GET", path, None, false).await
@@ -297,6 +312,18 @@ impl TestApp {
 
     async fn send(&self, method: &str, path: &str, json: Option<serde_json::Value>, inertia: bool) -> Res {
         self.send_with(method, path, json, inertia, &[]).await
+    }
+
+    /// Any request with extra headers (`User-Agent`, `Referer`, `X-Forwarded-For`, ...).
+    pub async fn send_headers(
+        &self,
+        method: &str,
+        path: &str,
+        json: Option<serde_json::Value>,
+        inertia: bool,
+        extra: &[(&str, String)],
+    ) -> Res {
+        self.send_with(method, path, json, inertia, extra).await
     }
 
     async fn send_with(

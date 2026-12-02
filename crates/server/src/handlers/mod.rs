@@ -33,29 +33,6 @@ use validate::Errors;
 
 use crate::{error::AppError, state::App, users::User};
 
-/// `GET /health/live`: the process answers. Never touches the database, so a slow
-/// database doesn't get the process restarted.
-pub async fn live(_: Cx<App>) -> Result<&'static str, AppError> {
-    Ok("ok")
-}
-
-/// `GET /health/ready`: send traffic here. 503 while draining (SIGTERM) or when the
-/// database doesn't answer.
-pub async fn ready(cx: Cx<App>) -> Result<Response<Body>, AppError> {
-    if cx.is_draining() {
-        return Ok((StatusCode::SERVICE_UNAVAILABLE, "draining").into_response());
-    }
-    domain::store::TeamStore::ping(&cx.store).await?;
-    Ok("ok".into_response())
-}
-
-/// `GET /up`: the process answers and the database responds. For load balancers and
-/// uptime checks; says nothing else about the app.
-pub async fn up(cx: Cx<App>) -> Result<&'static str, AppError> {
-    domain::store::TeamStore::ping(&cx.store).await?;
-    Ok("ok")
-}
-
 /// `GET /`: signed out, the login page; without a team, the team picker; otherwise the
 /// current team's first pool, or "create a pool" when it has none.
 pub async fn home(

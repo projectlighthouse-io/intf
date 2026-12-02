@@ -491,16 +491,3 @@ pub async fn dismiss(
     }
     Ok(Redirect::to(format!("/pools/{}", access.pool.uuid)))
 }
-
-/// `GET /install.sh`: what the Add-machine command runs. Installs the agent from this
-/// panel, joins, and keeps it running under systemd.
-pub async fn install_script(cx: Cx<App>) -> Response<Body> {
-    let script =
-        include_str!("../../../../resources/install.sh").replace("__SERVER__", cx.cfg.app.url.trim_end_matches('/'));
-    let mut res = script.into_response();
-    res.headers_mut().insert(
-        route::http::header::CONTENT_TYPE,
-        route::http::HeaderValue::from_static("text/x-shellscript; charset=utf-8"),
-    );
-    res
-}

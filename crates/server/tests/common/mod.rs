@@ -175,7 +175,7 @@ impl TestApp {
         let version = vite::Vite::load(app.cfg.server.root.join("public"), &["resources/js/app.ts"])
             .map(|v| v.manifest_hash().to_owned())
             .unwrap_or_default();
-        server::framework::mount(&laravel, routes.clone()).await;
+        server::framework::mount(&laravel, routes.clone(), app.clone()).await;
         let mail = (*laravel.resolve::<server::mailer::Outbox>().await).clone();
         laravel.boot().await.expect("boot");
         let web = laravel.clone().into_router();
@@ -262,7 +262,7 @@ impl TestApp {
     ) -> Res {
         // A first GET gets the XSRF-TOKEN cookie, as a page load would.
         if method != "GET" && self.cookie("XSRF-TOKEN").is_none() {
-            Box::pin(self.send("GET", "/up", None, false)).await;
+            Box::pin(self.send("GET", "/login", None, false)).await;
         }
         let mut req = Request::builder().method(method).uri(path);
         let jar = self.cookies.lock().expect("lock").clone();

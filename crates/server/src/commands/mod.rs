@@ -101,7 +101,7 @@ impl Serve {
         exit(
             async {
                 let app = state().await?;
-                crate::framework::mount(laravel, crate::routes::build(app.clone())?).await;
+                crate::framework::mount(laravel, crate::routes::build(app.clone())?, app.clone()).await;
                 laravel.boot().await.map_err(|e| AppError::Config(format!("boot: {e}")))?;
                 serve(&app, laravel.clone().into_router(), self.args).await
             }

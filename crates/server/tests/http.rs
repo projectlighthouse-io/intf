@@ -18,20 +18,25 @@ async fn app(hsts: bool) -> TestApp {
     TestApp::with(|c| c.server.hsts = hsts).await
 }
 
-async fn get(t: &TestApp, path: &str, request_id: Option<&str>) -> Response<route::Body> {
+/// A request to the whole app, as `intf serve` answers it.
+async fn get(t: &TestApp, path: &str, request_id: Option<&str>) -> Response<laravel::axum::body::Body> {
     let mut req = Request::get(path);
     if let Some(id) = request_id {
         req = req.header("x-request-id", id);
     }
-    t.routes.handle(req.body(route::empty()).expect("request")).await
+    let req = req.body(laravel::axum::body::Body::empty()).expect("request");
+    tower::ServiceExt::oneshot(t.web.clone(), req).await.unwrap_or_else(|e| match e {})
 }
 
-async fn text(res: Response<route::Body>) -> String {
+async fn text<B: hyper::body::Body>(res: Response<B>) -> String
+where
+    B::Error: std::fmt::Debug,
+{
     let bytes = res.into_body().collect().await.expect("body").to_bytes();
     String::from_utf8(bytes.to_vec()).expect("utf-8")
 }
 
-fn assert_security_headers(res: &Response<route::Body>) {
+fn assert_security_headers<B>(res: &Response<B>) {
     let h = res.headers();
     assert!(h[header::CONTENT_SECURITY_POLICY].to_str().expect("csp").contains("frame-ancestors 'none'"));
     assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
@@ -48,6 +53,7 @@ async fn up_answers_ok_with_security_headers_and_a_request_id() {
     assert_security_headers(&res);
     assert!(!res.headers().contains_key(header::STRICT_TRANSPORT_SECURITY));
     assert_eq!(res.headers()["x-request-id"].len(), 32);
+    assert!(!res.headers().contains_key(header::SET_COOKIE), "a health check sets no cookies");
     assert_eq!(text(res).await, "ok");
 }
 
@@ -104,7 +110,8 @@ fn errors_hide_details_and_429_says_when_to_retry() {
 async fn csrf_cookie_follows_secure_cookies() {
     for secure in [true, false] {
         let t = TestApp::with(|c| c.server.secure_cookies = secure).await;
-        let res = t.get("/up").await;
+        // A page sets it; health checks set no cookies at all.
+        let res = t.get("/login").await;
         let cookie = res
             .headers
             .get_all(header::SET_COOKIE)

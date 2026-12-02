@@ -12,6 +12,7 @@ pub mod client_ip;
 pub mod commands;
 pub mod config;
 pub mod database;
+pub mod edge;
 pub mod embedded;
 pub mod error;
 pub mod error_pages;

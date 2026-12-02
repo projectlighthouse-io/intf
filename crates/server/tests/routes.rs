@@ -1,8 +1,9 @@
 //! The route table, across Laravel's router and the toolkit routes behind its fallback, must
 //! match `tests/fixtures/routes.txt`: moving a route between them must not drop, add or change
 //! one. Run with `UPDATE_ROUTES=1` to rewrite the file after a deliberate change.
-//! Route names aren't part of it: Laravel for Rust names routes by their handler, and nothing
-//! in intf looks a route up by name.
+//! Route names aren't part of it: Laravel for Rust identifies routes by their handler. The
+//! toolkit handlers still redirect by name (`Redirect::to_route("login")`, eight targets, all
+//! sign-in and account routes); those names go when those routes move.
 
 mod common;
 

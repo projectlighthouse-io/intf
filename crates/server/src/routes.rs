@@ -27,11 +27,7 @@ pub fn register(r: &mut Router<App>) {
         terminals, two_factor,
     };
 
-    r.get("/up", handlers::up).name("up");
-    r.get("/health/live", handlers::live).name("health.live");
-    r.get("/health/ready", handlers::ready).name("health.ready");
     r.get("/", handlers::home).name("home");
-    r.get("/install.sh", handlers::add_machine::install_script).name("install");
     r.get(proto::JOIN_PATH, crate::agents::join::join).name("agent.join");
     r.get(proto::CONNECT_PATH, crate::agents::connect::connect).name("agent.connect");
 

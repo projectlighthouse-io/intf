@@ -130,7 +130,12 @@ const HSTS: &str = "max-age=31536000; includeSubDomains";
 /// Add the security headers to a response, keeping any a handler set itself.
 /// `hsts` only when served over HTTPS (see `server.hsts`).
 pub fn security_headers(mut res: Response<Body>, csp: &HeaderValue, hsts: bool) -> Response<Body> {
-    let h: &mut HeaderMap = res.headers_mut();
+    set_security_headers(res.headers_mut(), csp, hsts);
+    res
+}
+
+/// [`security_headers`] on a header map: for Laravel routes too. Headers already set win.
+pub fn set_security_headers(h: &mut HeaderMap, csp: &HeaderValue, hsts: bool) {
     h.entry(header::CONTENT_SECURITY_POLICY).or_insert_with(|| csp.clone());
     let mut set = |name: HeaderName, value: &'static str| {
         h.entry(name).or_insert(HeaderValue::from_static(value));
@@ -143,7 +148,6 @@ pub fn security_headers(mut res: Response<Body>, csp: &HeaderValue, hsts: bool) 
     if hsts {
         set(header::STRICT_TRANSPORT_SECURITY, HSTS);
     }
-    res
 }
 
 #[cfg(test)]

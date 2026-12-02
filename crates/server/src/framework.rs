@@ -16,11 +16,11 @@ use laravel::{
 };
 use route::{BoxError, Routes};
 
-use crate::{config::Config, error::AppError};
+use crate::{config::Config, error::AppError, state::App};
 
-/// Our routes, set once the app's state is built. Per application, so tests can run many.
+/// Our routes and state, set once the state is built. Per application, so tests can run many.
 #[derive(Default)]
-struct Mounted(OnceLock<Routes>);
+struct Mounted(OnceLock<(Routes, App)>);
 
 /// The application for `cfg`: `.run()` it from `main`, `.create()` it in tests.
 ///
@@ -30,6 +30,9 @@ struct Mounted(OnceLock<Routes>);
 /// off, so `Routes` sees exactly what it saw before. The router rewrite decides them per group.
 pub fn configure(cfg: &Config) -> Result<ApplicationBuilder, AppError> {
     let (name, connection) = crate::database::laravel_connection(&cfg.database)?;
+    let csp = crate::middleware::csp(&cfg.app.url, cfg.server.dev_origin.as_deref());
+    let csp = laravel::axum::http::HeaderValue::from_str(&csp).map_err(|e| AppError::Config(format!("csp: {e}")))?;
+    let hsts = cfg.server.hsts;
     let app = Application::configure()
         .replace_env(crate::config::laravel_env(cfg))
         .with_config(move |config, _| {
@@ -47,8 +50,15 @@ pub fn configure(cfg: &Config) -> Result<ApplicationBuilder, AppError> {
                 .remove::<TrimStrings>()
                 .remove::<ConvertEmptyStringsToNull>();
         })
-        .with_routing(|routing, _| {
-            routing.routes(|route| {
+        .with_routing(move |routing, _| {
+            routing.routes(move |route| {
+                // No session: health checks and the installer, with our security headers.
+                route.middleware(crate::edge::Headers { csp, hsts }).group(|route| {
+                    route.get("/up", crate::edge::up);
+                    route.get("/health/live", crate::edge::live);
+                    route.get("/health/ready", crate::edge::ready);
+                    route.get("/install.sh", crate::edge::install_script);
+                });
                 route
                     .fallback(forward)
                     .middleware(LimitBody::none())
@@ -60,15 +70,20 @@ pub fn configure(cfg: &Config) -> Result<ApplicationBuilder, AppError> {
     crate::mailer::configure(app, cfg)
 }
 
-/// Give `app` our routes. Once per application.
-pub async fn mount(app: &Application, routes: Routes) {
-    let _ = app.resolve::<Mounted>().await.0.set(routes);
+/// Give `app` our routes and state. Once per application.
+pub async fn mount(app: &Application, routes: Routes, state: App) {
+    let _ = app.resolve::<Mounted>().await.0.set((routes, state));
+}
+
+/// Our state, inside a request or task of the application; `None` before [`mount`].
+pub async fn state() -> Option<App> {
+    laravel::resolve::<Mounted>().await.ok().and_then(|m| m.0.get().map(|(_, app)| app.clone()))
 }
 
 /// Hand a request Laravel didn't route to the toolkit router.
 async fn forward(req: axum::extract::Request) -> axum::response::Response {
     let routes = match laravel::resolve::<Mounted>().await {
-        Ok(m) => m.0.get().cloned(),
+        Ok(m) => m.0.get().map(|(routes, _)| routes.clone()),
         Err(_) => None,
     };
     let Some(routes) = routes else {

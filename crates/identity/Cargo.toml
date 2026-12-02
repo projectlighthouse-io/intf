@@ -17,6 +17,9 @@ hmac = "0.12"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"
+sqlx = { workspace = true }
+store = { path = "../store" }
+thiserror = { workspace = true }
 
 [dev-dependencies]
 crypt = { workspace = true }

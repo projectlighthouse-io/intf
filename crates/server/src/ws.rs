@@ -45,7 +45,8 @@ impl WebSocketUpgrade {
         Fut: Future<Output = ()> + Send + 'static,
     {
         let accept = derive_accept_key(self.key.as_bytes());
-        tokio::spawn(async move {
+        // Shares the Laravel context of the request that opened it; the socket outlives it.
+        laravel::task::spawn(async move {
             match self.on_upgrade.await {
                 Ok(upgraded) => {
                     let mut config = WebSocketConfig::default();

@@ -3,8 +3,9 @@
 
 use std::str::FromStr;
 
+use laravel::config::database::ConnectionConfig;
 use sqlx::{
-    postgres::PgPoolOptions,
+    postgres::{PgConnectOptions, PgPoolOptions},
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
 };
 use store::Pool;
@@ -16,27 +17,56 @@ pub fn is_postgres(url: &str) -> bool {
     url.starts_with("postgres://") || url.starts_with("postgresql://")
 }
 
-/// Open the pool `cfg.url` names.
+/// The connection Laravel opens for us, named after its driver: our SQLite settings (WAL,
+/// foreign keys, busy timeout) or Postgres URL, with our pool settings. Laravel owns the one
+/// pool; [`pool`] hands it to the store.
+// ponytail: Laravel has no `min_connections`; the pool warms up on first use instead.
+pub fn laravel_connection(cfg: &DatabaseConfig) -> Result<(&'static str, ConnectionConfig), AppError> {
+    cfg.pool.check().map_err(|e| AppError::Config(e.to_string()))?;
+    let (name, mut conn) = if is_postgres(&cfg.url) {
+        ("postgres", ConnectionConfig::postgres(PgConnectOptions::from_str(&cfg.url)?))
+    } else {
+        ("sqlite", ConnectionConfig::sqlite(sqlite_options(cfg)?))
+    };
+    conn.max_connections = cfg.pool.max_connections;
+    conn = conn.acquire_timeout(cfg.pool.acquire_timeout);
+    conn.idle_timeout = None;
+    conn.max_lifetime = None;
+    if let Some(t) = cfg.pool.idle_timeout {
+        conn = conn.idle_timeout(t);
+    }
+    if let Some(t) = cfg.pool.max_lifetime {
+        conn = conn.max_lifetime(t);
+    }
+    Ok((name, conn))
+}
+
+/// The pool Laravel opened from [`laravel_connection`]. Needs a Laravel context (a command, a
+/// request, a task started with `laravel::task::spawn`).
+pub async fn pool(cfg: &DatabaseConfig) -> Result<Pool, AppError> {
+    let err = |e: laravel::Error| AppError::Config(format!("database: {e}"));
+    if is_postgres(&cfg.url) {
+        let conn = laravel::db::connection_for::<sqlx::Postgres>("postgres").map_err(err)?;
+        return Ok(Pool::Postgres(conn.native_pool().await.map_err(err)?));
+    }
+    let conn = laravel::db::connection_for::<sqlx::Sqlite>("sqlite").map_err(err)?;
+    Ok(Pool::Sqlite(conn.native_pool().await.map_err(err)?))
+}
+
+/// Open a pool of our own, outside the app: for tests that work on database files directly.
 pub async fn connect(cfg: &DatabaseConfig) -> Result<Pool, AppError> {
     cfg.pool.check().map_err(|e| AppError::Config(e.to_string()))?;
     if is_postgres(&cfg.url) {
-        let pool = PgPoolOptions::new()
-            .max_connections(cfg.pool.max_connections)
-            .min_connections(cfg.pool.min_connections)
-            .acquire_timeout(cfg.pool.acquire_timeout)
-            .idle_timeout(cfg.pool.idle_timeout)
-            .max_lifetime(cfg.pool.max_lifetime)
-            .connect(&cfg.url)
-            .await?;
+        let pool = PgPoolOptions::new().max_connections(cfg.pool.max_connections).connect(&cfg.url).await?;
         return Ok(Pool::Postgres(pool));
     }
-    Ok(Pool::Sqlite(sqlite(cfg).await?))
+    let pool =
+        SqlitePoolOptions::new().max_connections(cfg.pool.max_connections).connect_with(sqlite_options(cfg)?).await?;
+    Ok(Pool::Sqlite(pool))
 }
 
-/// SQLite: every connection gets `foreign_keys = ON` (SQLite defaults to off), WAL (readers
-/// don't block the writer) and a busy timeout (writers wait instead of failing at once).
-/// Creates the database file and its directory if missing.
-async fn sqlite(cfg: &DatabaseConfig) -> Result<sqlx::SqlitePool, AppError> {
+/// SQLite as intf runs it. Creates the file's directory.
+fn sqlite_options(cfg: &DatabaseConfig) -> Result<SqliteConnectOptions, AppError> {
     let opts = SqliteConnectOptions::from_str(&cfg.url)?
         .create_if_missing(true)
         .foreign_keys(true)
@@ -48,15 +78,7 @@ async fn sqlite(cfg: &DatabaseConfig) -> Result<sqlx::SqlitePool, AppError> {
     if let Some(dir) = opts.get_filename().parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| AppError::Config(format!("database.url: {}: {e}", dir.display())))?;
     }
-
-    Ok(SqlitePoolOptions::new()
-        .max_connections(cfg.pool.max_connections)
-        .min_connections(cfg.pool.min_connections)
-        .acquire_timeout(cfg.pool.acquire_timeout)
-        .idle_timeout(cfg.pool.idle_timeout)
-        .max_lifetime(cfg.pool.max_lifetime)
-        .connect_with(opts)
-        .await?)
+    Ok(opts)
 }
 
 /// While alive, this process owns the SQLite file: SQLite allows one panel per database.

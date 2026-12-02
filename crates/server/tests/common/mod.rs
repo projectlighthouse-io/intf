@@ -79,8 +79,9 @@ pub struct TestApp {
     /// Every mail the app sent.
     pub mail: mail::MemoryMailer,
     pub routes: Routes,
-    /// Laravel's router in front of `routes`, as `intf serve` runs it. `request` and friends go
-    /// through it.
+    /// The Laravel application, as `intf serve` runs it: it owns the database pool, and its
+    /// router (in front of `routes`) is what `request` and friends go through.
+    pub laravel: laravel::Application,
     pub web: laravel::axum::Router,
     cookies: Mutex<HashMap<String, String>>,
 }
@@ -162,29 +163,38 @@ impl TestApp {
             cfg.database.url = url;
             cfg.database.pool.max_connections = 5;
         }
-        let db = database::connect(&cfg.database).await.expect("db");
-        database::migrate(&db).await.expect("migrate");
-        let mut app = App::new(cfg, db).expect("app");
+        let laravel = server::framework::configure(&cfg).expect("configure").create();
+        let mut app = laravel
+            .scope(async || {
+                let db = database::pool(&cfg.database).await.expect("db");
+                database::migrate(&db).await.expect("migrate");
+                App::new(cfg, db).expect("app")
+            })
+            .await;
         let mail = mail::MemoryMailer::new("intf <noreply@intf.test>");
         app.mailer = std::sync::Arc::new(mail.clone());
         let routes = routes::build(app.clone()).expect("routes");
         let version = vite::Vite::load(app.cfg.server.root.join("public"), &["resources/js/app.ts"])
             .map(|v| v.manifest_hash().to_owned())
             .unwrap_or_default();
-        let web = server::serve::laravel(routes.clone()).await.expect("laravel");
-        Self { version, app, mail, routes, web, cookies: Mutex::new(HashMap::new()) }
+        server::framework::mount(&laravel, routes.clone()).await;
+        laravel.boot().await.expect("boot");
+        let web = laravel.clone().into_router();
+        Self { version, app, mail, routes, laravel, web, cookies: Mutex::new(HashMap::new()) }
     }
 
     /// Serve the app on a local port, as `intf serve` would. Returns `http://127.0.0.1:port`.
     pub async fn listen(&self) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
-        tokio::spawn(server::serve::serve(
-            listener,
-            self.routes.clone(),
-            std::future::pending(),
-            Duration::from_secs(1),
-        ));
+        let (laravel, web) = (self.laravel.clone(), self.web.clone());
+        tokio::spawn(async move {
+            laravel
+                .scope(async || {
+                    server::serve::serve(listener, web, std::future::pending(), Duration::from_secs(1)).await
+                })
+                .await
+        });
         format!("http://{addr}")
     }
 

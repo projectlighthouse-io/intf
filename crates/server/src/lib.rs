@@ -15,6 +15,7 @@ pub mod database;
 pub mod embedded;
 pub mod error;
 pub mod error_pages;
+pub mod framework;
 pub mod handlers;
 pub mod history;
 pub mod lease;

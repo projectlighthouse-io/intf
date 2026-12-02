@@ -8,21 +8,22 @@ use std::time::Duration;
 
 use http_body_util::BodyExt;
 use route::{
-    IntoResponse, Routes,
+    IntoResponse,
     http::{Request, Response, StatusCode, header},
 };
 use server::error::AppError;
 
-async fn app(hsts: bool) -> Routes {
-    TestApp::with(|c| c.server.hsts = hsts).await.routes
+/// The whole app, kept alive: it owns the database pool the routes use.
+async fn app(hsts: bool) -> TestApp {
+    TestApp::with(|c| c.server.hsts = hsts).await
 }
 
-async fn get(routes: &Routes, path: &str, request_id: Option<&str>) -> Response<route::Body> {
+async fn get(t: &TestApp, path: &str, request_id: Option<&str>) -> Response<route::Body> {
     let mut req = Request::get(path);
     if let Some(id) = request_id {
         req = req.header("x-request-id", id);
     }
-    routes.handle(req.body(route::empty()).expect("request")).await
+    t.routes.handle(req.body(route::empty()).expect("request")).await
 }
 
 async fn text(res: Response<route::Body>) -> String {

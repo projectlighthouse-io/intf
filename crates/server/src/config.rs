@@ -297,6 +297,43 @@ impl Config {
     }
 }
 
+/// Laravel's environment, built from our config: our names and values are the source of
+/// truth, and Laravel never reads the process env or `.env` itself (several names mean other
+/// things to it, such as `LOG_FORMAT=pretty`). The database goes over in code instead
+/// (`database::laravel_connection`), so SQLite keeps its pragmas.
+pub fn laravel_env(cfg: &Config) -> laravel::config::Env {
+    use configured::ExposeSecret;
+    // `APP_KEY` is ours, newest first; Laravel wants one key and the rest as previous keys,
+    // each as `base64:…`.
+    let mut keys = cfg
+        .crypt
+        .app_key
+        .expose_secret()
+        .split(',')
+        .map(|k| format!("base64:{}", k.trim().trim_start_matches("base64:")));
+    let key = keys.next().unwrap_or_default();
+    let previous = keys.collect::<Vec<_>>().join(",");
+    let format = match cfg.logging.format {
+        LogFormat::Pretty => "text",
+        LogFormat::Json => "json",
+    };
+    let mut env = vec![
+        ("APP_NAME", cfg.app.name.clone()),
+        ("APP_URL", cfg.app.url.clone()),
+        ("APP_DEBUG", "false".to_owned()),
+        ("APP_KEY", key),
+        ("LOG_FORMAT", format.to_owned()),
+        ("RUST_LOG", cfg.logging.filter.clone()),
+    ];
+    if !previous.is_empty() {
+        env.push(("APP_PREVIOUS_KEYS", previous));
+    }
+    if let Ok(app_env) = std::env::var("APP_ENV") {
+        env.push(("APP_ENV", app_env));
+    }
+    laravel::config::Env::from_iter(env)
+}
+
 /// `config:show`: every key set in files or env vars. Secrets print as `<redacted>`.
 pub fn show() -> Result<(), AppError> {
     println!("{}", Config::load(DIR)?.listing.show());

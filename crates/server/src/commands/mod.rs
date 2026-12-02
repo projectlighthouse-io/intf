@@ -4,7 +4,6 @@
 //! `migrate`).
 
 use laravel::console::Commands;
-use route::Routes;
 
 use crate::{error::AppError, state::App};
 
@@ -55,11 +54,11 @@ refuse! {
     MakeMigration = "make:migration", "Add a pair to migrations/ and migrations-pg/ by hand.";
 }
 
-/// Connect and build what every command but `config:show` needs.
+/// Build what every command but `config:show` needs, on the application's database pool.
 async fn state() -> Result<App, AppError> {
-    // ponytail: main loaded the config too (for logging); loading is cheap and it's one process, one command.
+    // ponytail: main loaded the config too (for logging and the application); loading is cheap.
     let cfg = crate::config::Config::load(crate::config::DIR)?.value;
-    let db = crate::database::connect(&cfg.database).await?;
+    let db = crate::database::pool(&cfg.database).await?;
     App::new(cfg, db)
 }
 
@@ -98,12 +97,13 @@ struct Serve {
 
 #[laravel::console::command(long_running)]
 impl Serve {
-    async fn handle(self) -> laravel::Result<u8> {
+    async fn handle(self, laravel: &laravel::Application) -> laravel::Result<u8> {
         exit(
             async {
                 let app = state().await?;
-                let routes = crate::routes::build(app.clone())?;
-                serve(&app, routes, self.args).await
+                crate::framework::mount(laravel, crate::routes::build(app.clone())?).await;
+                laravel.boot().await.map_err(|e| AppError::Config(format!("boot: {e}")))?;
+                serve(&app, laravel.clone().into_router(), self.args).await
             }
             .await,
         )
@@ -220,7 +220,7 @@ impl SessionPrune {
 pub struct ServeArgs {}
 
 /// `serve`: listen on `server.addr` and serve the routes until the process stops.
-async fn serve(app: &App, routes: Routes, _: ServeArgs) -> Result<(), AppError> {
+async fn serve(app: &App, router: laravel::axum::Router, _: ServeArgs) -> Result<(), AppError> {
     // New code on an old schema fails in odd places (a missing column mid-heartbeat): refuse.
     let pending = crate::database::pending(&app.pool).await?;
     if pending > 0 {
@@ -234,11 +234,11 @@ async fn serve(app: &App, routes: Routes, _: ServeArgs) -> Result<(), AppError> 
     let listener =
         tokio::net::TcpListener::bind(addr).await.map_err(|e| AppError::Config(format!("server.addr {addr}: {e}")))?;
     tracing::info!(%addr, "listening");
-    tokio::spawn(crate::agents::watch::run(app.clone()));
-    tokio::spawn(crate::backup::daily(app.clone()));
-    tokio::spawn(crate::alerts::evaluate::run(app.clone()));
-    tokio::spawn(crate::alerts::deliver::run(app.clone()));
-    tokio::spawn(crate::releases::run(app.clone()));
+    laravel::task::spawn(crate::agents::watch::run(app.clone()));
+    laravel::task::spawn(crate::backup::daily(app.clone()));
+    laravel::task::spawn(crate::alerts::evaluate::run(app.clone()));
+    laravel::task::spawn(crate::alerts::deliver::run(app.clone()));
+    laravel::task::spawn(crate::releases::run(app.clone()));
     let stop = {
         let app = app.clone();
         async move {
@@ -247,7 +247,7 @@ async fn serve(app: &App, routes: Routes, _: ServeArgs) -> Result<(), AppError> 
             app.drain();
         }
     };
-    crate::serve::serve(listener, routes, stop, app.cfg.server.drain_grace)
+    crate::serve::serve(listener, router, stop, app.cfg.server.drain_grace)
         .await
         .map_err(|e| AppError::Config(format!("serve: {e}")))
 }

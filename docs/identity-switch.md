@@ -117,3 +117,9 @@ Built on Laravel, wired in `framework::configure`, exercised only by `crates/ser
 - teams(id, uuid v7 BLOB/uuid, organization_id NULL, name, mesh_range[intf]); team_members(team_id, user_id, role owner|admin|member) PK(team,user); users.current_team_id
 - session keys: `current_team`, `_teams_intended`
 
+
+## Decisions (after phase A)
+- **Password length (decided 2026-12-02): cap new passwords at 72 bytes**, bcrypt's limit. Sign-up, password change and reset reject longer ones with a clear message on the `password` field ("Must be at most 72 bytes." or similar; count UTF-8 bytes, not characters). `accounts.min_password_length` stays as is. Existing users with longer passwords keep their argon2 hash: `passwords::check` verifies it, and it isn't rehashed (bcrypt can't hold it) until they change the password.
+- Accepted one-time effects: a user's first password sign-in after the switch rehashes to bcrypt and signs out their other carried-over sessions once; a browser's first form post after the deploy may get a 419 until it loads a page.
+- Accepted test changes: the remember cookie is `remember_web` (Laravel constant); validation redirects after POST are 302 where the toolkit sent 303. Any other behaviour test change needs a reason written here.
+- The session switches for all pages at once: a page on Laravel can't see a toolkit sign-in and the old-cookie fallback consumes the toolkit row, so pages can't be moved group by group with the suite green in between.

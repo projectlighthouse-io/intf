@@ -93,6 +93,22 @@ impl Keys {
     }
 }
 
+/// The user signed in to a toolkit session row (`sessions.data`): the session crate's JSON,
+/// with the auth crate's `_auth_id` in it. `None` for a guest or anything else.
+pub fn session_user(data: &[u8]) -> Option<i64> {
+    let stored: serde_json::Value = serde_json::from_slice(data).ok()?;
+    stored.get("data")?.get("_auth_id")?.as_i64()
+}
+
+impl Keys {
+    /// A toolkit remember-me cookie (`remember`, signed): the user id and the token to compare
+    /// with `users.remember_token`.
+    pub fn remember(&self, value: &str, max_age: Duration) -> Option<(i64, String)> {
+        let (id, token): (serde_json::Value, String) = self.verify("remember", value, max_age)?;
+        Some((id.as_i64()?, token))
+    }
+}
+
 #[allow(clippy::expect_used, reason = "HMAC takes keys of any length")]
 fn derive(key: &[u8; 32], label: &[u8]) -> [u8; 32] {
     let mut m = <HmacSha256 as Mac>::new_from_slice(key).expect("any key length");
@@ -165,6 +181,25 @@ mod tests {
         let value = codec.encrypt("intf_session", &"0193a1b2c3d4").unwrap();
         assert_eq!(ours.decrypt::<String>("intf_session", &value, DAY).as_deref(), Some("0193a1b2c3d4"));
         assert_eq!(ours.decrypt::<String>("session", &value, DAY), None);
+    }
+
+    #[test]
+    fn finds_the_user_of_a_toolkit_session_row() {
+        let signed_in = br#"{"data":{"_auth_id":42,"_token":"t"},"flash":[],"user_id":42}"#;
+        assert_eq!(session_user(signed_in), Some(42));
+        assert_eq!(session_user(br#"{"data":{"_token":"t"},"flash":[]}"#), None, "a guest");
+        assert_eq!(session_user(b"{\"x\":1}"), None);
+        assert_eq!(session_user(b"not json"), None);
+    }
+
+    #[test]
+    fn reads_remember_cookies() {
+        let (key, ours) = pair();
+        let codec = securecookie::Codec::new(securecookie::Keys::parse(&key).unwrap());
+        let value = codec.sign("remember", &(serde_json::json!(42), "tok")).unwrap();
+        assert_eq!(ours.remember(&value, 400 * DAY), Some((42, "tok".to_owned())));
+        let other = codec.sign("two_factor_trusted", &(serde_json::json!(42), "tok")).unwrap();
+        assert_eq!(ours.remember(&other, 400 * DAY), None, "another cookie's value");
     }
 
     #[test]

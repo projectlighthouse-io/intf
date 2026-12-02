@@ -56,6 +56,8 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["json"] }
 uuid = { workspace = true }
 laravel = { workspace = true }
+# Checks the argon2 password hashes the toolkit wrote; new hashes are Laravel's bcrypt.
+argon2 = { version = "0.5", features = ["std"] }
 identity = { path = "../identity" }
 
 [lints]
@@ -68,7 +70,6 @@ wg = { path = "../wg" }
 http-body-util = "0.1"
 serde_json = { workspace = true }
 totp-rs = { version = "5.7", default-features = false }
-argon2 = "0.5"
 webauthn-authenticator-rs = { version = "0.6.2", features = ["softpasskey"] }
 webauthn-rs-proto = "0.6.2"
 url = "2"

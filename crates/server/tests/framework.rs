@@ -98,3 +98,30 @@ async fn floats_in_tagged_enums_dont_read_back_from_a_json_column() {
     let value: serde_json::Value = serde_json::to_value(&written).expect("to value");
     assert_eq!(serde_json::from_value::<Reading>(value).expect("from value"), written);
 }
+
+/// Passwords hashed by the toolkit (argon2id, any parameters) still match, and ask to be
+/// rehashed; Laravel's bcrypt matches without asking.
+#[tokio::test]
+async fn toolkit_and_laravel_password_hashes_both_check() {
+    use argon2::{Algorithm, Argon2, Params, PasswordHasher, Version, password_hash::SaltString};
+    use server::passwords::{Check, check};
+    let t = common::TestApp::new().await;
+    let salt = SaltString::encode_b64(b"intf-test-salt16").expect("salt");
+    let today = Argon2::default().hash_password(b"correct horse", &salt).expect("hash").to_string();
+    let weak = Argon2::new(Algorithm::Argon2id, Version::V0x13, Params::new(8192, 1, 1, None).expect("params"))
+        .hash_password(b"correct horse", &salt)
+        .expect("hash")
+        .to_string();
+    t.laravel
+        .scope(async || {
+            for old in [&today, &weak] {
+                assert_eq!(check("correct horse", old).await, Check::Match { rehash: true });
+                assert_eq!(check("wrong horse", old).await, Check::NoMatch);
+            }
+            let bcrypt = laravel::hash::make("correct horse").await.expect("bcrypt");
+            assert_eq!(check("correct horse", bcrypt.as_str()).await, Check::Match { rehash: false });
+            assert_eq!(check("wrong horse", bcrypt.as_str()).await, Check::NoMatch);
+            assert_eq!(check("x", "not a hash").await, Check::NoMatch);
+        })
+        .await;
+}

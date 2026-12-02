@@ -13,17 +13,24 @@ workspace = true
 [dependencies]
 base64 = "0.22"
 chacha20poly1305 = "0.10"
+getrandom = "0.3"
 hmac = "0.12"
+percent-encoding = "2"
+# The versions factor2 used: the same QR output and TOTP codes.
+qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"
 sqlx = { workspace = true, features = ["uuid"] }
 store = { path = "../store" }
 thiserror = { workspace = true }
+totp-rs = { version = "5.7", default-features = false }
 uuid = { workspace = true }
 
 [dev-dependencies]
 crypt = { workspace = true }
+# Writes rows and cookies the way the app did before, for the compatibility tests.
+factor2 = { workspace = true, features = ["sqlite", "postgres"] }
 securecookie = { workspace = true }
 teams = { workspace = true, features = ["sqlite"] }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["time"] }

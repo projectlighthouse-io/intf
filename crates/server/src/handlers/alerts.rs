@@ -1,21 +1,13 @@
 //! The pool's Alerts page: what you hear about (rules) and where (channels), "Send test",
 //! and the messages that couldn't be delivered.
 
-use laravel::{
-    auth::{Auth, Authenticated},
-    axum::{Json, extract::Query},
-    http::{IntoResponse, Redirect, Response},
-    inertia,
-    routing::Params,
-    session::Session,
-    validation::Valid,
-};
 use domain::{
     alerts::{AlertKind, AlertRule, ChannelKind, RuleSettings},
     ids::AlertChannelUuid,
     store::{AlertStore, MachineStore, StoreError},
     time::{Rfc3339, Timestamp},
 };
+use laravel::{axum::Json, http::Redirect, inertia, routing::Params, session::Session};
 use serde::{Deserialize, Serialize};
 
 use super::{accounts::flash, invalid, pools::PoolSummary, server_error};
@@ -224,11 +216,7 @@ pub async fn update_rule(
     Json(form): Json<RuleForm>,
 ) -> Result<Redirect> {
     let pool = &access.pool;
-    let rule = rules(&cx, pool)
-        .await?
-        .into_iter()
-        .find(|r| r.kind == kind)
-        .ok_or_else(|| super::not_found())?;
+    let rule = rules(&cx, pool).await?.into_iter().find(|r| r.kind == kind).ok_or_else(super::not_found)?;
     let threshold_pct = if kind.has_threshold() {
         match form.threshold_pct {
             Some(t) if (1.0..=100.0).contains(&t) => Some(t),

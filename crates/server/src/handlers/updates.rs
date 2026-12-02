@@ -1,15 +1,6 @@
 //! A pool's Updates page: the agent this panel ships, each machine's version, and rolling
 //! the new one out (owners and admins, in sudo mode).
 
-use laravel::{
-    auth::{Auth, Authenticated},
-    axum::{Json, extract::Query},
-    http::{IntoResponse, Redirect, Response},
-    inertia,
-    routing::Params,
-    session::Session,
-    validation::Valid,
-};
 use domain::{
     activity::Activity,
     ids::MachineUuid,
@@ -17,6 +8,7 @@ use domain::{
     store::{MachineStore, RolloutStore},
     time::Timestamp,
 };
+use laravel::{http::Redirect, inertia};
 use serde::Serialize;
 
 use super::{invalid, pools::PoolSummary, server_error};
@@ -24,8 +16,6 @@ use crate::{
     access::{ManagePool, PoolAccess},
     client_ip::ClientIp,
     releases::{self, Artifact},
-    state::App,
-    users::User,
 };
 
 use super::Result;

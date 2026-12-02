@@ -1,14 +1,6 @@
 //! Making and revoking API tokens on the account page.
 
-use laravel::{
-    auth::{Auth, Authenticated},
-    axum::{Json, extract::Query},
-    http::{IntoResponse, Redirect, Response},
-    inertia,
-    routing::Params,
-    session::Session,
-    validation::Valid,
-};
+use laravel::{auth::Authenticated, http::Redirect, inertia, routing::Params, session::Session, validation::Valid};
 use std::time::Duration;
 
 use db::Uuid;
@@ -20,8 +12,7 @@ use crate::{
     api_tokens::{ApiToken, Scope},
     client_ip::ClientIp,
     requests::api_tokens::NewApiToken,
-    state::App,
-    users::{User, UserStore},
+    users::UserStore,
 };
 
 /// Flash key for the secret of the token just made: shown once.

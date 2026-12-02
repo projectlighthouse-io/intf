@@ -1,15 +1,7 @@
 //! Adding a machine: a one-time install command, live join progress, and the joined or
 //! failed page afterwards.
 
-use laravel::{
-    auth::{Auth, Authenticated},
-    axum::{Json, extract::Query},
-    http::{IntoResponse, Redirect, Response},
-    inertia,
-    routing::Params,
-    session::Session,
-    validation::Valid,
-};
+use laravel::{axum::extract::Query, http::Redirect, inertia, routing::Params, session::Session, validation::Valid};
 use std::time::Duration;
 
 use domain::{
@@ -388,7 +380,8 @@ pub async fn update_draft(
         cx.store.set_token_labels(t.id, &labels).await.map_err(server_error)?;
     }
     draft.name = input.name.trim().to_owned();
-    draft.kind = serde_json::from_value(serde_json::Value::String(input.kind.clone())).map_err(|_| laravel::abort(400))?;
+    draft.kind =
+        serde_json::from_value(serde_json::Value::String(input.kind.clone())).map_err(|_| laravel::abort(400))?;
     draft.labels = labels;
     session.put(&key, &draft);
     Ok(super::to(format!("/pools/{}/machines/create", pool.uuid)))
@@ -401,15 +394,10 @@ pub struct AttemptPath {
 }
 
 async fn own_attempt(cx: &App, pool: &domain::pools::Pool, uuid: JoinAttemptUuid) -> Result<JoinAttempt> {
-    let attempt =
-        cx.store.attempt(uuid).await.map_err(server_error)?.ok_or_else(|| super::not_found())?;
+    let attempt = cx.store.attempt(uuid).await.map_err(server_error)?.ok_or_else(super::not_found)?;
     // The attempt's token must be this pool's.
     let tokens = cx.store.join_tokens(pool.id).await.map_err(server_error)?;
-    if tokens.iter().any(|t| t.id == attempt.join_token_id) {
-        Ok(attempt)
-    } else {
-        Err(super::not_found())
-    }
+    if tokens.iter().any(|t| t.id == attempt.join_token_id) { Ok(attempt) } else { Err(super::not_found()) }
 }
 
 /// Props for `machines/joined` and `machines/join-failed`.

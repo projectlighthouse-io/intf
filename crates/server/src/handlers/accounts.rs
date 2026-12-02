@@ -53,7 +53,12 @@ pub async fn login_page(cx: Intf) -> Result<inertia::Page> {
 }
 
 /// `POST /logout`: the session ends for good and "remember me" stops working everywhere.
-pub async fn logout(cx: Intf, ip: ClientIp, Authenticated(user): Authenticated<AuthUser>, auth: Auth<AuthUser>) -> Result<Redirect> {
+pub async fn logout(
+    cx: Intf,
+    ip: ClientIp,
+    Authenticated(user): Authenticated<AuthUser>,
+    auth: Auth<AuthUser>,
+) -> Result<Redirect> {
     crate::activity::account(&cx, user.id, Some(ip), domain::activity::Activity::SignedOut).await;
     auth.logout().await?;
     Ok(to("/login"))
@@ -232,7 +237,11 @@ pub struct VerifyPage {
 }
 
 /// `GET /verify-email`: "check your inbox". Verified users move on.
-pub async fn verify_notice(cx: Intf, Authenticated(user): Authenticated<AuthUser>, session: Session) -> Result<Response> {
+pub async fn verify_notice(
+    cx: Intf,
+    Authenticated(user): Authenticated<AuthUser>,
+    session: Session,
+) -> Result<Response> {
     if user.email_verified_at.is_some() {
         return Ok(to("/").into_response());
     }
@@ -252,7 +261,11 @@ pub async fn verify_notice(cx: Intf, Authenticated(user): Authenticated<AuthUser
 }
 
 /// `POST /email/verification-notification`: a new link, at most one a minute.
-pub async fn verify_resend(cx: Intf, Authenticated(user): Authenticated<AuthUser>, session: Session) -> Result<Redirect> {
+pub async fn verify_resend(
+    cx: Intf,
+    Authenticated(user): Authenticated<AuthUser>,
+    session: Session,
+) -> Result<Redirect> {
     let token = users(&cx).verification_token(&user, None).await.map_err(verify_failed)?;
     send_verification_link(&cx, &user.email, &token).await;
     flash(&session, "A new link is on its way.");
@@ -260,7 +273,12 @@ pub async fn verify_resend(cx: Intf, Authenticated(user): Authenticated<AuthUser
 }
 
 /// `GET /verify-email/{token}`: the link from the mail. Works in any browser.
-pub async fn verify(cx: Intf, auth: Auth<AuthUser>, session: Session, Params(token): Params<String>) -> Result<Redirect> {
+pub async fn verify(
+    cx: Intf,
+    auth: Auth<AuthUser>,
+    session: Session,
+    Params(token): Params<String>,
+) -> Result<Redirect> {
     let message = match users(&cx).verify_email(&token).await {
         Ok(_) => "Your email address is verified.",
         Err(VerifyError::InvalidToken) => "This link is invalid or has expired. Ask for a new one.",

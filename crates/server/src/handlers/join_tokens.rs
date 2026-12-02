@@ -1,14 +1,6 @@
 //! Join tokens: the secret an agent uses to join a pool. Shown once, stored hashed.
 
-use laravel::{
-    auth::{Auth, Authenticated},
-    axum::{Json, extract::Query},
-    http::{IntoResponse, Redirect, Response},
-    inertia,
-    routing::Params,
-    session::Session,
-    validation::Valid,
-};
+use laravel::{http::Redirect, inertia, routing::Params, session::Session, validation::Valid};
 use std::time::Duration;
 
 use domain::{
@@ -27,7 +19,6 @@ use crate::{
     client_ip::ClientIp,
     requests::pools::NewJoinToken,
     secrets,
-    state::App,
 };
 
 use super::Result;

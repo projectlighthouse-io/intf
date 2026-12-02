@@ -4,11 +4,7 @@ use std::sync::Arc;
 
 use store::Pool;
 
-use crate::{
-    config::Config,
-    error::AppError,
-    rate_limit::RateLimiter,
-};
+use crate::{config::Config, error::AppError, rate_limit::RateLimiter};
 
 /// Everything a handler or command needs. Cheap to clone.
 #[derive(Clone)]
@@ -58,9 +54,8 @@ impl App {
         let sealer = Arc::new(crate::sealer::AppSealer::new(&cfg)?);
         let two_factor = Arc::new(two_factor(&cfg, &pool, &sealer)?);
         let passkeys = Arc::new(passkeys(&cfg, &pool)?);
-        let limiter = |f| {
-            limits.standalone(f).map(Arc::new).ok_or_else(|| AppError::Config(format!("rate_limits.{f}: missing")))
-        };
+        let limiter =
+            |f| limits.standalone(f).map(Arc::new).ok_or_else(|| AppError::Config(format!("rate_limits.{f}: missing")));
         let login_limiter = limiter(crate::rate_limit::Feature::Login)?;
         let two_factor_limiter = limiter(crate::rate_limit::Feature::TwoFactor)?;
         let store = store::SqlStore::new(pool.clone());

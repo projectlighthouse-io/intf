@@ -20,10 +20,8 @@ pub async fn serve(request: Request) -> super::Result<Response> {
     }
     let app = crate::framework::state().await.ok_or_else(|| laravel::abort(503))?;
     let public = app.cfg.server.root.join("public");
-    let response = tower_http::services::ServeDir::new(public)
-        .oneshot(request.into_http())
-        .await
-        .map_err(super::server_error)?;
+    let response =
+        tower_http::services::ServeDir::new(public).oneshot(request.into_http()).await.map_err(super::server_error)?;
     if !response.status().is_success() && !response.status().is_redirection() {
         return Err(super::not_found());
     }

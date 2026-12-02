@@ -1,14 +1,6 @@
 //! The pool's main pages: overview, network map and activity feed.
 
-use laravel::{
-    auth::{Auth, Authenticated},
-    axum::{Json, extract::Query},
-    http::{IntoResponse, Redirect, Response},
-    inertia,
-    routing::Params,
-    session::Session,
-    validation::Valid,
-};
+use laravel::{axum::extract::Query, inertia};
 use std::collections::HashMap;
 
 use domain::{

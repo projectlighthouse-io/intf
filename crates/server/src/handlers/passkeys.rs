@@ -55,7 +55,11 @@ fn credential<T: DeserializeOwned>(value: &serde_json::Value) -> Result<T> {
 
 /// Run a ceremony's last step under the login limiter: refused while over it, counted when
 /// the answer fails, cleared when it passes. A server failure isn't the user's.
-async fn limited<T>(cx: &App, key: String, finish: impl Future<Output = std::result::Result<T, PasskeyError>>) -> Result<T> {
+async fn limited<T>(
+    cx: &App,
+    key: String,
+    finish: impl Future<Output = std::result::Result<T, PasskeyError>>,
+) -> Result<T> {
     let limiter = &cx.login_limiter;
     let check = limiter.check(&key).await.map_err(server_error)?;
     if !check.allowed {

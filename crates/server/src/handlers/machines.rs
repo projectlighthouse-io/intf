@@ -1,14 +1,6 @@
 //! One machine: its page, editing, removal and pings.
 
-use laravel::{
-    auth::{Auth, Authenticated},
-    axum::{Json, extract::Query},
-    http::{IntoResponse, Redirect, Response},
-    inertia,
-    routing::Params,
-    session::Session,
-    validation::Valid,
-};
+use laravel::{axum::extract::Query, http::Redirect, inertia, validation::Valid};
 use std::time::Duration;
 
 use domain::{
@@ -260,7 +252,7 @@ async fn show_page(
     let pool = &access.pool.pool;
     let m = &access.machine;
     let machines = cx.store.machines(pool.id).await.map_err(store_error)?;
-    let me = machines.iter().find(|x| x.machine.id == m.id).ok_or_else(|| super::not_found())?;
+    let me = machines.iter().find(|x| x.machine.id == m.id).ok_or_else(super::not_found)?;
     let facts = cx.store.facts(m.id).await.map_err(store_error)?;
     let labels = cx
         .store
@@ -484,7 +476,7 @@ pub async fn update(
     let is_hub = pool.hub_machine_id == Some(m.id);
     if input.is_hub && !is_hub {
         let all = cx.store.machines(pool.id).await.map_err(store_error)?;
-        let me = all.iter().find(|x| x.machine.id == m.id).ok_or_else(|| super::not_found())?;
+        let me = all.iter().find(|x| x.machine.id == m.id).ok_or_else(super::not_found)?;
         if me.presence.public_ip.is_none() || me.presence.behind_nat {
             return Err(invalid("is_hub", "A hub needs a public IP the other machines can reach."));
         }
@@ -513,7 +505,12 @@ pub async fn destroy(cx: crate::edge::Intf, ip: ClientIp, access: MachineAccess)
 
 /// `POST …/pings`: ping this machine over the mesh from `from`. The result arrives when
 /// the agent answers; the page reloads `ping` to show it. Limited by `[rate_limits] ping`.
-pub async fn ping(cx: crate::edge::Intf, ip: ClientIp, access: MachineAccess, input: Valid<NewPing>) -> Result<Redirect> {
+pub async fn ping(
+    cx: crate::edge::Intf,
+    ip: ClientIp,
+    access: MachineAccess,
+    input: Valid<NewPing>,
+) -> Result<Redirect> {
     let pool = &access.pool.pool;
     let m = &access.machine;
     let user = access.pool.user.id;

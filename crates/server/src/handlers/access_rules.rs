@@ -2,15 +2,6 @@
 //! "can A reach B on P?" checker. Every change is pushed to the agents at once and goes in
 //! the activity log.
 
-use laravel::{
-    auth::{Auth, Authenticated},
-    axum::{Json, extract::Query},
-    http::{IntoResponse, Redirect, Response},
-    inertia,
-    routing::Params,
-    session::Session,
-    validation::Valid,
-};
 use domain::{
     access::{self, AccessMode, AccessRule, PortRange, Protocol, RuleSpec, Selector, Verdict},
     activity::Activity,
@@ -20,6 +11,7 @@ use domain::{
     time::Timestamp,
     types::Label,
 };
+use laravel::{axum::extract::Query, http::Redirect, inertia, routing::Params, validation::Valid};
 use serde::{Deserialize, Serialize};
 
 use super::{invalid, pools::PoolSummary, server_error};
@@ -30,7 +22,6 @@ use crate::{
     mesh::{self, Access},
     requests::access::{AccessModeChange, AccessRule as RuleForm},
     state::App,
-    users::User,
 };
 
 use super::Result;
@@ -342,7 +333,12 @@ fn here(pool: &domain::pools::Pool) -> String {
 }
 
 /// `POST /pools/{pool}/rules`. Owners and admins.
-pub async fn store(cx: crate::edge::Intf, ip: ClientIp, access: ManagePool, input: Valid<RuleForm>) -> Result<Redirect> {
+pub async fn store(
+    cx: crate::edge::Intf,
+    ip: ClientIp,
+    access: ManagePool,
+    input: Valid<RuleForm>,
+) -> Result<Redirect> {
     let pool = &access.pool;
     let machines = cx.store.machines(pool.id).await.map_err(server_error)?;
     let spec = spec(&input, &machines)?;
@@ -419,12 +415,12 @@ pub async fn mode(
     input: Valid<AccessModeChange>,
 ) -> Result<Redirect> {
     let pool = &access.pool;
-    let mode: AccessMode = serde_json::from_value(serde_json::Value::String(input.mode.clone())).map_err(|_| laravel::abort(400))?;
+    let mode: AccessMode =
+        serde_json::from_value(serde_json::Value::String(input.mode.clone())).map_err(|_| laravel::abort(400))?;
     if pool.access_mode != mode {
         cx.store.set_access_mode(pool.id, mode).await.map_err(server_error)?;
         tracing::warn!(?mode, "access mode changed");
-        crate::activity::pool(&cx, pool, access.user.id, Some(ip), Activity::AccessModeChanged { mode })
-            .await;
+        crate::activity::pool(&cx, pool, access.user.id, Some(ip), Activity::AccessModeChanged { mode }).await;
         agents::push_pool(&cx, pool.id).await;
     }
     Ok(super::to(here(pool)))

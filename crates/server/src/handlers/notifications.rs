@@ -1,15 +1,11 @@
 //! The bell: a person's notifications, the full list, and marking them read.
 
 use laravel::{
-    auth::{Auth, Authenticated},
+    auth::Authenticated,
     axum::{Json, extract::Query},
-    http::{IntoResponse, Redirect, Response},
+    http::Redirect,
     inertia,
-    routing::Params,
-    session::Session,
-    validation::Valid,
 };
-use std::sync::Arc;
 
 use domain::{
     alerts::{Notification, NotificationTone},
@@ -20,7 +16,7 @@ use domain::{
 use serde::{Deserialize, Serialize};
 
 use super::server_error;
-use crate::{state::App, users::User};
+use crate::state::App;
 
 use super::Result;
 

@@ -2,15 +2,6 @@
 //! browser's WebSocket must come from the panel itself (Origin) and belong to the user who
 //! opened the session. Only who, when, as whom and why it ended are kept, never contents.
 
-use laravel::{
-    auth::{Auth, Authenticated},
-    axum::{Json, extract::Query},
-    http::{IntoResponse, Redirect, Response},
-    inertia,
-    routing::Params,
-    session::Session,
-    validation::Valid,
-};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use domain::{
     activity::{Activity, Actor, NewActivity},
@@ -20,6 +11,12 @@ use domain::{
     time::{Rfc3339, Timestamp},
 };
 use futures_util::{SinkExt, StreamExt};
+use laravel::{
+    axum::extract::Query,
+    http::{IntoResponse, Redirect, Response},
+    inertia,
+    routing::Params,
+};
 use serde::{Deserialize, Serialize};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -30,7 +27,6 @@ use crate::{
     client_ip::ClientIp,
     rate_limit::{Feature, Subject},
     state::App,
-    users::User,
     ws::{WebSocket, WebSocketUpgrade},
 };
 

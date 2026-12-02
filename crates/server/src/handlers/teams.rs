@@ -12,7 +12,9 @@ use laravel::{
 use serde::Serialize;
 
 use super::{Result, to};
-use crate::{access::failed, client_ip::ClientIp, edge::Intf, guard::AuthUser, requests::teams::StoreTeam, web::WebSession};
+use crate::{
+    access::failed, client_ip::ClientIp, edge::Intf, guard::AuthUser, requests::teams::StoreTeam, web::WebSession,
+};
 
 /// Props for `teams/select`.
 #[derive(Serialize)]

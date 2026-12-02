@@ -47,3 +47,34 @@ async fn toolkit_sealed_channels_are_rewritten_once() {
     assert_eq!(ChannelConfig::open(&stored, &*t.app.sealer).expect("opens"), config);
     assert_eq!(run(&t.app, Backup::AlreadyTaken).await.expect("again"), 0, "nothing left to do");
 }
+
+#[tokio::test]
+async fn toolkit_sealed_totp_secrets_are_rewritten() {
+    use identity::Sealer;
+    let t = TestApp::new().await;
+    t.register_sam().await;
+    let user = t.user_id("sam@example.com").await;
+    use configured::ExposeSecret;
+    let toolkit = crypt::Encrypter::new(crypt::Keys::parse(t.app.cfg.crypt.app_key.expose_secret()).expect("keys"));
+    let purpose = format!("factor2/totp:{user}");
+    let old = toolkit.encrypt(purpose.as_bytes(), b"twenty random bytes!").expect("seal");
+    store::run!(&t.app.pool, |p| {
+        sqlx::query("INSERT INTO totp_secrets (user_id, secret_encrypted, created_at) VALUES ($1, $2, 0)")
+            .bind(user)
+            .bind(&old)
+            .execute(p)
+            .await
+            .map(drop)
+    })
+    .expect("row");
+
+    assert_eq!(run(&t.app, Backup::AlreadyTaken).await.expect("re-encrypt"), 1);
+    let stored: Vec<u8> = store::run!(&t.app.pool, |p| {
+        sqlx::query_scalar("SELECT secret_encrypted FROM totp_secrets WHERE user_id = $1").bind(user).fetch_one(p).await
+    })
+    .expect("row");
+    assert_ne!(stored[0], 1, "Laravel's format now");
+    assert_eq!(t.app.sealer.open(&purpose, &stored).as_deref(), Some(&b"twenty random bytes!"[..]));
+    assert_eq!(t.app.sealer.open("factor2/totp:0", &stored), None, "bound to the user");
+    assert_eq!(run(&t.app, Backup::AlreadyTaken).await.expect("again"), 0);
+}

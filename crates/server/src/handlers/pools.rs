@@ -1,14 +1,5 @@
 //! Pools: create, show, settings (name, ports, hub), delete.
 
-use laravel::{
-    auth::{Auth, Authenticated},
-    axum::{Json, extract::Query},
-    http::{IntoResponse, Redirect, Response},
-    inertia,
-    routing::Params,
-    session::Session,
-    validation::Valid,
-};
 use domain::{
     activity::Activity,
     ids::{MachineUuid, PoolUuid, TeamId},
@@ -19,15 +10,15 @@ use domain::{
     time::Rfc3339,
     types::{Cidr, Port, Secs, Slug},
 };
+use laravel::{http::Redirect, inertia, validation::Valid};
 use serde::Serialize;
 
 use super::{invalid, server_error};
 use crate::{
-    access::{ManagePool, PoolAccess, TeamRole},
+    access::{ManagePool, PoolAccess},
     client_ip::ClientIp,
     requests::pools::{NewPool, PoolSettings},
     state::App,
-    users::User,
 };
 
 use super::Result;
@@ -170,11 +161,7 @@ pub struct SettingsPage {
     open: Option<&'static str>,
 }
 
-async fn settings_page(
-    cx: &App,
-    access: &PoolAccess,
-    open: Option<&'static str>,
-) -> Result<inertia::Page> {
+async fn settings_page(cx: &App, access: &PoolAccess, open: Option<&'static str>) -> Result<inertia::Page> {
     let pool = &access.pool;
     let machines = cx.store.machines(pool.id).await.map_err(store_error)?;
     let hub_uuid =

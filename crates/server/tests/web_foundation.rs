@@ -156,9 +156,10 @@ async fn toolkit_session(t: &TestApp, email: &str) -> uuid::Uuid {
     let user = t.user_id(email).await;
     let (id, public) = ("toolkit-session-id", uuid::Uuid::now_v7());
     let data = json!({ "data": { "_auth_id": user, "_token": "t" }, "flash": [] }).to_string().into_bytes();
-    let expires = i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("now").as_secs())
-        .expect("secs")
-        + 3600;
+    let expires =
+        i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("now").as_secs())
+            .expect("secs")
+            + 3600;
     store::run!(&t.app.pool, |p| {
         sqlx::query("INSERT INTO sessions (id, data, expires_at, user_id, public_id) VALUES ($1, $2, $3, $4, $5)")
             .bind(id)
@@ -491,7 +492,11 @@ async fn toolkit_remember_cookies_carry_over() {
     // The toolkit's remember cookie: signed `(user id, token)`, the token in `users`.
     let user = t.user_id("sam@example.com").await;
     store::run!(&t.app.pool, |p| {
-        sqlx::query("UPDATE users SET remember_token = 'toolkit-token' WHERE id = $1").bind(user).execute(p).await.map(drop)
+        sqlx::query("UPDATE users SET remember_token = 'toolkit-token' WHERE id = $1")
+            .bind(user)
+            .execute(p)
+            .await
+            .map(drop)
     })
     .expect("token");
     let remember = codec(&t).sign("remember", &(json!(user), "toolkit-token")).expect("sign");

@@ -2,15 +2,6 @@
 //! them) and its lines, filtered by source, level, time and words. A live tail is the page
 //! asking again for `logs` every few seconds.
 
-use laravel::{
-    auth::{Auth, Authenticated},
-    axum::{Json, extract::Query},
-    http::{IntoResponse, Redirect, Response},
-    inertia,
-    routing::Params,
-    session::Session,
-    validation::Valid,
-};
 use domain::{
     ids::LogSourceUuid,
     logs::{LogLevel, LogQuery, LogSourceKind},
@@ -18,6 +9,7 @@ use domain::{
     store::{LogStore, StoreError},
     time::{Rfc3339, Timestamp},
 };
+use laravel::{axum::Json, http::Redirect, routing::Params};
 use serde::{Deserialize, Serialize};
 
 use super::{invalid, server_error};
@@ -217,7 +209,7 @@ pub async fn destroy(
     manages(&access)?;
     let m = &access.machine;
     let sources = cx.store.log_sources(m.id).await.map_err(server_error)?;
-    let s = sources.iter().find(|s| s.uuid == source).ok_or_else(|| super::not_found())?;
+    let s = sources.iter().find(|s| s.uuid == source).ok_or_else(super::not_found)?;
     cx.store.delete_log_source(s.id).await.map_err(server_error)?;
     tracing::info!(source = %s.uuid, "log source removed");
     push(&cx, m).await;

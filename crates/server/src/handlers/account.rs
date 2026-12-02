@@ -224,10 +224,7 @@ pub async fn change_password(
 ) -> Result<Response> {
     cx.cfg.accounts.check_password(&input.password).map_err(|m| invalid("password", m))?;
     let Some(hash) = user.password_hash.clone() else {
-        return Err(invalid(
-            "current_password",
-            "This account has no password yet. Use “Forgot password” to set one.",
-        ));
+        return Err(invalid("current_password", "This account has no password yet. Use “Forgot password” to set one."));
     };
     if !matches!(crate::passwords::check(&input.current_password, &hash).await, crate::passwords::Check::Match { .. }) {
         return Err(invalid("current_password", "That's not your current password."));
@@ -285,7 +282,11 @@ pub async fn confirm(
 
 /// `DELETE /account/sessions/{session}`: sign one browser out. Sudo mode, so a stolen
 /// session can't lock the owner out.
-pub async fn end_session(cx: Intf, RecentlyConfirmed(user): RecentlyConfirmed, Params(id): Params<uuid::Uuid>) -> Result<Redirect> {
+pub async fn end_session(
+    cx: Intf,
+    RecentlyConfirmed(user): RecentlyConfirmed,
+    Params(id): Params<uuid::Uuid>,
+) -> Result<Redirect> {
     match crate::sessions::end(&cx.pool, user.id, id).await.map_err(server_error)? {
         true => Ok(to("/account")),
         false => Err(super::not_found()),
@@ -293,7 +294,11 @@ pub async fn end_session(cx: Intf, RecentlyConfirmed(user): RecentlyConfirmed, P
 }
 
 /// `DELETE /account/sessions`: sign out everywhere else.
-pub async fn end_other_sessions(cx: Intf, RecentlyConfirmed(user): RecentlyConfirmed, session: Session) -> Result<Redirect> {
+pub async fn end_other_sessions(
+    cx: Intf,
+    RecentlyConfirmed(user): RecentlyConfirmed,
+    session: Session,
+) -> Result<Redirect> {
     let keep = session.get::<String>(crate::session_store::PUBLIC_ID).and_then(|id| id.parse().ok());
     crate::sessions::end_others(&cx.pool, user.id, keep).await.map_err(server_error)?;
     Ok(to("/account"))

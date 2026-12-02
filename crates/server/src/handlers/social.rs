@@ -115,7 +115,11 @@ pub async fn callback(provider: Arc<Provider>, arrival: Arrival) -> Result<Redir
 }
 
 /// `DELETE /account/social/{provider}`: unlink, unless it's the last way to sign in. Sudo mode.
-pub async fn unlink(cx: Intf, RecentlyConfirmed(user): RecentlyConfirmed, Params(provider): Params<String>) -> Redirect {
+pub async fn unlink(
+    cx: Intf,
+    RecentlyConfirmed(user): RecentlyConfirmed,
+    Params(provider): Params<String>,
+) -> Redirect {
     let passkeys = cx.passkeys.list(user.id).await.map(|p| p.len()).unwrap_or(0);
     let users = UserStore { pool: cx.pool.clone() };
     let error = match users.unlink_social(&user, &provider, passkeys).await {

@@ -129,7 +129,8 @@ async fn csrf_token_is_required() {
         .header("content-type", "application/json")
         .body(laravel::axum::body::Body::from(r#"{"email":"sam@example.com","password":"x"}"#))
         .expect("request");
-    req.extensions_mut().insert(laravel::axum::extract::ConnectInfo::<std::net::SocketAddr>("127.0.0.1:1".parse().expect("addr")));
+    req.extensions_mut()
+        .insert(laravel::axum::extract::ConnectInfo::<std::net::SocketAddr>("127.0.0.1:1".parse().expect("addr")));
     let res = tower::ServiceExt::oneshot(t.web.clone(), req).await.unwrap_or_else(|e| match e {});
     assert_eq!(res.status().as_u16(), 419);
 }

@@ -2,20 +2,12 @@
 //! for owners and admins; restart and reboot also need sudo mode and the machine's name
 //! typed back.
 
-use laravel::{
-    auth::{Auth, Authenticated},
-    axum::{Json, extract::Query},
-    http::{IntoResponse, Redirect, Response},
-    inertia,
-    routing::Params,
-    session::Session,
-    validation::Valid,
-};
 use domain::{activity::Activity, machines::Maintenance, store::MaintenanceStore, time::Timestamp};
+use laravel::{axum::Json, http::Redirect};
 use serde::Deserialize;
 
 use super::{invalid, server_error};
-use crate::{access::MachineAccess, agents, client_ip::ClientIp, state::App, users::User};
+use crate::{access::MachineAccess, agents, client_ip::ClientIp, state::App};
 
 use super::Result;
 

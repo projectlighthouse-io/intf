@@ -2161,11 +2161,13 @@ dependencies = [
  "factor2",
  "getrandom 0.3.4",
  "hmac 0.12.1",
+ "passkeys",
  "percent-encoding",
  "qrcode",
  "securecookie",
  "serde",
  "serde_json",
+ "session",
  "sha2 0.10.9",
  "sqlx",
  "store",
@@ -2174,6 +2176,9 @@ dependencies = [
  "tokio",
  "totp-rs",
  "uuid",
+ "webauthn-authenticator-rs",
+ "webauthn-rs",
+ "webauthn-rs-proto",
 ]
 
 [[package]]

@@ -21,16 +21,22 @@ qrcode = { version = "0.15", default-features = false, features = ["std", "svg"]
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"
-sqlx = { workspace = true, features = ["uuid"] }
+sqlx = { workspace = true, features = ["uuid", "json"] }
 store = { path = "../store" }
 thiserror = { workspace = true }
 totp-rs = { version = "5.7", default-features = false }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+# The toolkit's settings: ceremony state is serialised into the (server-side) session.
+webauthn-rs = { version = "0.6.2", features = ["danger-allow-state-serialisation", "conditional-ui"] }
+webauthn-rs-proto = "0.6.2"
 
 [dev-dependencies]
 crypt = { workspace = true }
 # Writes rows and cookies the way the app did before, for the compatibility tests.
 factor2 = { workspace = true, features = ["sqlite", "postgres"] }
+passkeys = { workspace = true, features = ["sqlite", "postgres"] }
 securecookie = { workspace = true }
+session = { workspace = true }
 teams = { workspace = true, features = ["sqlite"] }
 tokio = { workspace = true, features = ["time"] }
+webauthn-authenticator-rs = { version = "0.6.2", features = ["softpasskey"] }

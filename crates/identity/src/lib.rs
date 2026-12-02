@@ -12,6 +12,7 @@ use std::{
 };
 
 pub mod legacy;
+pub mod passkeys;
 pub mod teams;
 pub mod two_factor;
 

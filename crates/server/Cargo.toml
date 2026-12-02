@@ -69,3 +69,6 @@ http-body-util = "0.1"
 serde_json = { workspace = true }
 totp-rs = { version = "5.7", default-features = false }
 argon2 = "0.5"
+webauthn-authenticator-rs = { version = "0.6.2", features = ["softpasskey"] }
+webauthn-rs-proto = "0.6.2"
+url = "2"

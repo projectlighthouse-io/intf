@@ -36,4 +36,5 @@ pub mod social;
 pub mod state;
 pub mod telemetry;
 pub mod users;
+pub mod vite;
 pub mod ws;

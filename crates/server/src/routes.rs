@@ -209,8 +209,8 @@ fn pages(app: &App) -> Result<inertia::InertiaLayer, AppError> {
     let entries = ["resources/js/app.ts"];
     // The build the binary carries; else whatever is on disk (a checkout without one yet).
     let vite = match crate::embedded::manifest() {
-        Some(manifest) => vite::Vite::from_manifest(root.join("public"), Some(manifest), &entries),
-        None => vite::Vite::load(root.join("public"), &entries),
+        Some(manifest) => crate::vite::Vite::from_manifest(root.join("public"), Some(manifest), &entries),
+        None => crate::vite::Vite::load(root.join("public"), &entries),
     }
     .map_err(|e| AppError::Config(format!("vite: {e}")))?;
     let version = vite.manifest_hash().to_owned();

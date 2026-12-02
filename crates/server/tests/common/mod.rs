@@ -219,7 +219,7 @@ impl TestApp {
             })
             .await;
         let routes = routes::build(app.clone()).expect("routes");
-        let version = vite::Vite::load(app.cfg.server.root.join("public"), &["resources/js/app.ts"])
+        let version = server::vite::Vite::load(app.cfg.server.root.join("public"), &["resources/js/app.ts"])
             .map(|v| v.manifest_hash().to_owned())
             .unwrap_or_default();
         server::framework::mount(&laravel, routes.clone(), app.clone()).await;

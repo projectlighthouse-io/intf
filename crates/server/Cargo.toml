@@ -40,7 +40,6 @@ socialite = { workspace = true, features = ["route", "github", "google", "config
 teams = { workspace = true, features = ["sqlite", "postgres", "auth", "session"] }
 throttle = { workspace = true }
 validate = { workspace = true, features = ["route"] }
-vite = { workspace = true }
 tower-http = { version = "0.6", features = ["fs"] }
 
 clap = { workspace = true }

@@ -25,7 +25,6 @@ session = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3c
 validate = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 socialite = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 teams = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
-vite = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 throttle = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 
 # Laravel for Rust: exact pin while it's 0.1 (API churn expected). It turns on serde_json's

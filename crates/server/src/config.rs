@@ -43,7 +43,7 @@ pub struct Config {
     /// Browser sessions: cookie name, lifetime, SameSite. `secure` is ignored: it comes
     /// from `server.secure_cookies`.
     #[serde(default)]
-    pub session: session::Config,
+    pub session: SessionConfig,
     /// Outgoing mail. Defaults to the `log` driver.
     #[serde(default)]
     pub mail: crate::mailer::MailConfig,
@@ -149,6 +149,73 @@ impl Default for AgentsConfig {
             metrics_retention: Duration::from_secs(48 * 3600),
             terminal_idle: Duration::from_secs(15 * 60),
             log_lines_per_minute: 6000,
+        }
+    }
+}
+
+/// `[session]`: the browser session's cookie. The keys the toolkit's session crate read, so
+/// existing config files keep loading.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SessionConfig {
+    /// The session cookie's name.
+    pub cookie_name: String,
+    /// How long an idle session lasts.
+    #[serde(with = "configured::duration")]
+    pub lifetime: Duration,
+    /// The cookie's `SameSite`.
+    pub same_site: SameSite,
+    /// Ignored: `server.secure_cookies` decides. Still accepted, as the toolkit's config had it.
+    pub secure: bool,
+}
+
+/// Cookie `session`, 14 days, `SameSite=Lax`: the toolkit's defaults.
+impl Default for SessionConfig {
+    fn default() -> Self {
+        Self {
+            cookie_name: "session".into(),
+            lifetime: Duration::from_secs(14 * 86_400),
+            same_site: SameSite::Lax,
+            secure: true,
+        }
+    }
+}
+
+impl SessionConfig {
+    /// A cookie name, lifetime and SameSite a browser keeps.
+    fn check(&self, secure_cookies: bool) -> Result<(), AppError> {
+        let token = |c: u8| c.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?={}".contains(&c);
+        if self.cookie_name.is_empty() || !self.cookie_name.bytes().all(token) {
+            return Err(AppError::Config(format!("session.cookie_name: `{}` isn't a cookie name", self.cookie_name)));
+        }
+        if self.lifetime.as_secs() == 0 {
+            return Err(AppError::Config("session.lifetime: at least one second".into()));
+        }
+        if self.same_site == SameSite::None && !secure_cookies {
+            return Err(AppError::Config("session.same_site: `none` needs server.secure_cookies".into()));
+        }
+        Ok(())
+    }
+}
+
+/// A cookie's `SameSite`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SameSite {
+    /// Sent with same-site requests only.
+    Strict,
+    /// Also sent with top-level navigations from other sites.
+    Lax,
+    /// Sent everywhere; needs `Secure`.
+    None,
+}
+
+impl From<SameSite> for laravel::cookie::SameSite {
+    fn from(s: SameSite) -> Self {
+        match s {
+            SameSite::Strict => Self::Strict,
+            SameSite::Lax => Self::Lax,
+            SameSite::None => Self::None,
         }
     }
 }
@@ -294,6 +361,7 @@ impl Config {
             return Err(AppError::Config("mail.queue: there is no queue worker yet; set it to false".into()));
         }
         self.backup.check()?;
+        self.session.check(self.server.secure_cookies)?;
         crate::rate_limit::check(&self.rate_limits).map_err(AppError::Config)
     }
 }
@@ -346,6 +414,25 @@ pub fn show() -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_keys_load_as_the_toolkit_read_them() {
+        let s: SessionConfig = serde_json::from_value(
+            serde_json::json!({ "cookie_name": "intf_session", "lifetime": "14d", "same_site": "lax" }),
+        )
+        .expect("loads");
+        assert_eq!(s.cookie_name, "intf_session");
+        assert_eq!(s.lifetime, Duration::from_secs(14 * 86_400));
+        assert_eq!(s.same_site, SameSite::Lax);
+        let with_secure: Result<SessionConfig, _> = serde_json::from_value(serde_json::json!({ "secure": false }));
+        assert!(with_secure.is_ok(), "`secure` is still accepted");
+        let unknown: Result<SessionConfig, _> = serde_json::from_value(serde_json::json!({ "domain": "x" }));
+        assert!(unknown.is_err(), "unknown keys are an error");
+        assert!(s.check(true).is_ok());
+        let none = SessionConfig { same_site: SameSite::None, ..SessionConfig::default() };
+        assert!(none.check(false).is_err(), "SameSite=None needs Secure");
+        assert!(SessionConfig { cookie_name: "a b".into(), ..SessionConfig::default() }.check(true).is_err());
+    }
 
     #[test]
     fn port_from_the_platform() {

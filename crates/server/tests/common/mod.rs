@@ -37,7 +37,7 @@ pub fn config() -> Config {
         // Tests post to webhook servers on 127.0.0.1.
         alerts: server::config::AlertsConfig { allow_private_targets: true },
         backup: Default::default(),
-        session: session::Config::default(),
+        session: server::config::SessionConfig::default(),
         database: DatabaseConfig {
             url: "sqlite::memory:".into(),
             busy_timeout: Duration::from_secs(1),
@@ -204,13 +204,29 @@ impl TestApp {
 
     /// Change the test config before the app starts.
     pub async fn with(change: impl FnOnce(&mut Config)) -> Self {
+        Self::with_web_routes(change, |_| {}).await
+    }
+
+    /// Also register Laravel `web` routes (for the switch's foundation tests, under a test-only
+    /// path; the app's own pages are still the toolkit's).
+    pub async fn with_web_routes(
+        change: impl FnOnce(&mut Config),
+        web: impl FnOnce(&mut laravel::routing::Router) + 'static,
+    ) -> Self {
         let mut cfg = config();
         change(&mut cfg);
         if let Some(url) = postgres_database().await {
             cfg.database.url = url;
             cfg.database.pool.max_connections = 5;
         }
-        let laravel = server::framework::configure(&cfg).expect("configure").create();
+        let laravel = server::framework::configure(&cfg)
+            .expect("configure")
+            .with_routing(move |routing, _| {
+                routing.web(web);
+            })
+            // bcrypt's cheapest cost: these tests hash and check passwords often.
+            .with_config(|config, _| config.hashing.rounds = 4)
+            .create();
         let app = laravel
             .scope(async || {
                 let db = database::pool(&cfg.database).await.expect("db");

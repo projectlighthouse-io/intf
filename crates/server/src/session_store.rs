@@ -11,6 +11,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use laravel::session::{Identity, SessionStore, Write};
 use store::{Pool, run};
 
+/// The session key holding the row's `public_id` (a UUID string), so it survives Laravel giving
+/// the session a new id at sign-in. Read it to name the current browser in the browser list.
+pub const PUBLIC_ID: &str = "_public_id";
+
 /// The `intf` session driver.
 #[derive(Clone)]
 pub struct Sessions(pub Pool);
@@ -25,16 +29,27 @@ fn secs(d: Duration) -> i64 {
 
 impl SessionStore for Sessions {
     async fn read(&self, id: &str, _lifetime: Duration) -> laravel::Result<Option<String>> {
-        let data: Option<Vec<u8>> = run!(&self.0, |p| {
-            sqlx::query_scalar("SELECT data FROM sessions WHERE id = $1 AND expires_at > $2")
+        let row: Option<(Vec<u8>, Option<uuid::Uuid>)> = run!(&self.0, |p| {
+            sqlx::query_as("SELECT data, public_id FROM sessions WHERE id = $1 AND expires_at > $2")
                 .bind(id)
                 .bind(now())
                 .fetch_optional(p)
                 .await
         })?;
+        let Some((data, public_id)) = row else { return Ok(None) };
         // A row the toolkit wrote isn't Laravel's payload: start over (the cookie fallback
-        // carries the sign-in across; see the session swap).
-        Ok(data.and_then(|d| String::from_utf8(d).ok()).filter(|d| d.starts_with('{')))
+        // carries the sign-in across; see `legacy_sign_in`).
+        let Ok(serde_json::Value::Object(mut attributes)) = serde_json::from_slice::<serde_json::Value>(&data) else {
+            return Ok(None);
+        };
+        if attributes.get("data").is_some_and(serde_json::Value::is_object) && attributes.contains_key("flash") {
+            return Ok(None);
+        }
+        // The row's public id rides in the session, so a new id (sign-in) keeps it.
+        if let Some(public_id) = public_id {
+            attributes.entry(PUBLIC_ID).or_insert_with(|| public_id.to_string().into());
+        }
+        Ok(Some(serde_json::Value::Object(attributes).to_string()))
     }
 
     async fn write(
@@ -49,6 +64,11 @@ impl SessionStore for Sessions {
         let ip = identity.ip_address().map(|ip| ip.to_string());
         let ua = identity.user_agent().map(str::to_owned);
         let (now, expires) = (now(), now().saturating_add(secs(lifetime)));
+        // A session that was read keeps its row's public id across a new session id.
+        let public_id = serde_json::from_str::<serde_json::Value>(&payload)
+            .ok()
+            .and_then(|v| v.get(PUBLIC_ID)?.as_str()?.parse::<uuid::Uuid>().ok())
+            .unwrap_or_else(uuid::Uuid::now_v7);
         let data = payload.into_bytes();
         match write {
             // Only a session that's still there: a request in flight during a sign-out can't
@@ -81,7 +101,7 @@ impl SessionStore for Sessions {
                 .bind(&data)
                 .bind(expires)
                 .bind(user)
-                .bind(uuid::Uuid::now_v7())
+                .bind(public_id)
                 .bind(&ua)
                 .bind(&ip)
                 .bind(now)
@@ -134,22 +154,58 @@ mod tests {
 
     const HOUR: Duration = Duration::from_secs(3600);
 
+    async fn read(s: &Sessions, id: &str) -> serde_json::Value {
+        serde_json::from_str(&s.read(id, HOUR).await.unwrap().expect("a session")).unwrap()
+    }
+
+    async fn public_id(s: &Sessions, id: &str) -> uuid::Uuid {
+        run!(&s.0, |p| {
+            sqlx::query_scalar("SELECT public_id FROM sessions WHERE id = $1").bind(id).fetch_one(p).await
+        })
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_new_session_id_keeps_the_public_id() {
+        let s = Sessions(db().await);
+        let guest = Identity::default();
+        s.write("old", "{}".into(), HOUR, &guest, Write::New).await.unwrap();
+        let public = public_id(&s, "old").await;
+        // Laravel regenerates at sign-in: the old row goes, the attributes it read are written new.
+        let attributes = s.read("old", HOUR).await.unwrap().unwrap();
+        s.destroy("old").await.unwrap();
+        s.write("new", attributes, HOUR, &guest, Write::New).await.unwrap();
+        assert_eq!(public_id(&s, "new").await, public);
+    }
+
+    #[tokio::test]
+    async fn a_toolkit_json_row_reads_as_no_session() {
+        let s = Sessions(db().await);
+        run!(&s.0, |p| {
+            sqlx::query("INSERT INTO sessions (id, data, expires_at) VALUES ('t', $1, $2)")
+                .bind(br#"{"data":{"_auth_id":42,"_token":"t"},"flash":[],"user_id":42}"#.to_vec())
+                .bind(now() + 60)
+                .execute(p)
+                .await
+                .map(drop)
+        })
+        .unwrap();
+        assert_eq!(s.read("t", HOUR).await.unwrap(), None);
+    }
+
     #[tokio::test]
     async fn new_existing_and_gone() {
         let s = Sessions(db().await);
         let guest = Identity::default();
         assert_eq!(s.read("a", HOUR).await.unwrap(), None);
         s.write("a", "{\"x\":1}".into(), HOUR, &guest, Write::New).await.unwrap();
-        assert_eq!(s.read("a", HOUR).await.unwrap().as_deref(), Some("{\"x\":1}"));
-        let public: Option<Vec<u8>> =
-            run!(&s.0, |p| { sqlx::query_scalar("SELECT public_id FROM sessions WHERE id = 'a'").fetch_one(p).await })
-                .unwrap();
+        assert_eq!(read(&s, "a").await["x"], 1);
+        let public = public_id(&s, "a").await;
         s.write("a", "{\"x\":2}".into(), HOUR, &guest, Write::Existing).await.unwrap();
-        let kept: Option<Vec<u8>> =
-            run!(&s.0, |p| { sqlx::query_scalar("SELECT public_id FROM sessions WHERE id = 'a'").fetch_one(p).await })
-                .unwrap();
-        assert!(public.is_some() && public == kept, "the public id stays");
-        assert_eq!(s.read("a", HOUR).await.unwrap().as_deref(), Some("{\"x\":2}"));
+        assert_eq!(public_id(&s, "a").await, public, "the public id stays");
+        let read = read(&s, "a").await;
+        assert_eq!(read["x"], 2);
+        assert_eq!(read[PUBLIC_ID], public.to_string(), "the session knows its public id");
 
         s.destroy("a").await.unwrap();
         s.write("a", "{}".into(), HOUR, &guest, Write::Existing).await.unwrap();

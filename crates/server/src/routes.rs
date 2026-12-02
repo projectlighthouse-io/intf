@@ -187,7 +187,7 @@ pub fn build(app: App) -> Result<Routes, AppError> {
 fn page_layers(r: &mut Router<App>, app: &App) -> Result<(), AppError> {
     let secure = app.cfg.server.secure_cookies;
     let sessions = session::layer(crate::backend::Sessions::new(&app.pool), app.cfg.cookie_codec()?)
-        .config(session::Config { secure, ..app.cfg.session.clone() })
+        .config(toolkit_session(&app.cfg.session, secure))
         .map_err(|e| AppError::Config(format!("session: {e}")))?;
     r.layer(sessions);
     // Every POST/PUT/PATCH/DELETE needs the token Inertia sends from the XSRF-TOKEN cookie.
@@ -199,6 +199,21 @@ fn page_layers(r: &mut Router<App>, app: &App) -> Result<(), AppError> {
     r.layer(teams::layer(access::teams(&app.pool), teams::auth_user(|u: &User| u.id)));
     r.layer(crate::shared::FillLayer(app.clone()));
     Ok(())
+}
+
+/// `[session]` as the toolkit's session layer takes it, until the pages move to Laravel.
+fn toolkit_session(cfg: &crate::config::SessionConfig, secure: bool) -> session::Config {
+    use crate::config::SameSite;
+    session::Config {
+        cookie_name: cfg.cookie_name.clone(),
+        lifetime: cfg.lifetime,
+        same_site: match cfg.same_site {
+            SameSite::Strict => session::SameSite::Strict,
+            SameSite::Lax => session::SameSite::Lax,
+            SameSite::None => session::SameSite::None,
+        },
+        secure,
+    }
 }
 
 /// Inertia: the UI's root template, asset tags from Vite (its dev server while

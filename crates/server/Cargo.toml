@@ -22,7 +22,6 @@ sha2 = "0.10"
 hmac = "0.12"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 auth = { workspace = true, features = ["throttle"] }
-command = { workspace = true }
 configured = { workspace = true }
 crypt = { workspace = true }
 csrf = { workspace = true, features = ["route"] }

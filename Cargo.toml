@@ -12,7 +12,6 @@ license = "AGPL-3.0-only"
 [workspace.dependencies]
 # Toolkit, pinned to one commit so builds are reproducible. Bump deliberately.
 auth = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
-command = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 crypt = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 configured = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 mail = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }

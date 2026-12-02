@@ -777,14 +777,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "command"
-version = "0.1.0"
-source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
-dependencies = [
- "clap",
-]
-
-[[package]]
 name = "config"
 version = "0.15.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4580,7 +4572,6 @@ dependencies = [
  "auth",
  "base64 0.22.1",
  "clap",
- "command",
  "configured",
  "crypt",
  "csrf",

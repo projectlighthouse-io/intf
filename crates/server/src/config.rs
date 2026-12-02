@@ -8,7 +8,7 @@ use std::{net::SocketAddr, path::Path, time::Duration};
 use configured::{ExposeSecret, Loaded, SecretString};
 use serde::Deserialize;
 
-use crate::{error::AppError, rate_limit::RateLimits, state::App};
+use crate::{error::AppError, rate_limit::RateLimits};
 
 /// Where the config files live, relative to the working directory.
 pub const DIR: &str = "config";
@@ -297,12 +297,8 @@ impl Config {
     }
 }
 
-/// Arguments for `config:show`.
-#[derive(clap::Args)]
-pub struct ShowArgs {}
-
 /// `config:show`: every key set in files or env vars. Secrets print as `<redacted>`.
-pub async fn show(_: &App, _: ShowArgs) -> Result<(), AppError> {
+pub fn show() -> Result<(), AppError> {
     println!("{}", Config::load(DIR)?.listing.show());
     Ok(())
 }

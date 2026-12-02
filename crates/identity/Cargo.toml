@@ -1,0 +1,23 @@
+[package]
+name = "identity"
+description = "Teams, two-factor sign-in and passkeys for intf, on Laravel for Rust's auth and session"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+hmac = "0.12"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+
+[dev-dependencies]
+crypt = { workspace = true }
+securecookie = { workspace = true }

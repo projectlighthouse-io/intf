@@ -132,6 +132,53 @@ impl TestApp {
         assert!(res.status.is_redirection(), "team: {}", res.text());
     }
 
+    /// Eve signs up in a new browser (needs `accounts.registration_open`). Signed in as Eve.
+    pub async fn register_eve(&self) {
+        self.new_browser();
+        let res = self
+            .post(
+                "/register",
+                serde_json::json!({ "name": "Eve", "email": "eve@example.com", "password": PASSWORD, "terms": true }),
+            )
+            .await;
+        assert!(res.status.is_redirection(), "register eve: {} {}", res.status, res.text());
+    }
+
+    /// The id of the user with `email`.
+    pub async fn user_id(&self, email: &str) -> i64 {
+        store::run!(&self.app.pool, |p| {
+            sqlx::query_scalar("SELECT id FROM users WHERE email = $1").bind(email).fetch_one(p).await
+        })
+        .expect("user")
+    }
+
+    /// Put `email` in the team named `team` with `role` (`owner`, `admin` or `member`), as
+    /// rows: the same however teams are implemented.
+    pub async fn add_member(&self, email: &str, team: &str, role: &str) {
+        let user = self.user_id(email).await;
+        store::run!(&self.app.pool, |p| {
+            sqlx::query(
+                "INSERT INTO team_members (team_id, user_id, role) SELECT id, $1, $2 FROM teams WHERE name = $3",
+            )
+            .bind(user)
+            .bind(role)
+            .bind(team)
+            .execute(p)
+            .await
+            .map(drop)
+        })
+        .expect("membership");
+    }
+
+    /// Take `email` out of every team.
+    pub async fn remove_memberships(&self, email: &str) {
+        let user = self.user_id(email).await;
+        store::run!(&self.app.pool, |p| {
+            sqlx::query("DELETE FROM team_members WHERE user_id = $1").bind(user).execute(p).await.map(drop)
+        })
+        .expect("removed");
+    }
+
     /// Create a pool through the UI route; returns its uuid.
     pub async fn create_pool(&self, body: serde_json::Value) -> String {
         let res = self.post("/pools", body).await;

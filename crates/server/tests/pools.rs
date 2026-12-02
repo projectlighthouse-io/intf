@@ -158,20 +158,12 @@ async fn outsiders_get_404_and_members_cannot_manage() {
     let owner = t.visit(&format!("/pools/{uuid}")).await.json();
     assert_eq!(owner["props"]["team"]["can_open_terminals"], true);
 
-    t.new_browser();
-    t.post("/register", json!({ "name": "Eve", "email": "eve@example.com", "password": PASSWORD, "terms": true }))
-        .await;
+    t.register_eve().await;
     assert_eq!(t.visit(&format!("/pools/{uuid}")).await.status, StatusCode::NOT_FOUND);
     assert_eq!(t.request("DELETE", &format!("/pools/{uuid}"), None).await.status, StatusCode::NOT_FOUND);
 
     // Make Eve a plain member: she can look, not change.
-    let eve: i64 = store::run!(&t.app.pool, |p| {
-        sqlx::query_scalar("SELECT id FROM users WHERE email = 'eve@example.com'").fetch_one(p).await
-    })
-    .expect("eve");
-    let team = server::access::teams(&t.app.pool);
-    let row = teams::Store::team(team.store(), pool.team_id.0).await.expect("db").expect("team");
-    team.add_member(&row, eve, server::access::TeamRole::Member).await.expect("member");
+    t.add_member("eve@example.com", "Sam's lab", "member").await;
     assert_eq!(t.visit(&format!("/pools/{uuid}")).await.status, StatusCode::OK);
     assert_eq!(t.request("DELETE", &format!("/pools/{uuid}"), None).await.status, StatusCode::FORBIDDEN);
     let res = t

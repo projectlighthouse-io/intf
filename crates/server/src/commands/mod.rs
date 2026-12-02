@@ -17,11 +17,41 @@ pub fn register(commands: &mut Commands) {
         .add::<Backup>()
         .add::<Restore>()
         .add::<SessionPrune>()
+        .add::<SecretsReencrypt>()
         .add::<MigrateFresh>()
         .add::<KeyGenerate>()
         .add::<DbSeed>()
         .add::<SchemaDump>()
         .add::<MakeMigration>();
+}
+
+/// Rewrite secrets still in the toolkit's encryption format in Laravel's, after a backup.
+#[derive(clap::Parser)]
+#[command(name = "secrets:reencrypt")]
+struct SecretsReencrypt {
+    /// Postgres: you took a backup (pg_dump or your provider's). SQLite backs up by itself.
+    #[arg(long)]
+    backed_up: bool,
+}
+
+#[laravel::console::command]
+impl SecretsReencrypt {
+    async fn handle(self) -> laravel::Result<u8> {
+        exit(
+            async {
+                let app = state().await?;
+                let backup = if self.backed_up {
+                    crate::reencrypt::Backup::AlreadyTaken
+                } else {
+                    crate::reencrypt::Backup::Take
+                };
+                let n = crate::reencrypt::run(&app, backup).await?;
+                println!("re-encrypted {n} secret(s)");
+                Ok::<_, AppError>(())
+            }
+            .await,
+        )
+    }
 }
 
 /// Laravel's own commands that would act on intf's data its way: `migrate:fresh` drops every

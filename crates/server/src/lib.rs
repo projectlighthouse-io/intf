@@ -24,6 +24,7 @@ pub mod mailer;
 pub mod mesh;
 pub mod middleware;
 pub mod rate_limit;
+pub mod reencrypt;
 pub mod releases;
 pub mod requests;
 pub mod routes;

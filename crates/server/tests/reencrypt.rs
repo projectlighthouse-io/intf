@@ -1,0 +1,49 @@
+//! `intf secrets:reencrypt`: secrets the toolkit sealed are rewritten in Laravel's format and
+//! still open to the same value.
+
+mod common;
+
+use common::TestApp;
+use domain::{
+    alerts::ChannelKind,
+    ids::{PoolUuid, UserId},
+    store::{AlertStore, NewChannel, PoolStore},
+    time::Timestamp,
+};
+use serde_json::json;
+use server::{
+    alerts::channels::{ChannelConfig, PURPOSE},
+    reencrypt::{Backup, run},
+};
+
+#[tokio::test]
+async fn toolkit_sealed_channels_are_rewritten_once() {
+    let t = TestApp::new().await;
+    t.sam_with_team().await;
+    let uuid = t.create_pool(json!({ "name": "home" })).await;
+    let pool = t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await.expect("db").expect("pool");
+
+    // Sealed the way the app did before: the toolkit's crypt, with the same APP_KEY.
+    use configured::ExposeSecret;
+    let toolkit = crypt::Encrypter::new(crypt::Keys::parse(t.app.cfg.crypt.app_key.expose_secret()).expect("keys"));
+    let config = ChannelConfig::Ntfy { url: "https://ntfy.sh/lab".into(), token: Some("tk".into()) };
+    let old = toolkit.encrypt(PURPOSE.as_bytes(), &serde_json::to_vec(&config).expect("json")).expect("seal");
+    assert_eq!(old[0], 1, "the toolkit's format");
+    let channel = NewChannel {
+        pool_id: pool.id,
+        kind: ChannelKind::Ntfy,
+        name: "lab".into(),
+        config: old,
+        created_by: UserId(1),
+    };
+    let channel = t.app.store.create_alert_channel(channel, Timestamp::now()).await.expect("channel");
+
+    assert_eq!(run(&t.app, Backup::AlreadyTaken).await.expect("re-encrypt"), 1);
+    let stored: Vec<u8> = store::run!(&t.app.pool, |p| {
+        sqlx::query_scalar("SELECT config FROM alert_channels WHERE id = $1").bind(channel.id.0).fetch_one(p).await
+    })
+    .expect("row");
+    assert_ne!(stored[0], 1, "Laravel's format now");
+    assert_eq!(ChannelConfig::open(&stored, &*t.app.sealer).expect("opens"), config);
+    assert_eq!(run(&t.app, Backup::AlreadyTaken).await.expect("again"), 0, "nothing left to do");
+}

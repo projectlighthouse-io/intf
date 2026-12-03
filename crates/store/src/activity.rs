@@ -6,7 +6,7 @@ use domain::{
     types::IpAddress,
 };
 
-use crate::{BeginWrite, SqliteStore, db};
+use crate::{SqliteStore, db};
 
 /// Every column an `ActivityEvent` reads.
 const EVENT: &str = "id, uuid, team_id, pool_id, machine_id, actor_kind, actor_user_id, action, data, ip, created_at";
@@ -113,27 +113,24 @@ impl ActivityStore for SqliteStore {
     }
 
     async fn remember_device(&self, user: UserId, device: &str, now: Timestamp) -> StoreResult<(bool, bool)> {
-        run!(&self.pool, |p| {
-            let mut tx = p.begin_write().await?;
-            let known: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM known_devices WHERE user_id = $1")
-                .bind(user)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(db)?;
-            let done = sqlx::query(
-                "INSERT INTO known_devices (user_id, device, first_seen_at) \
-             VALUES ($1, $2, $3) \
-             ON CONFLICT (user_id, device) DO NOTHING",
-            )
-            .bind(user)
-            .bind(device)
-            .bind(now)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
-            tx.commit().await.map_err(db)?;
-            Ok((done.rows_affected() == 1, known == 0))
+        use laravel::{db, model::Model};
+
+        use crate::models::{self, KnownDevice};
+        let postgres = self.pool.is_postgres();
+        db::transaction(async move |_| {
+            models::write_lock(postgres).await?;
+            // Write first: a SQLite transaction that reads before it writes can be refused.
+            // Only (user_id, device) can conflict here; its CHECK and foreign key can't fail
+            // for a signed-in user's described browser.
+            let new = db::table(KnownDevice::META.table)
+                .insert_or_ignore(db::values! { user_id: user, device: device, first_seen_at: now })
+                .await?
+                == 1;
+            let known = KnownDevice::query().filter(KnownDevice::user_id.eq(user)).count().await?;
+            Ok((new, known == u64::from(new)))
         })
+        .await
+        .map_err(models::db)
     }
 
     async fn latest_machine_event(&self, machine: MachineId, action: &str) -> StoreResult<Option<ActivityEventId>> {

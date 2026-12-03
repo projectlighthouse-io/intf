@@ -26,6 +26,7 @@ mod join;
 mod logs;
 mod machines;
 mod mesh;
+mod models;
 mod pools;
 mod rollouts;
 mod teams;

@@ -29,7 +29,7 @@ fn code(r: Result<domain::join::JoinToken, JoinErrorKind>) -> Option<JoinErrorCo
     r.err().map(|k| k.code())
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn single_use_token_works_once() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -42,7 +42,7 @@ async fn single_use_token_works_once() {
     assert_eq!(code(db.store.use_join_token(&t.token_hash, NOW).await.expect("db")), Some(JoinErrorCode::TokenUsedUp));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn refusals_say_why() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -63,7 +63,7 @@ async fn refusals_say_why() {
     assert_eq!(refused.err(), Some(JoinErrorKind::TokenRevoked { revoked_at: NOW }), "first revoke time kept");
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn deleted_pool_token_is_invalid() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -72,7 +72,7 @@ async fn deleted_pool_token_is_invalid() {
     assert_eq!(code(db.store.use_join_token(&t.token_hash, NOW).await.expect("db")), Some(JoinErrorCode::TokenInvalid));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn revoke_is_scoped_to_the_pool() {
     let db = memory().await;
     let home = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("home");
@@ -82,7 +82,7 @@ async fn revoke_is_scoped_to_the_pool() {
     assert!(matches!(db.store.revoke_join_token(home.id, JoinTokenUuid::new(), NOW).await, Err(StoreError::NotFound)));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn listing_is_newest_first() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -92,7 +92,7 @@ async fn listing_is_newest_first() {
     assert_eq!(list.iter().map(|t| t.id).collect::<Vec<_>>(), [b.id, a.id]);
 }
 
-#[tokio::test]
+#[laravel::test(app = common::file_app)]
 async fn racing_agents_share_a_single_use_token_once() {
     let db = file("token-race").await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -100,7 +100,7 @@ async fn racing_agents_share_a_single_use_token_once() {
     let tasks: Vec<_> = (0..16)
         .map(|_| {
             let (store, hash) = (db.store.clone(), t.token_hash.clone());
-            tokio::spawn(async move { store.use_join_token(&hash, NOW).await })
+            laravel::task::spawn(async move { store.use_join_token(&hash, NOW).await })
         })
         .collect();
     let mut wins = 0;
@@ -112,7 +112,7 @@ async fn racing_agents_share_a_single_use_token_once() {
     assert_eq!(wins, 1);
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn attempts_track_steps_and_errors() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -154,7 +154,7 @@ async fn attempts_track_steps_and_errors() {
     assert_eq!((used[0].0, used[0].1, used[0].3), (t.id, m.uuid, NOW));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn find_without_spending_and_stalled_attempts() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");

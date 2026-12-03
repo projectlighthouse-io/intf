@@ -10,7 +10,7 @@ use domain::{
     types::{Bytes, Millis},
 };
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn links_upsert_by_pair() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -28,7 +28,7 @@ async fn links_upsert_by_pair() {
     assert!(db.store.links(p.id).await.expect("links").is_empty(), "a removed machine's links go with it");
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn metrics_series_and_retention() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -54,7 +54,7 @@ async fn metrics_series_and_retention() {
     assert_eq!(db.store.metrics(m.id, Timestamp(0)).await.expect("series").len(), 2);
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn rollups_sum_minutes_then_hours_and_can_be_redone() {
     use domain::mesh::RollupSize;
     let db = memory().await;
@@ -97,7 +97,7 @@ async fn rollups_sum_minutes_then_hours_and_can_be_redone() {
     assert_eq!(db.store.rollups(m.id, RollupSize::Hour, Timestamp(0)).await.expect("hours").len(), 1, "hours kept");
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn ping_runs_start_and_finish() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -117,7 +117,7 @@ async fn ping_runs_start_and_finish() {
     assert_eq!((done.sent, done.received, done.avg_ms), (4, 3, Some(Millis(3.0))));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn terminal_sessions() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");

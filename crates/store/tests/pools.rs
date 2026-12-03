@@ -10,7 +10,7 @@ use domain::{
     store::{MachineStore, PoolStore, StoreError, TeamStore},
 };
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn pools_get_consecutive_slices_of_the_team_range() {
     let db = memory().await;
     assert_eq!(db.store.mesh_range(db.team).await.expect("range").to_string(), "10.80.0.0/16");
@@ -22,7 +22,7 @@ async fn pools_get_consecutive_slices_of_the_team_range() {
     assert_eq!(a.wg_port.0, 51820);
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn a_deleted_pool_frees_its_slice_and_slug() {
     let db = memory().await;
     let a = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("a");
@@ -33,7 +33,7 @@ async fn a_deleted_pool_frees_its_slice_and_slug() {
     assert!(matches!(db.store.pool(db.team, a.uuid).await, Err(StoreError::NotFound)));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn slug_is_unique_per_team_only() {
     let db = memory().await;
     db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("first");
@@ -43,7 +43,7 @@ async fn slug_is_unique_per_team_only() {
     db.store.create_pool(new_pool(other, "home"), NOW).await.expect("other team may reuse it");
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn another_teams_pool_is_not_found() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -53,7 +53,7 @@ async fn another_teams_pool_is_not_found() {
     assert_eq!(db.store.pool(db.team, p.uuid).await.expect("own").id, p.id);
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn range_full() {
     let db = memory().await;
     store::run!(&db.pool, |p| {
@@ -69,7 +69,7 @@ async fn range_full() {
     assert!(matches!(db.store.create_pool(new_pool(db.team, "c"), NOW).await, Err(StoreError::RangeFull)));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn summaries_count_machines() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -82,7 +82,7 @@ async fn summaries_count_machines() {
     assert_eq!((list[0].machine_count, list[0].offline_count), (2, 1));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn rename_and_delete_rules() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -100,7 +100,7 @@ async fn rename_and_delete_rules() {
     assert!(matches!(db.store.delete_pool(p.id, NOW).await, Err(StoreError::NotFound)));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn hub_must_be_a_machine_of_the_pool() {
     let db = memory().await;
     let home = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("home");
@@ -115,7 +115,7 @@ async fn hub_must_be_a_machine_of_the_pool() {
     assert_eq!(db.store.pool(db.team, cloud.uuid).await.expect("pool").hub_machine_id, None, "removal clears hub");
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn a_picked_network_must_not_overlap() {
     let db = memory().await;
     let net = |s: &str| PoolNetwork::Exactly(s.parse().expect("cidr"));
@@ -132,7 +132,7 @@ async fn a_picked_network_must_not_overlap() {
     db.store.create_pool(c, NOW).await.expect("another team may use it");
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn find_pool_ignores_deleted() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");

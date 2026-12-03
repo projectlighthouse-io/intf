@@ -13,7 +13,7 @@ fn ports(list: &[&str]) -> Vec<PortRange> {
     list.iter().map(|p| p.parse().expect("range")).collect()
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn pools_start_allowing_all_and_switch_mode() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -22,7 +22,7 @@ async fn pools_start_allowing_all_and_switch_mode() {
     assert_eq!(db.store.pool_by_id(p.id).await.expect("db").expect("pool").access_mode, AccessMode::DefaultDeny);
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn rules_create_read_update_delete() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -55,7 +55,7 @@ async fn rules_create_read_update_delete() {
     assert!(db.store.delete_access_rule(rule.id).await.is_err(), "deleted once");
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn firewall_reports_replace_the_last_one() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");

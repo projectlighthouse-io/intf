@@ -18,7 +18,7 @@ fn at(secs: i64) -> Timestamp {
     Timestamp(NOW.0 + secs)
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn channels_and_rules() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -65,7 +65,7 @@ async fn channels_and_rules() {
     assert!(rules.iter().all(|r| r.channels.is_empty()), "taken off every rule");
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn an_alert_opens_and_closes_once() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -80,7 +80,7 @@ async fn an_alert_opens_and_closes_once() {
     assert!(db.store.open_alert(rule, m.id, at(20)).await.expect("open"), "a new firing");
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn deliveries_are_claimed_once_retried_and_given_up() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -149,7 +149,7 @@ async fn deliveries_are_claimed_once_retried_and_given_up() {
     assert_eq!(db.store.alert_channel(p.id, ch.uuid).await.expect("channel").last_sent_at, Some(at(201)));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn notifications_unread_and_read() {
     let db = memory().await;
     let new = |title: &str| NewNotification {

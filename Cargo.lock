@@ -4976,8 +4976,11 @@ name = "store"
 version = "0.1.0"
 dependencies = [
  "domain",
+ "laravel-rust",
  "sqlx",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 

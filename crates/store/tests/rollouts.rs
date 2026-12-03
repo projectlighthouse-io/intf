@@ -9,7 +9,7 @@ use domain::{
     time::Timestamp,
 };
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn steps_move_once_and_a_stop_fails_the_rest() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");

@@ -155,7 +155,7 @@ async fn from_session(auth: &Auth<AuthUser>, session: &laravel::session::Session
     let now =
         i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs())
             .unwrap_or(i64::MAX);
-    let row: Option<(Vec<u8>, Option<uuid::Uuid>)> = store::run!(&app.pool, |p| {
+    let row: Option<(Vec<u8>, Option<domain::ids::StoredUuid>)> = store::run!(&app.pool, |p| {
         sqlx::query_as("SELECT data, public_id FROM sessions WHERE id = $1 AND expires_at > $2")
             .bind(id)
             .bind(now)

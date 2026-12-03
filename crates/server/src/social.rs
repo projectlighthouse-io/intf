@@ -8,7 +8,7 @@
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use configured::{ExposeSecret, SecretString};
-use db::Uuid;
+use domain::ids::UserUuid;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -556,7 +556,7 @@ impl UserStore {
              WHERE $5 OR NOT EXISTS (SELECT 1 FROM users) \
              RETURNING id, uuid, name, email, password_hash, remember_token, email_verified_at, password_changed_at",
             )
-            .bind(Uuid::<User>::new())
+            .bind(UserUuid::new())
             .bind(name)
             .bind(email)
             .bind(now())

@@ -33,6 +33,33 @@ fn origin() -> Url {
 
 /// A migrated database: Postgres when `TEST_DATABASE_URL` is set, else SQLite in memory.
 async fn database() -> Pool {
+    let pool = database_at(TOOLKIT_SCHEMA).await;
+    migrate(&pool).await;
+    pool
+}
+
+/// The last migration the toolkit's tables match: the next one (`20261203000001`) stores uuids
+/// as text (SQLite) and `created_at` as Laravel timestamps, which the toolkit can't use.
+const TOOLKIT_SCHEMA: i64 = 20261130000030;
+
+/// Every migration not run yet.
+async fn migrate(pool: &Pool) {
+    match pool {
+        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").run(p).await.expect("migrate"),
+        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").run(p).await.expect("migrate"),
+    }
+}
+
+/// Undo the migrations after `version`, as a rollback to older code would.
+async fn undo_to(pool: &Pool, version: i64) {
+    match pool {
+        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").undo(p, version).await.expect("undo"),
+        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").undo(p, version).await.expect("undo"),
+    }
+}
+
+/// [`database`], migrated only up to `version`.
+async fn database_at(version: i64) -> Pool {
     if let Some(url) = std::env::var("TEST_DATABASE_URL").ok().filter(|u| u.starts_with("postgres")) {
         let admin = sqlx::PgPool::connect(&url).await.expect("admin connect");
         let name = format!("intf_t_{}", Uuid::now_v7().simple());
@@ -43,18 +70,31 @@ async fn database() -> Pool {
         admin.close().await;
         let base = url.rsplit_once('/').map_or(url.as_str(), |(b, _)| b);
         let pool = sqlx::PgPool::connect(&format!("{base}/{name}")).await.expect("connect");
-        sqlx::migrate!("../../migrations-pg").run(&pool).await.expect("migrate");
+        sqlx::migrate!("../../migrations-pg").run_to(version, &pool).await.expect("migrate");
         return Pool::Postgres(pool);
     }
     // One connection: each in-memory connection is its own database.
     let opts = SqliteConnectOptions::from_str("sqlite::memory:").unwrap().foreign_keys(true);
     let pool = SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.expect("connect");
-    sqlx::migrate!("../../migrations").run(&pool).await.expect("migrate");
+    sqlx::migrate!("../../migrations").run_to(version, &pool).await.expect("migrate");
     Pool::Sqlite(pool)
 }
 
 /// A new user's id.
 async fn user(pool: &Pool) -> i64 {
+    let uuid = domain::ids::UserUuid::new();
+    run!(pool, |p| {
+        sqlx::query_scalar("INSERT INTO users (uuid, name, email) VALUES ($1, 'Ada', $2) RETURNING id")
+            .bind(uuid)
+            .bind(format!("{}@acme.test", uuid.0.simple()))
+            .fetch_one(p)
+            .await
+    })
+    .unwrap()
+}
+
+/// A new user as the toolkit's schema stored one (a raw `Uuid`: a BLOB on SQLite).
+async fn toolkit_user(pool: &Pool) -> i64 {
     let uuid = Uuid::now_v7();
     run!(pool, |p| {
         sqlx::query_scalar("INSERT INTO users (uuid, name, email) VALUES ($1, 'Ada', $2) RETURNING id")
@@ -358,9 +398,11 @@ mod toolkit {
         Key { soft, passkey, credential_id: added.credential_id, user_handle: added.user_handle.as_bytes().to_vec() }
     }
 
+    /// The toolkit enrolls on the schema it knew, the upgrade runs, and the passkey works here.
     async fn signs_in_here<S: passkeys::Store>(pool: &Pool, pk: &Passkeys, tk: &passkeys::Passkeys<S>) {
-        let ada = user(pool).await;
+        let ada = toolkit_user(pool).await;
         let mut key = enroll(tk, ada).await;
+        migrate(pool).await;
         let handle = key.user_handle.clone();
         assert_eq!(pk.list(ada).await.unwrap(), [key.passkey.clone()], "listed the same");
         let (id, credential, _) = row(pool, &key.credential_id).await;
@@ -385,7 +427,8 @@ mod toolkit {
         let second = register(pk, ada, "Phone").await;
         assert_eq!(second.user_handle, key.user_handle);
 
-        // And the toolkit still reads what was written here.
+        // And the toolkit reads what was written here once the upgrade is undone (a rollback).
+        undo_to(pool, TOOLKIT_SCHEMA).await;
         let session = session::Session::new();
         let options = tk.start_authentication(&session, ada).await.unwrap();
         let answer = key.soft.do_authentication(origin(), options).unwrap();
@@ -397,7 +440,8 @@ mod toolkit {
 
     #[tokio::test]
     async fn toolkit_passkeys_sign_in_here() {
-        let (pool, pk) = setup().await;
+        let pool = database_at(TOOLKIT_SCHEMA).await;
+        let pk = Passkeys::new(pool.clone(), ORIGIN, "Acme").unwrap();
         match &pool {
             Pool::Sqlite(p) => {
                 let tk = passkeys::Passkeys::new(passkeys::SqliteStore::new(p.clone()), ORIGIN, "Acme").unwrap();

@@ -10,10 +10,16 @@
 //!   stored enums `laravel::Enum`, JSON columns `db::Json`. The integer ids aren't `Serialize`
 //!   (by design), so their fields carry `#[serde(skip)]`, and a model's key stays a plain `i64`
 //!   (`ModelKey` needs `Serialize` and `Display`); convert to the typed id in `From`.
-//! - Public uuids are 16-byte BLOBs on SQLite, which Laravel can't bind or read (it uses text
-//!   there): leave `uuid` columns out of models until that's solved.
-//! - Never name a field `created_at` or `updated_at`: `#[model]` stamps those with Laravel's
-//!   clock, and the store's methods take `now`. Name it otherwise with `#[column("created_at")]`.
+//! - Public uuids are stored as Laravel stores them (text on SQLite, `UUID` on Postgres), so the
+//!   `domain::ids` public ids (`PoolUuid`, ...) are `laravel::Newtype` columns too: filter and
+//!   read them directly.
+//! - `created_at` and `updated_at` are Laravel's: name the fields so and type them
+//!   `laravel::time::Timestamp` (`Option<_>` if nullable), and `#[model]` stamps them on create
+//!   and update (microseconds, UTC). The domain type gets `domain::time::Timestamp::from(..)`
+//!   (whole seconds). Where a store method takes `now` for them, set them from it with
+//!   `now.to_laravel()` (a create or update that sets a timestamp keeps it). Raw SQL reads and
+//!   binds them as `domain::time::Stamp`. Every other time column stays unix seconds
+//!   (`Timestamp`).
 //! - Tables with `deleted_at` (`pools`, `alert_channels`) implement [`SoftDeletes`], and every
 //!   query on them goes through [`alive`] unless it means to see deleted rows.
 //! - Read-then-write work runs in `laravel::db::transaction`, starting with [`write_lock`];

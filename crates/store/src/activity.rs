@@ -2,7 +2,7 @@ use domain::{
     activity::{Activity, ActivityEvent, Actor, NewActivity},
     ids::{ActivityEventId, ActivityEventUuid, MachineId, PoolId, TeamId, UserId},
     store::{ActivityStore, StoreError, StoreResult},
-    time::Timestamp,
+    time::{Stamp, Timestamp},
     types::IpAddress,
 };
 
@@ -24,6 +24,7 @@ struct EventRow {
     action: String,
     data: String,
     ip: Option<IpAddress>,
+    #[sqlx(try_from = "Stamp")]
     created_at: Timestamp,
 }
 
@@ -65,7 +66,7 @@ impl ActivityStore for SqliteStore {
         .bind(action)
         .bind(data)
         .bind(e.ip)
-        .bind(now)
+        .bind(Stamp(now))
         .fetch_one(p)
         .await
         .map_err(db)?;

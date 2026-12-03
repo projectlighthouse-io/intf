@@ -2,7 +2,7 @@ use domain::{
     ids::{MachineId, PoolId, UserId},
     rollouts::{RolloutStatus, RolloutStep},
     store::{RolloutStore, StoreResult},
-    time::Timestamp,
+    time::{Stamp, Timestamp},
 };
 
 use crate::{BeginWrite, SqliteStore, db};
@@ -31,7 +31,7 @@ impl RolloutStore for SqliteStore {
                 .bind(machine)
                 .bind(i64::try_from(position).unwrap_or(i64::MAX))
                 .bind(by)
-                .bind(now)
+                .bind(Stamp(now))
                 .execute(&mut *tx)
                 .await
                 .map_err(db)?;

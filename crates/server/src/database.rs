@@ -24,7 +24,10 @@ pub fn is_postgres(url: &str) -> bool {
 pub fn laravel_connection(cfg: &DatabaseConfig) -> Result<(&'static str, ConnectionConfig), AppError> {
     cfg.pool.check().map_err(|e| AppError::Config(e.to_string()))?;
     let (name, mut conn) = if is_postgres(&cfg.url) {
-        ("postgres", ConnectionConfig::postgres(PgConnectOptions::from_str(&cfg.url)?))
+        // Sessions in UTC: Laravel binds a model's timestamps as `timestamptz` into our
+        // `timestamp without time zone` columns, which Postgres converts in the session's zone,
+        // and reads them back as UTC. A startup parameter, so no extra statement per connection.
+        ("postgres", ConnectionConfig::postgres(PgConnectOptions::from_str(&cfg.url)?.options([("timezone", "UTC")])))
     } else {
         ("sqlite", ConnectionConfig::sqlite(sqlite_options(cfg)?))
     };

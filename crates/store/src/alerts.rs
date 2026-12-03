@@ -8,7 +8,7 @@ use domain::{
         NotificationUuid, PoolId, UserId,
     },
     store::{AlertStore, NewChannel, NotificationStore, StoreResult},
-    time::Timestamp,
+    time::{Stamp, Timestamp},
 };
 
 use crate::{BeginWrite, Pool, SqliteStore, db, one_row};
@@ -99,7 +99,7 @@ impl AlertStore for SqliteStore {
             .bind(&new.name)
             .bind(&new.config)
             .bind(new.created_by)
-            .bind(now)
+            .bind(Stamp(now))
             .fetch_one(p)
             .await
             .map_err(db)
@@ -144,7 +144,7 @@ impl AlertStore for SqliteStore {
                 .bind(d.enabled)
                 .bind(d.threshold_pct)
                 .bind(d.for_secs)
-                .bind(now)
+                .bind(Stamp(now))
                 .execute(p)
                 .await
                 .map_err(db)?;
@@ -198,7 +198,7 @@ impl AlertStore for SqliteStore {
             .bind(s.enabled)
             .bind(s.threshold_pct)
             .bind(s.for_secs)
-            .bind(now)
+            .bind(Stamp(now))
             .bind(rule)
             .execute(&mut *tx)
             .await
@@ -275,7 +275,7 @@ impl AlertStore for SqliteStore {
             sqlx::query(
                 "INSERT INTO alert_deliveries (uuid, alert_channel_id, machine_id, activity_event_id, event, title, \
                  body, link, next_attempt_at, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             )
             .bind(AlertDeliveryUuid::new())
             .bind(new.channel_id)
@@ -286,6 +286,7 @@ impl AlertStore for SqliteStore {
             .bind(&new.body)
             .bind(&new.link)
             .bind(now)
+            .bind(Stamp(now))
             .execute(p)
             .await
             .map(drop)
@@ -437,7 +438,7 @@ impl NotificationStore for SqliteStore {
                 .bind(&new.body)
                 .bind(&new.link)
                 .bind(new.tone)
-                .bind(now)
+                .bind(Stamp(now))
                 .execute(&mut *tx)
                 .await
                 .map_err(db)?;

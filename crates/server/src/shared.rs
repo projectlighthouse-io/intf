@@ -15,7 +15,7 @@ use crate::{state::App, users::User};
 #[ts(export, export_to = "shared.ts")]
 struct SharedUser {
     #[ts(type = "string")]
-    uuid: db::Uuid<User>,
+    uuid: domain::ids::UserUuid,
     name: String,
     email: String,
     /// "SA" for the avatar.

@@ -83,6 +83,7 @@ pub struct Machine {
     /// Who added it, when a person did.
     pub created_by: Option<UserId>,
     /// Created.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub created_at: Timestamp,
     /// In maintenance since; `None` when not in maintenance.
     pub maintenance_since: Option<Timestamp>,
@@ -135,6 +136,7 @@ pub struct MachinePresence {
     /// The last heartbeat before it last went offline.
     pub offline_since: Option<Timestamp>,
     /// Row written.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub updated_at: Timestamp,
 }
 

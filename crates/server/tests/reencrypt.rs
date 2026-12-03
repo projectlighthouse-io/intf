@@ -59,9 +59,10 @@ async fn toolkit_sealed_totp_secrets_are_rewritten() {
     let purpose = format!("factor2/totp:{user}");
     let old = toolkit.encrypt(purpose.as_bytes(), b"twenty random bytes!").expect("seal");
     store::run!(&t.app.pool, |p| {
-        sqlx::query("INSERT INTO totp_secrets (user_id, secret_encrypted, created_at) VALUES ($1, $2, 0)")
+        sqlx::query("INSERT INTO totp_secrets (user_id, secret_encrypted, created_at) VALUES ($1, $2, $3)")
             .bind(user)
             .bind(&old)
+            .bind(domain::time::Stamp(domain::time::Timestamp(0)))
             .execute(p)
             .await
             .map(drop)

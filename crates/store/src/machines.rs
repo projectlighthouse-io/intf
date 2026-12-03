@@ -6,7 +6,7 @@ use domain::{
         PresenceUpdate,
     },
     store::{MachineStore, StoreError, StoreResult},
-    time::Timestamp,
+    time::{Stamp, Timestamp},
     types::{Cidr, IpAddress, Label, TokenHash},
 };
 use sqlx::FromRow;
@@ -37,6 +37,7 @@ struct PresenceRow {
     last_handshake_at: Option<Timestamp>,
     last_seen_at: Option<Timestamp>,
     offline_since: Option<Timestamp>,
+    #[sqlx(try_from = "Stamp")]
     updated_at: Timestamp,
 }
 
@@ -86,7 +87,7 @@ impl MachineStore for SqliteStore {
             .bind(IpAddress(ip))
             .bind(&new.wg_public_key)
             .bind(new.created_by)
-            .bind(now)
+            .bind(Stamp(now))
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| {
@@ -103,7 +104,7 @@ impl MachineStore for SqliteStore {
 
             sqlx::query("INSERT INTO machine_presence (machine_id, updated_at) VALUES ($1, $2)")
                 .bind(machine.id)
-                .bind(now)
+                .bind(Stamp(now))
                 .execute(&mut *tx)
                 .await
                 .map_err(db)?;
@@ -213,7 +214,7 @@ impl MachineStore for SqliteStore {
             .bind(update.behind_nat)
             .bind(update.last_handshake_at)
             .bind(now)
-            .bind(now)
+            .bind(Stamp(now))
             .bind(machine)
             .execute(p)
             .await

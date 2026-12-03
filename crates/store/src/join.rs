@@ -2,7 +2,7 @@ use domain::{
     ids::{JoinAttemptId, JoinAttemptUuid, JoinTokenId, JoinTokenUuid, MachineId, MachineUuid, PoolId},
     join::{JoinAttempt, JoinError, JoinErrorKind, JoinToken, JoinTokenKind, NewJoinToken, StepState},
     store::{JoinAttemptStore, JoinTokenStore, StoreResult},
-    time::Timestamp,
+    time::{Stamp, Timestamp},
     types::{IpAddress, Label, MachineName, TokenHash},
 };
 use sqlx::types::Json;
@@ -38,7 +38,7 @@ impl JoinTokenStore for SqliteStore {
         .bind(Json(new.default_labels))
         .bind(new.expires_at)
         .bind(new.created_by)
-        .bind(now)
+        .bind(Stamp(now))
         .fetch_one(p)
         .await
         .map_err(|e| unique(e, &[("join_tokens.token_hash", "token_hash"), ("join_tokens_token_hash_key", "token_hash")]))
@@ -148,7 +148,7 @@ impl JoinTokenStore for SqliteStore {
         &self,
         pool: PoolId,
     ) -> StoreResult<Vec<(JoinTokenId, MachineUuid, MachineName, Timestamp)>> {
-        run!(&self.pool, |p| {
+        let rows: Vec<(JoinTokenId, MachineUuid, MachineName, Stamp)> = run!(&self.pool, |p| {
             // The earliest attempt per token that got as far as a machine.
             sqlx::query_as(
                 "SELECT a.join_token_id, m.uuid, m.name, MIN(a.created_at) \
@@ -162,7 +162,8 @@ impl JoinTokenStore for SqliteStore {
             .fetch_all(p)
             .await
             .map_err(db)
-        })
+        })?;
+        Ok(rows.into_iter().map(|(token, uuid, name, at)| (token, uuid, name, at.0)).collect())
     }
 
     async fn revoke_join_token(&self, pool: PoolId, uuid: JoinTokenUuid, now: Timestamp) -> StoreResult<()> {
@@ -198,7 +199,7 @@ impl JoinAttemptStore for SqliteStore {
             .bind(token)
             .bind(source_ip)
             .bind(Json(JoinAttempt::initial_steps()))
-            .bind(now)
+            .bind(Stamp(now))
             .fetch_one(p)
             .await
             .map_err(db)
@@ -251,7 +252,7 @@ impl JoinAttemptStore for SqliteStore {
                  FROM join_attempts \
                  WHERE last_error IS NULL AND created_at < $1 AND {last_status} = 'running'"
             )))
-            .bind(cutoff)
+            .bind(Stamp(cutoff))
             .fetch_all(p)
             .await
             .map_err(db)

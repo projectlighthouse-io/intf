@@ -103,6 +103,7 @@ pub struct LogSource {
     /// Why the agent can't read it.
     pub error: Option<String>,
     /// Added.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub created_at: Timestamp,
 }
 

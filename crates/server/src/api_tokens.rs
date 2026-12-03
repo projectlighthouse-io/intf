@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use db::Uuid;
+use domain::ids::StoredUuid;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 
@@ -39,7 +39,7 @@ impl Scope {
 #[derive(Debug, sqlx::FromRow)]
 pub struct ApiToken {
     /// Public id.
-    pub uuid: Uuid<ApiToken>,
+    pub uuid: StoredUuid,
     /// e.g. "cli-macbook".
     pub name: String,
     /// What it may do.
@@ -80,7 +80,7 @@ impl UserStore {
                 "INSERT INTO api_tokens (uuid, user_id, name, token_hash, scopes, expires_at) \
                  VALUES ($1, $2, $3, $4, $5, $6)",
             )
-            .bind(Uuid::<ApiToken>::new())
+            .bind(StoredUuid::new())
             .bind(user.id)
             .bind(name)
             .bind(crate::users::hash_token(&secret))
@@ -94,7 +94,7 @@ impl UserStore {
     }
 
     /// Revoke one of the user's tokens. `false` if it isn't theirs.
-    pub async fn revoke_api_token(&self, user: i64, token: Uuid<ApiToken>) -> Result<bool, sqlx::Error> {
+    pub async fn revoke_api_token(&self, user: i64, token: StoredUuid) -> Result<bool, sqlx::Error> {
         store::run!(&self.pool, |p| {
             let done = sqlx::query("DELETE FROM api_tokens WHERE user_id = $1 AND uuid = $2")
                 .bind(user)

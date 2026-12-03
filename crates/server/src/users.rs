@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use db::Uuid;
+use domain::{ids::UserUuid, time::Stamp};
 use serde::Serialize;
 
 /// Every column `User` reads.
@@ -17,7 +17,7 @@ pub struct User {
     #[serde(skip)]
     pub id: i64,
     /// Public id.
-    pub uuid: Uuid<User>,
+    pub uuid: UserUuid,
     /// Display name.
     pub name: Option<String>,
     /// Sign-in address. Compared without case (`COLLATE NOCASE`).
@@ -67,7 +67,7 @@ impl UserStore {
              WHERE $5 OR NOT EXISTS (SELECT 1 FROM users) \
              RETURNING {USER}"
             )))
-            .bind(Uuid::<User>::new())
+            .bind(UserUuid::new())
             .bind(name)
             .bind(email)
             .bind(password_hash)
@@ -246,7 +246,7 @@ impl UserStore {
             sqlx::query("INSERT INTO password_resets (user_id, token_hash, created_at) VALUES ($1, $2, $3)")
                 .bind(user.id)
                 .bind(&hash)
-                .bind(now)
+                .bind(Stamp(domain::time::Timestamp(now)))
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await
@@ -255,12 +255,13 @@ impl UserStore {
     }
 
     async fn find_reset(&self, id: i64) -> Result<Option<(String, i64)>, sqlx::Error> {
-        store::run!(&self.pool, |p| {
+        let row: Option<(String, Stamp)> = store::run!(&self.pool, |p| {
             sqlx::query_as("SELECT token_hash, created_at FROM password_resets WHERE user_id = $1")
                 .bind(id)
                 .fetch_optional(p)
                 .await
-        })
+        })?;
+        Ok(row.map(|(hash, created)| (hash, created.0.secs())))
     }
 
     /// Set `hash` (made from the new password) as the password of the account with `email` if
@@ -293,12 +294,13 @@ impl UserStore {
 
     /// When the user's newest verification link was made (unix seconds).
     pub async fn last_verification_at(&self, id: i64) -> Result<Option<i64>, sqlx::Error> {
-        store::run!(&self.pool, |p| {
+        let last: Option<Stamp> = store::run!(&self.pool, |p| {
             sqlx::query_scalar("SELECT MAX(created_at) FROM email_verifications WHERE user_id = $1")
                 .bind(id)
                 .fetch_one(p)
                 .await
-        })
+        })?;
+        Ok(last.map(|at| at.0.secs()))
     }
 
     /// A verification link token for `user`: for their current address, or with `new_email`
@@ -344,7 +346,7 @@ impl UserStore {
             .bind(&email)
             .bind(&hash)
             .bind(now + secs(VERIFY_EXPIRES))
-            .bind(now)
+            .bind(Stamp(domain::time::Timestamp(now)))
             .execute(&mut *tx)
             .await?;
             tx.commit().await

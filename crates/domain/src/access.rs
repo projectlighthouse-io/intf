@@ -248,6 +248,7 @@ pub struct FirewallState {
     /// Packets dropped for no rule since the agent started.
     pub dropped_packets: i64,
     /// Last report.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub updated_at: Timestamp,
 }
 

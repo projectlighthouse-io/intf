@@ -290,7 +290,11 @@ async fn changing_the_email_waits_for_the_new_address() {
     assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(res.json()["errors"]["email"].to_string().contains("Wait"), "{}", res.text());
     store::run!(&t.app.pool, |p| {
-        sqlx::query("UPDATE email_verifications SET created_at = created_at - 120").execute(p).await.map(drop)
+        sqlx::query("UPDATE email_verifications SET created_at = $1")
+            .bind(domain::time::Stamp(domain::time::Timestamp::now().minus(std::time::Duration::from_secs(120))))
+            .execute(p)
+            .await
+            .map(drop)
     })
     .expect("aged");
     let res = t.request("PATCH", "/account", Some(json!({ "name": "Sam", "email": "new@example.com" }))).await;
@@ -310,7 +314,11 @@ async fn changing_the_email_waits_for_the_new_address() {
     t.set_jar(sam);
     t.post("/account/confirm-password", json!({ "password": PASSWORD })).await;
     store::run!(&t.app.pool, |p| {
-        sqlx::query("UPDATE email_verifications SET created_at = created_at - 120").execute(p).await.map(drop)
+        sqlx::query("UPDATE email_verifications SET created_at = $1")
+            .bind(domain::time::Stamp(domain::time::Timestamp::now().minus(std::time::Duration::from_secs(120))))
+            .execute(p)
+            .await
+            .map(drop)
     })
     .expect("aged");
     let res = t.request_json("PATCH", "/account", json!({ "name": "Sam", "email": "eve@example.com" })).await;

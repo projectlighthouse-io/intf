@@ -29,7 +29,7 @@ fn secs(d: Duration) -> i64 {
 
 impl SessionStore for Sessions {
     async fn read(&self, id: &str, _lifetime: Duration) -> laravel::Result<Option<String>> {
-        let row: Option<(Vec<u8>, Option<uuid::Uuid>)> = run!(&self.0, |p| {
+        let row: Option<(Vec<u8>, Option<domain::ids::StoredUuid>)> = run!(&self.0, |p| {
             sqlx::query_as("SELECT data, public_id FROM sessions WHERE id = $1 AND expires_at > $2")
                 .bind(id)
                 .bind(now())
@@ -101,7 +101,7 @@ impl SessionStore for Sessions {
                 .bind(&data)
                 .bind(expires)
                 .bind(user)
-                .bind(public_id)
+                .bind(domain::ids::StoredUuid(public_id))
                 .bind(&ua)
                 .bind(&ip)
                 .bind(now)
@@ -159,10 +159,11 @@ mod tests {
     }
 
     async fn public_id(s: &Sessions, id: &str) -> uuid::Uuid {
-        run!(&s.0, |p| {
+        let stored: domain::ids::StoredUuid = run!(&s.0, |p| {
             sqlx::query_scalar("SELECT public_id FROM sessions WHERE id = $1").bind(id).fetch_one(p).await
         })
-        .unwrap()
+        .unwrap();
+        stored.0
     }
 
     #[tokio::test]

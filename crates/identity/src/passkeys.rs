@@ -18,6 +18,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use domain::{
+    ids::StoredUuid,
+    time::{Stamp, Timestamp},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sqlx::types::Json;
 use store::{Pool, run};
@@ -101,7 +105,8 @@ pub struct Used {
 }
 
 /// A row of `passkeys`.
-type Row = (i64, Uuid, i64, String, Vec<u8>, Uuid, Json<Credential>, Option<i64>, i64);
+/// Uuids and `created_at` as stored (text or `UUID`; a Laravel timestamp).
+type Row = (i64, StoredUuid, i64, String, Vec<u8>, StoredUuid, Json<Credential>, Option<i64>, Stamp);
 
 struct Stored {
     id: i64,
@@ -115,6 +120,7 @@ impl From<Row> for Stored {
     fn from(row: Row) -> Self {
         let (id, public_id, user_id, name, _credential_id, user_handle, Json(credential), last_used_at, created_at) =
             row;
+        let (public_id, user_handle, created_at) = (public_id.0, user_handle.0, created_at.0.secs());
         Self { id, user_id, user_handle, credential, passkey: Passkey { public_id, name, created_at, last_used_at } }
     }
 }
@@ -219,13 +225,13 @@ impl Passkeys {
                 "INSERT INTO passkeys (public_id, user_id, name, credential_id, user_handle, credential, created_at) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
-            .bind(passkey.public_id)
+            .bind(StoredUuid(passkey.public_id))
             .bind(user)
             .bind(&passkey.name)
             .bind(credential_id)
-            .bind(handle)
+            .bind(StoredUuid(handle))
             .bind(Json(&credential))
-            .bind(passkey.created_at)
+            .bind(Stamp(Timestamp(passkey.created_at)))
             .execute(p)
             .await
             .map(drop)
@@ -332,7 +338,7 @@ impl Passkeys {
             sqlx::query("UPDATE passkeys SET name = $1 WHERE user_id = $2 AND public_id = $3")
                 .bind(name.trim())
                 .bind(user)
-                .bind(passkey)
+                .bind(StoredUuid(passkey))
                 .execute(p)
                 .await
                 .map(|r| r.rows_affected())
@@ -348,7 +354,7 @@ impl Passkeys {
         let done = run!(&self.pool, |p| {
             sqlx::query("DELETE FROM passkeys WHERE user_id = $1 AND public_id = $2")
                 .bind(user)
-                .bind(passkey)
+                .bind(StoredUuid(passkey))
                 .execute(p)
                 .await
                 .map(|r| r.rows_affected())

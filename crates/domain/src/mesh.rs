@@ -48,6 +48,7 @@ pub struct MeshLink {
     /// Sent over the link.
     pub tx_bytes: Bytes,
     /// Row written.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub updated_at: Timestamp,
 }
 
@@ -203,6 +204,7 @@ pub struct PingRun {
     /// Per packet: round trip in ms, `None` if lost. `None` overall while running.
     pub replies: Option<sqlx::types::Json<Vec<Option<f64>>>>,
     /// Run.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub created_at: Timestamp,
 }
 

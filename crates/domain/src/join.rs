@@ -50,6 +50,7 @@ pub struct JoinToken {
     /// Who made it.
     pub created_by: UserId,
     /// Created.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub created_at: Timestamp,
 }
 
@@ -342,6 +343,7 @@ pub struct JoinAttempt {
     /// The failure, if any.
     pub last_error: Option<Json<JoinError>>,
     /// Started.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub created_at: Timestamp,
 }
 

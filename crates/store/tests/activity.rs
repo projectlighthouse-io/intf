@@ -56,10 +56,11 @@ async fn the_table_rejects_inconsistent_actors() {
     let bad = store::run!(&db.pool, |p| {
         sqlx::query(
             "INSERT INTO activity_events (uuid, team_id, actor_kind, action, created_at) \
-             VALUES ($1, $2, 'user', 'pool.created', 0)",
+             VALUES ($1, $2, 'user', 'pool.created', $3)",
         )
-        .bind(uuid::Uuid::now_v7())
+        .bind(domain::ids::StoredUuid::new())
         .bind(db.team)
+        .bind(domain::time::Stamp(NOW))
         .execute(p)
         .await
         .map(drop)

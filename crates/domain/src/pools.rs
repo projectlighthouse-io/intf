@@ -37,6 +37,7 @@ pub struct Pool {
     /// Last WireGuard key rotation.
     pub keys_rotated_at: Option<Timestamp>,
     /// Created.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub created_at: Timestamp,
     /// Soft-deleted.
     pub deleted_at: Option<Timestamp>,

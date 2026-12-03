@@ -3,7 +3,7 @@ use domain::{
     ipam,
     pools::{NewPool, Pool, PoolNetwork, PoolSettings, PoolSummary},
     store::{PoolStore, StoreError, StoreResult},
-    time::Timestamp,
+    time::{Stamp, Timestamp},
     types::Cidr,
 };
 
@@ -51,7 +51,7 @@ impl PoolStore for SqliteStore {
             .bind(new.slug)
             .bind(new.description)
             .bind(Cidr(slice))
-            .bind(now)
+            .bind(Stamp(now))
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| unique(e, &[("pools.slug", "slug"), ("pools_team_slug", "slug")]))?;

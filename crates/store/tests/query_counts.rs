@@ -164,7 +164,7 @@ async fn new_user(db: &common::Db, name: &str) -> UserId {
     let email = format!("{}@example.com", name.to_ascii_lowercase());
     store::run!(&db.pool, |p| {
         sqlx::query_scalar("INSERT INTO users (uuid, name, email) VALUES ($1, $2, $3) RETURNING id")
-            .bind(uuid::Uuid::now_v7())
+            .bind(domain::ids::UserUuid::new())
             .bind(name)
             .bind(&email)
             .fetch_one(p)

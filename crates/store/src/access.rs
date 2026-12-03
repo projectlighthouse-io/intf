@@ -2,7 +2,7 @@ use domain::{
     access::{AccessMode, AccessRule, FirewallState, PortRange, Protocol, RuleSpec, Selector, SelectorKind},
     ids::{AccessRuleId, AccessRuleUuid, MachineId, PoolId, UserId},
     store::{AccessStore, StoreError, StoreResult},
-    time::Timestamp,
+    time::{Stamp, Timestamp},
     types::Label,
 };
 use sqlx::types::Json;
@@ -30,8 +30,8 @@ struct RuleRow {
     ports: Json<Vec<PortRange>>,
     enabled: bool,
     created_by: UserId,
-    created_at: Timestamp,
-    updated_at: Timestamp,
+    created_at: Stamp,
+    updated_at: Stamp,
 }
 
 impl TryFrom<RuleRow> for AccessRule {
@@ -52,8 +52,8 @@ impl TryFrom<RuleRow> for AccessRule {
             ports: r.ports.0,
             enabled: r.enabled,
             created_by: r.created_by,
-            created_at: r.created_at,
-            updated_at: r.updated_at,
+            created_at: r.created_at.0,
+            updated_at: r.updated_at.0,
         })
     }
 }
@@ -133,7 +133,7 @@ impl AccessStore for SqliteStore {
             .bind(Json(&ports))
             .bind(spec.enabled)
             .bind(by)
-            .bind(now)
+            .bind(Stamp(now))
             .fetch_one(p)
             .await
             .map_err(db)
@@ -163,7 +163,7 @@ impl AccessStore for SqliteStore {
             .bind(spec.protocol)
             .bind(Json(&ports))
             .bind(spec.enabled)
-            .bind(now)
+            .bind(Stamp(now))
             .bind(rule)
             .fetch_one(p)
             .await
@@ -192,7 +192,7 @@ impl AccessStore for SqliteStore {
             .bind(s.applied_at)
             .bind(&s.error)
             .bind(s.dropped_packets)
-            .bind(s.updated_at)
+            .bind(Stamp(s.updated_at))
             .execute(p)
             .await
             .map(drop)

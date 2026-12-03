@@ -19,6 +19,10 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use domain::{
+    ids::StoredUuid,
+    time::{Stamp, Timestamp},
+};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -232,7 +236,7 @@ impl TwoFactor {
                     sqlx::query("INSERT INTO totp_secrets (user_id, secret_encrypted, created_at) VALUES ($1, $2, $3)")
                         .bind(user)
                         .bind(&sealed)
-                        .bind(now())
+                        .bind(Stamp(Timestamp(now())))
                         .execute(&mut *tx)
                         .await?;
                     tx.commit().await
@@ -399,13 +403,13 @@ impl TwoFactor {
                 "INSERT INTO trusted_devices (uuid, user_id, token_hash, user_agent, ip, expires_at, created_at) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
-            .bind(Uuid::now_v7())
+            .bind(StoredUuid::new())
             .bind(user)
             .bind(hash_token(&token))
             .bind(&user_agent)
             .bind(&ip)
             .bind(created_at.saturating_add(secs(self.cfg.trust_for)))
-            .bind(created_at)
+            .bind(Stamp(Timestamp(created_at)))
             .execute(p)
             .await
             .map(drop)
@@ -450,7 +454,7 @@ impl TwoFactor {
     /// # Errors
     /// The database.
     pub async fn devices(&self, user: i64) -> Result<Vec<TrustedDevice>, Error> {
-        type Row = (Uuid, Option<String>, Option<String>, i64, Option<i64>, i64);
+        type Row = (StoredUuid, Option<String>, Option<String>, i64, Option<i64>, Stamp);
         let rows: Vec<Row> = run!(&self.pool, |p| {
             sqlx::query_as(
                 "SELECT uuid, user_agent, ip, expires_at, last_used_at, created_at FROM trusted_devices \
@@ -463,12 +467,12 @@ impl TwoFactor {
         Ok(rows
             .into_iter()
             .map(|(uuid, user_agent, ip, expires_at, last_used_at, created_at)| TrustedDevice {
-                uuid,
+                uuid: uuid.0,
                 user_agent,
                 ip,
                 expires_at,
                 last_used_at,
-                created_at,
+                created_at: created_at.0.secs(),
             })
             .collect())
     }
@@ -481,7 +485,7 @@ impl TwoFactor {
         let done = run!(&self.pool, |p| {
             sqlx::query("DELETE FROM trusted_devices WHERE user_id = $1 AND uuid = $2")
                 .bind(user)
-                .bind(device)
+                .bind(StoredUuid(device))
                 .execute(p)
                 .await
                 .map(|r| r.rows_affected())

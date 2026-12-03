@@ -149,6 +149,7 @@ pub struct AlertChannel {
     /// Why.
     pub last_error: Option<String>,
     /// Added.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub created_at: Timestamp,
 }
 
@@ -259,6 +260,7 @@ pub struct Delivery {
     /// Why the last try failed.
     pub last_error: Option<String>,
     /// Queued.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub created_at: Timestamp,
     /// Went through.
     pub sent_at: Option<Timestamp>,
@@ -313,6 +315,7 @@ pub struct Notification {
     /// Read.
     pub read_at: Option<Timestamp>,
     /// Made.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub created_at: Timestamp,
 }
 

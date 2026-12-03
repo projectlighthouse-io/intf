@@ -7,14 +7,14 @@ use common::{NOW, memory, new_machine, new_pool};
 use domain::{
     access::{AccessMode, Protocol, SelectorKind},
     alerts::{AlertKind, ChannelKind, DeliveryEvent, DeliveryStatus, NotificationTone},
-    ids::UserId,
+    ids::{PoolUuid, UserId},
     join::JoinTokenKind,
     logs::{LogLevel, LogSourceKind},
     machines::{Arch, MachineKind, MachineStatus},
     mesh::{DisconnectReason, LinkPath, RollupSize, TerminalEndReason},
     rollouts::RolloutStatus,
     store::{MachineStore, PoolStore},
-    time::Timestamp,
+    time::{Stamp, Timestamp},
 };
 use laravel::{
     db,
@@ -133,32 +133,62 @@ struct Kinds {
     status: MachineStatus,
 }
 
-/// A public id as `laravel::Newtype` over `Uuid`: Laravel binds and reads a `Uuid` as text
-/// except on Postgres, but our SQLite `uuid` columns are 16-byte BLOBs. On SQLite a lookup
-/// by uuid matches nothing and reading one fails; on Postgres both work. Pinned: when this
-/// starts failing on SQLite, Laravel learned BLOB uuids (see docs/models-plan.md, Findings).
+/// A public id (`laravel::Newtype` over `Uuid`) as a model column. Laravel binds and reads a
+/// `Uuid` as text on SQLite and natively on Postgres, which is how we store them (since
+/// `20261203000001`; they were 16-byte BLOBs on SQLite, which a model could neither find nor
+/// read). So a model finds and reads what the store's raw SQL wrote, and the other way round.
 #[laravel::test(app = common::memory_app)]
-async fn uuid_newtypes_miss_blob_uuids_on_sqlite() {
+async fn uuid_newtypes_find_and_read_stored_uuids() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
-    let by_uuid = PoolRow::query().filter(PoolRow::uuid.eq(Public(p.uuid.0))).count().await;
-    let read = PoolRow::query().filter(PoolRow::id.eq(p.id.0)).first().await;
-    if common::postgres_url().is_some() {
-        assert_eq!(by_uuid.expect("count"), 1);
-        assert_eq!(read.expect("read").expect("row").uuid, Public(p.uuid.0));
-    } else {
-        assert_eq!(by_uuid.expect("count"), 0, "text never equals a BLOB");
-        assert!(read.is_err(), "a 16-byte BLOB isn't a uuid string");
-    }
-}
+    let by_uuid = PoolRow::query().filter(PoolRow::uuid.eq(p.uuid)).count().await;
+    assert_eq!(by_uuid.expect("count"), 1);
+    let read = PoolRow::query().filter(PoolRow::id.eq(p.id.0)).first().await.expect("read").expect("row");
+    assert_eq!((read.uuid, Timestamp::from(read.created_at)), (p.uuid, NOW));
+    assert!(PoolRow::query().filter(PoolRow::uuid.eq(PoolUuid::new())).first().await.expect("q").is_none());
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, laravel::Newtype)]
-struct Public(uuid::Uuid);
+    // A uuid a model wrote, found by the store.
+    let moved = PoolUuid::new();
+    db::table("pools")
+        .filter(db::col("id").eq(p.id.0))
+        .update(db::values! { uuid: moved })
+        .await
+        .expect("move the uuid");
+    assert_eq!(db.store.find_pool(moved).await.expect("find").map(|f| f.id), Some(p.id));
+}
 
 #[model(table = "pools")]
 struct PoolRow {
     id: i64,
-    uuid: Public,
+    uuid: PoolUuid,
+    created_at: laravel::time::Timestamp,
+}
+
+/// `created_at` and `updated_at` are Laravel's: a model stamps them (microseconds, UTC), and
+/// the store's raw SQL reads and compares them through `Stamp` (whole seconds, the same text
+/// format on SQLite, `timestamp` on Postgres), so the two kinds of rows compare as times.
+#[laravel::test(app = common::memory_app)]
+async fn laravel_timestamps_and_raw_sql_agree() {
+    let db = memory().await;
+    let home = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
+    let stamped = create!(Setting { key: "k", value: (Reading::Count { n: 1 }) }).await.expect("setting");
+    let raw: Stamp = store::run!(&db.pool, |p| {
+        sqlx::query_scalar("SELECT updated_at FROM instance_settings WHERE key = 'k'").fetch_one(p).await
+    })
+    .expect("raw");
+    assert_eq!(raw.0, Timestamp::from(stamped.updated_at));
+    assert!(raw.0 < NOW, "NOW is in 2027");
+    // The model's time (with a fraction) is before the store's (whole seconds), in SQL too.
+    let later: i64 = store::run!(&db.pool, |p| {
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pools WHERE id = $1 AND created_at > (SELECT updated_at FROM instance_settings)",
+        )
+        .bind(home.id)
+        .fetch_one(p)
+        .await
+    })
+    .expect("compare");
+    assert_eq!(later, 1);
 }
 
 /// A JSON column read through `db::Json`: plain values read back, but a float inside a tagged
@@ -167,9 +197,9 @@ struct PoolRow {
 #[laravel::test(app = common::memory_app)]
 async fn json_floats_in_tagged_enums_dont_read_back() {
     let _db = memory().await;
-    create!(Setting { key: "ints", value: (Reading::Count { n: 3 }), changed_at: NOW }).await.expect("ints");
+    create!(Setting { key: "ints", value: (Reading::Count { n: 3 }) }).await.expect("ints");
     // `create!` writes the row, then fails reading it back (it returns the stored row).
-    let err = create!(Setting { key: "floats", value: (Reading::Temp { celsius: 21.5 }), changed_at: NOW })
+    let err = create!(Setting { key: "floats", value: (Reading::Temp { celsius: 21.5 }) })
         .await
         .expect_err("written, but can't read back");
     assert!(format!("{err:#}").contains("expected f64"), "{err:#}");
@@ -179,11 +209,6 @@ async fn json_floats_in_tagged_enums_dont_read_back() {
     assert_eq!(ints.value, Reading::Count { n: 3 });
     let err = Setting::query().filter(Setting::key.eq("floats")).first().await.expect_err("can't read back");
     assert!(format!("{err:#}").contains("expected f64"), "{err:#}");
-
-    // `updated_at` is ours (unix seconds, set by the store), not Laravel's clock: the field
-    // has another name, so `#[model]` doesn't stamp it.
-    let raw = db::table("instance_settings").filter(db::col("key").eq("ints")).value("updated_at").await;
-    assert_eq!(raw.expect("updated_at"), Some(NOW.0));
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, db::Json)]
@@ -198,6 +223,6 @@ struct Setting {
     #[key]
     key: String,
     value: Reading,
-    #[column("updated_at")]
-    changed_at: Timestamp,
+    /// Laravel's: stamped on create and update.
+    updated_at: laravel::time::Timestamp,
 }

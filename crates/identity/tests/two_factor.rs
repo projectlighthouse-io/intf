@@ -50,32 +50,62 @@ struct Db {
     bob: i64,
 }
 
-async fn add_user(pool: &Pool, email: &str) -> i64 {
+/// The last migration the toolkit's tables match: the next one (`20261203000001`) stores uuids
+/// as text (SQLite) and `created_at` as Laravel timestamps, which factor2 can't use.
+const TOOLKIT_SCHEMA: i64 = 20261130000030;
+
+/// A user, with its uuid as the schema at `migrated` stores it: text (or `UUID`) once
+/// migrated fully, a raw `Uuid` (a BLOB on SQLite) on the toolkit's schema.
+async fn add_user(pool: &Pool, email: &str, migrated: Option<i64>) -> i64 {
     run!(pool, |p| {
-        sqlx::query_scalar("INSERT INTO users (uuid, email) VALUES ($1, $2) RETURNING id")
-            .bind(uuid::Uuid::now_v7())
-            .bind(email)
-            .fetch_one(p)
-            .await
+        let insert = sqlx::query_scalar("INSERT INTO users (uuid, email) VALUES ($1, $2) RETURNING id");
+        match migrated {
+            None => insert.bind(domain::ids::UserUuid::new()),
+            Some(_) => insert.bind(uuid::Uuid::now_v7()),
+        }
+        .bind(email)
+        .fetch_one(p)
+        .await
     })
     .unwrap()
 }
 
-async fn seeded(pool: Pool) -> Db {
-    let ada = add_user(&pool, "ada@example.com").await;
-    let bob = add_user(&pool, "bob@example.com").await;
+async fn seeded(pool: Pool, migrated: Option<i64>) -> Db {
+    let ada = add_user(&pool, "ada@example.com", migrated).await;
+    let bob = add_user(&pool, "bob@example.com", migrated).await;
     Db { pool, ada, bob }
 }
 
 async fn sqlite() -> Db {
+    sqlite_at(None).await
+}
+
+/// SQLite in memory, migrated fully (`None`) or up to a version.
+async fn sqlite_at(version: Option<i64>) -> Db {
     // One connection: each in-memory connection is its own database.
     let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
-    sqlx::migrate!("../../migrations").run(&pool).await.unwrap();
-    seeded(Pool::Sqlite(pool)).await
+    let migrator = sqlx::migrate!("../../migrations");
+    match version {
+        None => migrator.run(&pool).await.unwrap(),
+        Some(v) => migrator.run_to(v, &pool).await.unwrap(),
+    }
+    seeded(Pool::Sqlite(pool), version).await
+}
+
+async fn postgres() -> Option<Db> {
+    postgres_at(None).await
+}
+
+/// Every migration not run yet.
+async fn migrate(pool: &Pool) {
+    match pool {
+        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").run(p).await.unwrap(),
+        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").run(p).await.unwrap(),
+    }
 }
 
 /// A fresh Postgres database, when `TEST_DATABASE_URL` points at a server.
-async fn postgres() -> Option<Db> {
+async fn postgres_at(version: Option<i64>) -> Option<Db> {
     let url = std::env::var("TEST_DATABASE_URL").ok().filter(|u| u.starts_with("postgres"))?;
     let admin = sqlx::PgPool::connect(&url).await.expect("admin connect");
     let name = format!("intf_t_{}", uuid::Uuid::now_v7().simple());
@@ -83,8 +113,12 @@ async fn postgres() -> Option<Db> {
     admin.close().await;
     let base = url.rsplit_once('/').map_or(url.as_str(), |(b, _)| b);
     let pool = sqlx::PgPool::connect(&format!("{base}/{name}")).await.unwrap();
-    sqlx::migrate!("../../migrations-pg").run(&pool).await.unwrap();
-    Some(seeded(Pool::Postgres(pool)).await)
+    let migrator = sqlx::migrate!("../../migrations-pg");
+    match version {
+        None => migrator.run(&pool).await.unwrap(),
+        Some(v) => migrator.run_to(v, &pool).await.unwrap(),
+    }
+    Some(seeded(Pool::Postgres(pool), version).await)
 }
 
 /// Every database to run on.
@@ -286,7 +320,7 @@ async fn trusted_browsers() {
         run!(&db.pool, |p| {
             sqlx::query("UPDATE trusted_devices SET expires_at = $1 WHERE uuid = $2")
                 .bind(i64::try_from(unix()).unwrap())
-                .bind(devices[0].uuid)
+                .bind(domain::ids::StoredUuid(devices[0].uuid))
                 .execute(p)
                 .await
                 .map(drop)
@@ -388,12 +422,16 @@ async fn toolkit_writes<S: factor2::Store>(store: S, key: &str, user: i64) -> Wr
 #[tokio::test]
 async fn reads_what_factor2_wrote() {
     away_from_step_edge().await;
-    for db in databases().await {
+    let mut dbs = vec![sqlite_at(Some(TOOLKIT_SCHEMA)).await];
+    dbs.extend(postgres_at(Some(TOOLKIT_SCHEMA)).await);
+    for db in dbs {
+        // factor2 writes on the schema it knew, then the upgrade runs, then we read.
         let key = crypt::Keys::generate();
         let written = match &db.pool {
             Pool::Sqlite(p) => toolkit_writes(factor2::SqliteStore::new(p.clone()), &key, db.ada).await,
             Pool::Postgres(p) => toolkit_writes(factor2::PostgresStore::new(p.clone()), &key, db.ada).await,
         };
+        migrate(&db.pool).await;
         let tf = two_factor(&db, &key);
         let session = MemorySession::default();
 

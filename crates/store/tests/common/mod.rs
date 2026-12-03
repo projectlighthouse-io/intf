@@ -19,7 +19,7 @@ use std::{
 };
 
 use domain::{
-    ids::{TeamId, UserId},
+    ids::{TeamId, TeamUuid, UserId, UserUuid},
     machines::{MachineKind, NewMachine},
     pools::{NewPool, PoolNetwork, PoolSettings},
     time::Timestamp,
@@ -108,7 +108,8 @@ pub fn file_app() -> Application {
 fn postgres_app(url: &str, max: u32) -> Application {
     let name = format!("intf_t_{}", uuid::Uuid::now_v7().simple());
     let base = url.rsplit_once('/').map_or(url, |(b, _)| b);
-    let opts = PgConnectOptions::from_str(&format!("{base}/{name}")).expect("url");
+    // In UTC, as `server::database` connects: Laravel's timestamps assume it.
+    let opts = PgConnectOptions::from_str(&format!("{base}/{name}")).expect("url").options([("timezone", "UTC")]);
     application(Target::Postgres { admin: url.to_owned(), name }, ConnectionConfig::postgres(opts), max)
 }
 
@@ -143,6 +144,32 @@ pub async fn file(_name: &str) -> Db {
 
 /// Create (Postgres) and migrate the application's database, and seed it.
 async fn open() -> Db {
+    let (pool, file) = create().await;
+    migrate(&pool).await;
+    seed(pool, file).await
+}
+
+/// The test's database (needs [`memory_app`]), migrated only up to `version` and empty: for
+/// upgrade tests, which write rows the way older code did and then [`migrate`].
+pub async fn memory_at(version: i64) -> Pool {
+    let (pool, _) = create().await;
+    match &pool {
+        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").run_to(version, p).await.expect("migrate"),
+        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").run_to(version, p).await.expect("migrate"),
+    }
+    pool
+}
+
+/// Run every migration not run yet.
+pub async fn migrate(pool: &Pool) {
+    match pool {
+        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").run(p).await.expect("migrate"),
+        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").run(p).await.expect("migrate"),
+    }
+}
+
+/// Create (Postgres) the application's database and open the pool Laravel holds for it.
+async fn create() -> (Pool, Option<PathBuf>) {
     let target = (*laravel::resolve::<Target>().await.expect("a test application from common::*_app")).clone();
     let file = match &target {
         Target::Postgres { admin, name } => {
@@ -157,12 +184,7 @@ async fn open() -> Db {
         Target::File(path) => Some(path.clone()),
         Target::Memory => None,
     };
-    let pool = laravel_pool(&target).await;
-    match &pool {
-        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").run(p).await.expect("migrate"),
-        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").run(p).await.expect("migrate"),
-    }
-    seed(pool, file).await
+    (laravel_pool(&target).await, file)
 }
 
 /// The pool Laravel opened for the test's connection: the one the store and models share.
@@ -179,7 +201,7 @@ async fn laravel_pool(target: &Target) -> Pool {
 async fn seed(pool: Pool, file: Option<PathBuf>) -> Db {
     let user = run!(&pool, |p| {
         sqlx::query_scalar("INSERT INTO users (uuid, name, email) VALUES ($1, 'Sam', 'sam@example.com') RETURNING id")
-            .bind(uuid::Uuid::now_v7())
+            .bind(UserUuid::new())
             .fetch_one(p)
             .await
     })
@@ -193,7 +215,7 @@ async fn seed(pool: Pool, file: Option<PathBuf>) -> Db {
 pub async fn new_team(pool: &Pool) -> TeamId {
     run!(pool, |p| {
         sqlx::query_scalar("INSERT INTO teams (uuid, name) VALUES ($1, 'Lab') RETURNING id")
-            .bind(uuid::Uuid::now_v7())
+            .bind(TeamUuid::new())
             .fetch_one(p)
             .await
     })

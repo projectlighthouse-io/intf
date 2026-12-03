@@ -5,7 +5,7 @@ use domain::{
         TerminalSession,
     },
     store::{MeshLinkStore, MetricsStore, PingStore, StoreResult, TerminalStore},
-    time::Timestamp,
+    time::{Stamp, Timestamp},
     types::{Bytes, Millis},
 };
 use sqlx::types::Json;
@@ -53,7 +53,7 @@ impl MeshLinkStore for SqliteStore {
         .bind(last_handshake_at)
         .bind(rx)
         .bind(tx)
-        .bind(now)
+        .bind(Stamp(now))
         .execute(p)
         .await
         .map_err(db)?;
@@ -228,7 +228,7 @@ impl PingStore for SqliteStore {
         .bind(to)
         .bind(by)
         .bind(i64::from(count))
-        .bind(now)
+        .bind(Stamp(now))
         .fetch_one(p)
         .await
         .map_err(db)
@@ -264,11 +264,16 @@ impl PingStore for SqliteStore {
     }
 
     async fn unanswered_pings(&self, now: Timestamp, grace: i64) -> StoreResult<Vec<PingRun>> {
+        // `created_at` is a Laravel timestamp; the arithmetic is in unix seconds.
+        let created = match self.pool {
+            crate::Pool::Sqlite(_) => "UNIXEPOCH(created_at)",
+            crate::Pool::Postgres(_) => "EXTRACT(EPOCH FROM created_at)",
+        };
         run!(&self.pool, |p| {
             sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
                 "SELECT {PING} \
              FROM ping_runs \
-             WHERE replies IS NULL AND created_at + sent + $2 <= $1"
+             WHERE replies IS NULL AND {created} + sent + $2 <= $1"
             )))
             .bind(now)
             .bind(grace)

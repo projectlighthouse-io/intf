@@ -2,7 +2,7 @@ use domain::{
     ids::{LogSourceId, LogSourceUuid, MachineId, PoolId},
     logs::{LogLine, LogQuery, LogSource, LogSourceKind, NewLogLine, fts5_query},
     store::{LogStore, StoreResult},
-    time::Timestamp,
+    time::{Stamp, Timestamp},
 };
 
 use crate::{BeginWrite, Pool, SqliteStore, db, one_row, unique};
@@ -40,7 +40,7 @@ impl LogStore for SqliteStore {
             .bind(machine)
             .bind(kind)
             .bind(target)
-            .bind(now)
+            .bind(Stamp(now))
             .fetch_one(p)
             .await
             .map_err(|e| unique(e, &[("log_sources", "target")]))

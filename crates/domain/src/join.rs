@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// Single machine or many.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type, laravel::Enum, Serialize, Deserialize)]
 #[sqlx(type_name = "TEXT", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum JoinTokenKind {
@@ -199,7 +199,7 @@ pub enum JoinErrorCode {
 
 /// `join_attempts.last_error`: which step failed, when, and why. People see text from
 /// [`JoinErrorKind::message`] and [`JoinErrorKind::hint`]; no free text is stored.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, laravel::db::Json)]
 pub struct JoinError {
     /// The step that failed.
     pub step: JoinStep,

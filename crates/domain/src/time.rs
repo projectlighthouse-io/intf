@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 
 /// Seconds since the unix epoch, UTC. Stored as `integer`: smaller and faster to compare
 /// than text, and the same convention as the toolkit's tables.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, sqlx::Type, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, sqlx::Type, Serialize, Deserialize, laravel::Newtype,
+)]
 #[sqlx(transparent)]
 #[serde(transparent)]
 pub struct Timestamp(pub i64);

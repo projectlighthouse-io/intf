@@ -11,7 +11,9 @@ use crate::{
 };
 
 /// What a pool does with traffic no rule mentions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, sqlx::Type, Serialize, Deserialize, ts_rs::TS)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, sqlx::Type, laravel::Enum, Serialize, Deserialize, ts_rs::TS,
+)]
 #[sqlx(type_name = "TEXT", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "access.ts")]
@@ -24,7 +26,21 @@ pub enum AccessMode {
 }
 
 /// What a rule allows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, sqlx::Type, Serialize, Deserialize, ts_rs::TS)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    sqlx::Type,
+    laravel::Enum,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+)]
 #[sqlx(type_name = "TEXT", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "access.ts")]
@@ -125,8 +141,9 @@ impl Selector {
 }
 
 /// How a selector is stored: its kind, plus the machine or label it needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type, Serialize, Deserialize, laravel::Enum)]
 #[sqlx(type_name = "TEXT", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub enum SelectorKind {
     /// [`Selector::Any`].
     AnyMachine,

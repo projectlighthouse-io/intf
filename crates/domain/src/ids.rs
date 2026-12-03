@@ -10,7 +10,7 @@ use uuid::Uuid;
 macro_rules! internal_id {
     ($($name:ident => $table:literal),* $(,)?) => {$(
         #[doc = concat!("Internal id of a `", $table, "` row. Never leaves the server.")]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, sqlx::Type)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, sqlx::Type, laravel::Newtype)]
         #[sqlx(transparent)]
         pub struct $name(pub i64);
     )*};

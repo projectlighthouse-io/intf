@@ -7,8 +7,50 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
+### Upgrading
+
+- Back up first. Sign-ins carry over: a browser signed in before the upgrade stays signed in
+  (its old session or "remember me" cookie is accepted once and replaced), passkeys and
+  authenticator codes keep working, and trusted browsers stay trusted.
+- Then run `intf secrets:reencrypt` (SQLite backs itself up first; on Postgres take a dump, then
+  add `--backed-up`). It rewrites stored secrets (two-factor secrets, alert channel settings)
+  in the new encryption format. The panel reads both formats, so this can wait, but do it before
+  relying on the new format only.
+- Rolling back means restoring that backup: the previous version can't read values written in
+  the new format.
+- Requires Rust 1.99 to build (pinned in `rust-toolchain.toml`).
+
+### Changed
+
+- The panel runs on [Laravel for Rust](https://laravel.com/rust) 0.1.2 instead of the in-house
+  toolkit: routing, sessions, CSRF, sign-in, Inertia, validation, mail and the CLI. The UI, the
+  URLs, the database tables and the agent protocol are unchanged.
+- Teams, two-factor sign-in and passkeys moved into intf (`crates/identity`), on the same tables
+  and stored formats.
+- New passwords are at most 72 bytes (bcrypt's limit). Existing longer passwords still sign in.
+  Passwords move from argon2 to bcrypt at each user's next sign-in.
+- Mail: SMTP is intf's own transport inside Laravel's mailer; `MAIL_URL` and `MAIL_FROM` are
+  unchanged.
+- The "remember me" cookie is named `remember_web`.
+- Health checks (`/up`, `/health/*`) no longer set cookies.
+
+### Security
+
+- Connecting a new GitHub or Google account while signed in needs a recent password (or
+  passkey) confirmation, and no longer counts as one: a stolen session could otherwise attach
+  its own provider account and reach sudo mode.
+- Password confirmation and password changes are rate limited like sign-in.
+- A password reset always signs out every other session.
+- Signing in with GitHub or Google only joins an existing account by email when that account's
+  email is verified.
+
 ### Added
 
+- The agent Updates page (settings, "Agent updates"): each machine's agent version and rollout
+  step, which builds are signed, and a button to start a rollout.
+- `intf secrets:reencrypt` (see Upgrading).
 - Maintenance windows per machine: until a time or until ended, with a note. No alert opens,
   closes or fires while one lasts. "Isolate" keeps only the machine's link to the hub (its
   firewall accepts only the hub; every other machine stops accepting it). A badge shows on the

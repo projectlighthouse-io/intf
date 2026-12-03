@@ -16,7 +16,9 @@ tooling come later.
 ```
 
 - **`intf`** is the panel. It is a single binary that serves the Vue UI and the agent endpoints, and it
-  keeps everything in one SQLite file.
+  keeps everything in one SQLite file (or Postgres). It's built on
+  [Laravel for Rust](https://laravel.com/rust); teams, two-factor sign-in and passkeys live in
+  `crates/identity`.
 - **`intf-agent`** runs as root on each machine. It joins with a one-time token, then holds a
   WebSocket to the panel. The panel pushes the WireGuard config over it; the agent sends back
   heartbeats, metrics and ping results, and carries terminal sessions.
@@ -102,6 +104,7 @@ values you are most likely to change:
 | `intf route:list`     | Lists the HTTP routes.                                    |
 | `intf config:show`    | Prints the merged config.                                 |
 | `intf session:prune`  | Deletes expired sessions.                                 |
+| `intf secrets:reencrypt` | Rewrites stored secrets in the current encryption format, after a backup (Postgres: `--backed-up`). |
 | `intf-agent join`     | Joins a pool with a token, then keeps running (`--exit` stops after joining). |
 | `intf-agent run`      | Connects with the saved credential.                       |
 

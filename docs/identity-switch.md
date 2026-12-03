@@ -151,3 +151,12 @@ Every route is on Laravel's router (`server::routes`, in the `web` group; health
 - `routes.rs` reads Laravel's table only (the snapshot file is unchanged).
 - `web_foundation.rs` writes the toolkit's values itself (an argon2 hash, a toolkit session row and cookie, a signed remember cookie), since sign-up no longer goes through the toolkit.
 - `reencrypt.rs`: a new test for TOTP secrets.
+
+## Security fixes from the review (before merging the switch)
+An independent review of the switch found no new hole; it found four old ones, fixed here (each with a test):
+1. **Linking a new GitHub/Google account no longer grants sudo mode, and needs it.** Before, a stolen session could link the attacker's own provider account and get sudo (email change, 2FA off, terminal). Now only a sign-in with a provider account *already* linked to the signed-in user counts as confirmation; linking a new one while signed in requires a recent password or passkey confirmation (`SocialError::NeedsConfirmation`). Test: `social.rs::linking_a_new_provider_while_signed_in_needs_sudo`.
+2. **Password confirmation and password change are rate limited** like sign-in (`[rate_limits] login`), on one key `confirm:{user}|{ip}` for both. Test: `sessions.rs::password_confirmation_is_limited_like_sign_in`.
+3. **A password reset always ends every other session** (it's how people recover an account). The `sign_out_others` field is accepted and ignored; the reset page's checkbox became a note. Test: `sessions.rs::a_password_reset_signs_out_every_other_browser`.
+4. **A provider sign-in links by email only to a verified account** (`SocialError::UnverifiedAccount`): someone could otherwise sign up with your address first. Behaviour-test change: `social.rs::who_a_provider_user_becomes` now verifies Sam before linking by email, and asserts the unverified case is refused.
+
+Left as follow-ups (low, old): limiter check-then-hit isn't atomic under parallel requests; reset/verification tokens appear in request-path logs; forgot-password and argon2-vs-bcrypt timing reveal which emails have accounts; `GET …/terminal` changes state on a GET (still behind sudo).

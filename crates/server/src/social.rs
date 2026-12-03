@@ -384,6 +384,12 @@ pub enum SocialError {
     UnverifiedEmail,
     /// No account has this email and sign-up is closed.
     RegistrationClosed,
+    /// An account has this email but never verified it: whoever made it may not own the
+    /// address, so a provider sign-in must not join it.
+    UnverifiedAccount,
+    /// Signed in, and the provider account isn't linked to anyone: linking one needs a
+    /// recent password (or passkey) confirmation, or a stolen session could add its own.
+    NeedsConfirmation,
     /// The database failed.
     Db(sqlx::Error),
 }
@@ -502,20 +508,26 @@ impl UserStore {
     }
 
     /// The account for `social`, linking or creating it as the module docs say.
-    /// `current` is the signed-in user; `open` is `[accounts] registration_open`.
+    /// `current` is the signed-in user; `confirmed`: they confirmed recently (sudo mode), which
+    /// linking a new provider to them needs; `open` is `[accounts] registration_open`. The
+    /// flag returned is whether the provider account was already linked to the user.
     pub async fn find_or_create_social(
         &self,
         social: &SocialUser,
         current: Option<&User>,
+        confirmed: bool,
         open: bool,
-    ) -> Result<User, SocialError> {
+    ) -> Result<(User, bool), SocialError> {
         if let Some(user) = self.by_social(social.provider, &social.id).await? {
             self.touch_social(social).await?;
-            return Ok(user);
+            return Ok((user, true));
         }
         if let Some(user) = current {
+            if !confirmed {
+                return Err(SocialError::NeedsConfirmation);
+            }
             self.link_social(user.id, social).await?;
-            return Ok(user.clone());
+            return Ok((user.clone(), false));
         }
         let email = social.email.as_deref().ok_or(SocialError::NoEmail)?;
         // An email only identifies someone when the provider verified it: otherwise anyone
@@ -524,6 +536,7 @@ impl UserStore {
             return Err(SocialError::UnverifiedEmail);
         }
         let user = match self.by_email(email).await? {
+            Some(user) if user.email_verified_at.is_none() => return Err(SocialError::UnverifiedAccount),
             Some(user) => user,
             None => self
                 .create_social_if(social.name.as_deref().unwrap_or(email), email, open)
@@ -531,7 +544,7 @@ impl UserStore {
                 .ok_or(SocialError::RegistrationClosed)?,
         };
         self.link_social(user.id, social).await?;
-        Ok(user)
+        Ok((user, false))
     }
 
     /// A passwordless account with an already verified address, under the same rule as

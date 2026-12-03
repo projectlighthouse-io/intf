@@ -393,3 +393,59 @@ async fn browsers_are_listed_and_can_be_signed_out() {
     t.set_jar(laptop);
     assert_eq!(t.visit("/account").await.json()["props"]["sessions"].as_array().map(Vec::len), Some(1));
 }
+
+#[tokio::test]
+async fn password_confirmation_is_limited_like_sign_in() {
+    let t = TestApp::with(|c| {
+        c.rate_limits.insert(
+            Feature::Login,
+            RateLimit { per: Per::Minute, max: 2, by: KeySpec::try_from("ip+email".to_owned()).expect("spec") },
+        );
+    })
+    .await;
+    t.register_sam().await;
+    for _ in 0..2 {
+        let res = t.post_json("/account/confirm-password", json!({ "password": "not it at all" })).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let res = t.post_json("/account/confirm-password", json!({ "password": PASSWORD })).await;
+    assert!(
+        res.json()["errors"]["password"].to_string().contains("Too many"),
+        "a stolen session can't keep guessing: {}",
+        res.text()
+    );
+    let new = "a much longer new passphrase";
+    let res = t
+        .post_json(
+            "/account/password",
+            json!({ "current_password": PASSWORD, "password": new, "password_confirmation": new }),
+        )
+        .await;
+    assert!(
+        res.json()["errors"]["current_password"].to_string().contains("Too many"),
+        "one key for both: {}",
+        res.text()
+    );
+}
+
+#[tokio::test]
+async fn a_password_reset_signs_out_every_other_browser() {
+    let t = TestApp::new().await;
+    t.register_sam().await;
+    let laptop = t.jar();
+    t.new_browser();
+    t.post("/forgot-password", json!({ "email": "sam@example.com" })).await;
+    let link = link_in_last_mail(&t, "sam@example.com");
+    let token = t.visit(&path_of(&link)).await.json()["props"]["token"].as_str().expect("token").to_owned();
+    let new = "a much longer new passphrase";
+    let res = t
+        .post(
+            "/reset-password",
+            json!({ "token": token, "email": "sam@example.com", "password": new, "password_confirmation": new }),
+        )
+        .await;
+    assert!(res.status.is_redirection(), "{}", res.text());
+    assert_eq!(t.visit("/account").await.json()["component"], "account/show", "this browser is in");
+    t.set_jar(laptop);
+    assert_eq!(t.visit("/account").await.location(), Some("/login"), "the other session ended, unasked");
+}

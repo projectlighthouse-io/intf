@@ -96,7 +96,7 @@ pub struct ResetPassword {
     #[validate(same(password).message("The passwords don't match."))]
     #[serde(default)]
     pub password_confirmation: String,
-    /// End every other session.
+    /// Ignored, kept so older pages still submit: a reset always ends every other session.
     #[serde(default)]
     pub sign_out_others: bool,
 }

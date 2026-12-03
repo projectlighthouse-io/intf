@@ -226,7 +226,7 @@ pub async fn change_password(
     let Some(hash) = user.password_hash.clone() else {
         return Err(invalid("current_password", "This account has no password yet. Use “Forgot password” to set one."));
     };
-    if !matches!(crate::passwords::check(&input.current_password, &hash).await, crate::passwords::Check::Match { .. }) {
+    if !password_matches(&cx, user.id, &ip, "current_password", &input.current_password, &hash).await? {
         return Err(invalid("current_password", "That's not your current password."));
     }
     let users = users(&cx);
@@ -242,6 +242,34 @@ pub async fn change_password(
     crate::activity::account(&cx, user.id, Some(ip), Activity::PasswordChanged).await;
     flash(&session, "Password changed.");
     Ok(to("/account").into_response().without_cookie(crate::guard::REMEMBER_COOKIE))
+}
+
+/// Check a signed-in user's password, limited like sign-in (`[rate_limits] login`): a stolen
+/// session mustn't be able to guess its way into sudo mode or a new password. One key for
+/// both routes that ask, so switching between them doesn't double the guesses.
+async fn password_matches(
+    cx: &Intf,
+    user: i64,
+    ip: &ClientIp,
+    field: &'static str,
+    password: &str,
+    hash: &str,
+) -> Result<bool> {
+    let key = format!("confirm:{user}|{}", ip.0);
+    let check = cx.login_limiter.check(&key).await.map_err(server_error)?;
+    if !check.allowed {
+        return Err(invalid(
+            field,
+            format!("Too many attempts. Try again in {} seconds.", check.retry_after.as_secs().max(1)),
+        ));
+    }
+    let ok = matches!(crate::passwords::check(password, hash).await, crate::passwords::Check::Match { .. });
+    if ok {
+        cx.login_limiter.clear(&key).await.map_err(server_error)?;
+    } else {
+        cx.login_limiter.hit(&key).await.map_err(server_error)?;
+    }
+    Ok(ok)
 }
 
 /// Props for `auth/confirm-password` (page built in floor 6).
@@ -263,14 +291,14 @@ pub async fn confirm_page(Authenticated(user): Authenticated<AuthUser>) -> inert
 
 /// `POST /account/confirm-password`.
 pub async fn confirm(
+    cx: Intf,
+    ip: ClientIp,
     Authenticated(user): Authenticated<AuthUser>,
     session: Session,
     input: Valid<ConfirmPassword>,
 ) -> Result<Redirect> {
     let ok = match &user.password_hash {
-        Some(hash) => {
-            matches!(crate::passwords::check(&input.password, hash).await, crate::passwords::Check::Match { .. })
-        }
+        Some(hash) => password_matches(&cx, user.id, &ip, "password", &input.password, hash).await?,
         None => false,
     };
     if !ok {

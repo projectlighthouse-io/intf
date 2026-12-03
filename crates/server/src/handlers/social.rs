@@ -73,10 +73,15 @@ pub async fn callback(provider: Arc<Provider>, arrival: Arrival) -> Result<Redir
     let users = UserStore { pool: cx.pool.clone() };
     let current = auth.user().await?;
     let user = match users
-        .find_or_create_social(&social, current.as_ref().map(|u| &u.user), cx.cfg.accounts.registration_open)
+        .find_or_create_social(
+            &social,
+            current.as_ref().map(|u| &u.user),
+            crate::sudo::recently_confirmed(&session),
+            cx.cfg.accounts.registration_open,
+        )
         .await
     {
-        Ok(user) => user,
+        Ok(found) => found,
         Err(SocialError::NoEmail) => {
             return Ok(failed("That provider shares no email address. Sign in first, then connect it."));
         }
@@ -86,15 +91,30 @@ pub async fn callback(provider: Arc<Provider>, arrival: Arrival) -> Result<Redir
         Err(SocialError::RegistrationClosed) => {
             return Ok(failed("There's no account with that email, and sign-up is closed."));
         }
+        Err(SocialError::UnverifiedAccount) => {
+            return Ok(failed(
+                "An account with that email hasn't been verified. Sign in with its password, verify the email, then connect.",
+            ));
+        }
+        Err(SocialError::NeedsConfirmation) => {
+            return Ok(to("/account").with_errors(
+                InvalidInput::new().with("social", "Confirm your password, then connect the account again."),
+            ));
+        }
         Err(SocialError::Db(e)) => {
             tracing::error!(error = %e, "social sign-in");
             return Ok(failed("Something went wrong. Try again."));
         }
     };
-    // Already signed in as this user: a fresh provider sign-in counts as sudo mode.
-    if current.is_some_and(|u| u.id == user.id) {
+    let (user, was_linked) = user;
+    // Signed in, and the provider account was already theirs: a fresh sign-in with it proves
+    // it's them, so it counts as sudo mode. Linking a new one never does (it needed sudo).
+    if was_linked && current.as_ref().is_some_and(|u| u.id == user.id) {
         crate::sudo::mark_confirmed(&session);
         return Ok(to(crate::sudo::intended(&session, "/account")));
+    }
+    if current.as_ref().is_some_and(|u| u.id == user.id) {
+        return Ok(to("/account"));
     }
     let tf = &cx.two_factor;
     match tf.enabled(user.id).await {

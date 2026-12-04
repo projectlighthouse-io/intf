@@ -58,18 +58,37 @@ impl Pool {
 }
 
 /// All stores, on one pool. Cheap to clone.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SqlStore {
     pool: Pool,
+    /// The Laravel context the store was made in, for callers outside any (see [`Self::in_app`]).
+    context: Option<laravel::context::Context>,
+}
+
+impl std::fmt::Debug for SqlStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SqlStore").field("pool", &self.pool).finish_non_exhaustive()
+    }
 }
 
 /// The old name, from when the store was SQLite only.
 pub type SqliteStore = SqlStore;
 
 impl SqlStore {
-    /// Use an open pool. SQLite connections must have `foreign_keys = ON`.
+    /// Use an open pool. SQLite connections must have `foreign_keys = ON`. Made inside the
+    /// Laravel application, the store keeps its context for callers outside one.
     pub fn new(pool: impl Into<Pool>) -> Self {
-        Self { pool: pool.into() }
+        Self { pool: pool.into(), context: laravel::context::Context::current() }
+    }
+
+    /// Run model work in the caller's Laravel context, or, for a caller outside any (a test
+    /// calling the store directly), in the one the store was made in. Laravel's database
+    /// calls panic outside a context; intf itself always has one.
+    async fn in_app<F: Future>(&self, work: F) -> F::Output {
+        match &self.context {
+            Some(context) if laravel::context::Context::current().is_none() => context.clone().scope(work).await,
+            _ => work.await,
+        }
     }
 
     /// The database pool, for callers that need the backend (migrations, backups).

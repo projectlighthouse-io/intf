@@ -50,7 +50,7 @@ pub async fn list(pool: &Pool, user: i64) -> Result<Vec<Device>, sqlx::Error> {
 ///
 /// # Errors
 /// The database.
-pub async fn end(pool: &Pool, user: i64, public_id: uuid::Uuid) -> Result<bool, sqlx::Error> {
+pub async fn end(pool: &Pool, user: i64, public_id: uuid::Uuid) -> laravel::Result<bool> {
     let done = run!(pool, |p| {
         sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND public_id = $2")
             .bind(user)
@@ -60,7 +60,7 @@ pub async fn end(pool: &Pool, user: i64, public_id: uuid::Uuid) -> Result<bool, 
             .map(|r| r.rows_affected())
     })?;
     if done > 0 {
-        forget_remember_token(pool, user).await?;
+        crate::users::forget_remember_token(user).await?;
     }
     Ok(done > 0)
 }
@@ -70,7 +70,7 @@ pub async fn end(pool: &Pool, user: i64, public_id: uuid::Uuid) -> Result<bool, 
 ///
 /// # Errors
 /// The database.
-pub async fn end_others(pool: &Pool, user: i64, keep: Option<uuid::Uuid>) -> Result<u64, sqlx::Error> {
+pub async fn end_others(pool: &Pool, user: i64, keep: Option<uuid::Uuid>) -> laravel::Result<u64> {
     let done = run!(pool, |p| {
         sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND (public_id IS NULL OR public_id <> $2)")
             .bind(user)
@@ -79,12 +79,6 @@ pub async fn end_others(pool: &Pool, user: i64, keep: Option<uuid::Uuid>) -> Res
             .await
             .map(|r| r.rows_affected())
     })?;
-    forget_remember_token(pool, user).await?;
+    crate::users::forget_remember_token(user).await?;
     Ok(done)
-}
-
-async fn forget_remember_token(pool: &Pool, user: i64) -> Result<(), sqlx::Error> {
-    run!(pool, |p| {
-        sqlx::query("UPDATE users SET remember_token = NULL WHERE id = $1").bind(user).execute(p).await.map(drop)
-    })
 }

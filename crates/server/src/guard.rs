@@ -98,11 +98,11 @@ impl UserProvider for Users {
     }
 
     async fn update_password(&self, user: &AuthUser, password: &PasswordHash) -> laravel::Result<()> {
-        Ok(Self::store().await?.store_password_hash(user.id, password.as_str()).await?)
+        Self::store().await?.store_password_hash(user.id, password.as_str()).await
     }
 
     async fn update_remember_token(&self, user: &AuthUser, token: &str) -> laravel::Result<()> {
-        Ok(Self::store().await?.store_remember_token(user.id, token).await?)
+        Self::store().await?.store_remember_token(user.id, token).await
     }
 }
 

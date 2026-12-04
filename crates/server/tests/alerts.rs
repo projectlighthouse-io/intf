@@ -75,84 +75,91 @@ impl Receiver {
 #[tokio::test]
 async fn offline_alert_opens_once_sends_signed_and_closes() {
     let t = TestApp::new().await;
-    t.sam_with_team().await;
-    let uuid = t.create_pool(json!({ "name": "home" })).await;
-    let pool = t
-        .laravel
-        .scope(async || t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await)
-        .await
-        .expect("db")
-        .expect("pool");
-    let new = NewMachine {
-        pool_id: pool.id,
-        name: "pi".parse().expect("name"),
-        kind: MachineKind::Linux,
-        wg_public_key: format!("{:0>42}A=", 1).parse().expect("key"),
-        created_by: None,
-        labels: vec![],
-    };
-    let m = t.app.store.add_machine(new, Timestamp::now()).await.expect("machine");
+    // Store calls and the evaluator run inside the application, as they do in `intf serve`.
+    t.laravel
+        .scope(async || {
+            t.sam_with_team().await;
+            let uuid = t.create_pool(json!({ "name": "home" })).await;
+            let pool = t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await.expect("db").expect("pool");
+            let new = NewMachine {
+                pool_id: pool.id,
+                name: "pi".parse().expect("name"),
+                kind: MachineKind::Linux,
+                wg_public_key: format!("{:0>42}A=", 1).parse().expect("key"),
+                created_by: None,
+                labels: vec![],
+            };
+            let m = t.app.store.add_machine(new, Timestamp::now()).await.expect("machine");
 
-    let (rx, url) = Receiver::start().await;
-    let config = ChannelConfig::Webhook { url, secret: "s3cret".into() };
-    let channel = NewChannel {
-        pool_id: pool.id,
-        kind: ChannelKind::Webhook,
-        name: "test".into(),
-        config: config.seal(&*t.app.sealer).expect("seal"),
-        created_by: UserId(1),
-    };
-    let channel = t.app.store.create_alert_channel(channel, Timestamp::now()).await.expect("channel");
-    let now = Timestamp::now();
-    let rules = t.app.store.alert_rules(pool.id, AlertKind::defaults, now).await.expect("rules");
-    for kind in [AlertKind::MachineOffline, AlertKind::MachineOnline] {
-        let rule = rules.iter().find(|r| r.kind == kind).expect("rule");
-        let settings =
-            RuleSettings { enabled: true, threshold_pct: None, for_secs: rule.for_secs, channels: vec![channel.id] };
-        t.app.store.save_alert_rule(rule.id, settings, now).await.expect("save");
-    }
+            let (rx, url) = Receiver::start().await;
+            let config = ChannelConfig::Webhook { url, secret: "s3cret".into() };
+            let channel = NewChannel {
+                pool_id: pool.id,
+                kind: ChannelKind::Webhook,
+                name: "test".into(),
+                config: config.seal(&*t.app.sealer).expect("seal"),
+                created_by: UserId(1),
+            };
+            let channel = t.app.store.create_alert_channel(channel, Timestamp::now()).await.expect("channel");
+            let now = Timestamp::now();
+            let rules = t.app.store.alert_rules(pool.id, AlertKind::defaults, now).await.expect("rules");
+            for kind in [AlertKind::MachineOffline, AlertKind::MachineOnline] {
+                let rule = rules.iter().find(|r| r.kind == kind).expect("rule");
+                let settings = RuleSettings {
+                    enabled: true,
+                    threshold_pct: None,
+                    for_secs: rule.for_secs,
+                    channels: vec![channel.id],
+                };
+                t.app.store.save_alert_rule(rule.id, settings, now).await.expect("save");
+            }
 
-    // Silent since 5 minutes ago, marked offline.
-    let long_ago = Timestamp(now.0 - 300);
-    t.app.store.set_status(m.id, MachineStatus::Online, long_ago).await.expect("online");
-    let update = PresenceUpdate { wg_endpoint: None, public_ip: None, behind_nat: true, last_handshake_at: None };
-    t.app.store.record_presence(m.id, update.clone(), long_ago).await.expect("presence");
-    t.app.store.mark_stale_offline(Timestamp(now.0 - 60)).await.expect("offline");
+            // Silent since 5 minutes ago, marked offline.
+            let long_ago = Timestamp(now.0 - 300);
+            t.app.store.set_status(m.id, MachineStatus::Online, long_ago).await.expect("online");
+            let update =
+                PresenceUpdate { wg_endpoint: None, public_ip: None, behind_nat: true, last_handshake_at: None };
+            t.app.store.record_presence(m.id, update.clone(), long_ago).await.expect("presence");
+            t.app.store.mark_stale_offline(Timestamp(now.0 - 60)).await.expect("offline");
 
-    t.laravel.scope(async || evaluate::tick(&t.app, now).await).await.expect("tick");
-    t.laravel.scope(async || evaluate::tick(&t.app, Timestamp(now.0 + 5)).await).await.expect("tick again");
-    assert_eq!(deliver::pass(&t.app, Timestamp::now()).await.expect("pass"), 1, "opened once, sent once");
-    let got = rx.bodies();
-    assert_eq!((got[0]["event"].as_str(), got[0]["title"].as_str()), (Some("opened"), Some("pi went offline")));
+            evaluate::tick(&t.app, now).await.expect("tick");
+            evaluate::tick(&t.app, Timestamp(now.0 + 5)).await.expect("tick again");
+            assert_eq!(deliver::pass(&t.app, Timestamp::now()).await.expect("pass"), 1, "opened once, sent once");
+            let got = rx.bodies();
+            assert_eq!((got[0]["event"].as_str(), got[0]["title"].as_str()), (Some("opened"), Some("pi went offline")));
 
-    // The receiver can check the signature over the timestamp and the exact body.
-    let (head, body) = rx.got.lock().expect("lock")[0].clone();
-    let header = |name: &str| {
-        head.lines()
-            .find_map(|l| {
-                l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_owned())
-            })
-            .expect("header")
-    };
-    let ts: i64 = header("x-intf-timestamp").parse().expect("timestamp");
-    assert_eq!(header("x-intf-signature"), send::signature("s3cret", ts, body.as_bytes()));
+            // The receiver can check the signature over the timestamp and the exact body.
+            let (head, body) = rx.got.lock().expect("lock")[0].clone();
+            let header = |name: &str| {
+                head.lines()
+                    .find_map(|l| {
+                        l.split_once(':')
+                            .filter(|(k, _)| k.eq_ignore_ascii_case(name))
+                            .map(|(_, v)| v.trim().to_owned())
+                    })
+                    .expect("header")
+            };
+            let ts: i64 = header("x-intf-timestamp").parse().expect("timestamp");
+            assert_eq!(header("x-intf-signature"), send::signature("s3cret", ts, body.as_bytes()));
 
-    let sam = t.app.store.notifications(UserId(1), None, 10).await.expect("bell");
-    assert_eq!(sam[0].title, "pi went offline");
+            let sam = t.app.store.notifications(UserId(1), None, 10).await.expect("bell");
+            assert_eq!(sam[0].title, "pi went offline");
 
-    // Back online: closes once, through the "back online" rule.
-    t.app.store.set_status(m.id, MachineStatus::Online, now).await.expect("online");
-    t.laravel.scope(async || evaluate::tick(&t.app, Timestamp(now.0 + 10)).await).await.expect("tick");
-    t.laravel.scope(async || evaluate::tick(&t.app, Timestamp(now.0 + 15)).await).await.expect("tick again");
-    // The receiver fails this one: it's kept for a retry, not lost.
-    *rx.status.lock().expect("lock") = 500;
-    assert_eq!(deliver::pass(&t.app, Timestamp::now()).await.expect("pass"), 1);
-    assert_eq!(rx.bodies()[1]["title"], "pi is back online");
-    assert!(deliver::pass(&t.app, Timestamp::now()).await.expect("pass") == 0, "waits for its backoff");
-    *rx.status.lock().expect("lock") = 200;
-    assert_eq!(deliver::pass(&t.app, Timestamp(Timestamp::now().0 + 31)).await.expect("retry"), 1);
-    assert_eq!(rx.bodies().len(), 3);
-    assert!(t.app.store.failed_deliveries(pool.id, 10).await.expect("failed").is_empty());
+            // Back online: closes once, through the "back online" rule.
+            t.app.store.set_status(m.id, MachineStatus::Online, now).await.expect("online");
+            evaluate::tick(&t.app, Timestamp(now.0 + 10)).await.expect("tick");
+            evaluate::tick(&t.app, Timestamp(now.0 + 15)).await.expect("tick again");
+            // The receiver fails this one: it's kept for a retry, not lost.
+            *rx.status.lock().expect("lock") = 500;
+            assert_eq!(deliver::pass(&t.app, Timestamp::now()).await.expect("pass"), 1);
+            assert_eq!(rx.bodies()[1]["title"], "pi is back online");
+            assert!(deliver::pass(&t.app, Timestamp::now()).await.expect("pass") == 0, "waits for its backoff");
+            *rx.status.lock().expect("lock") = 200;
+            assert_eq!(deliver::pass(&t.app, Timestamp(Timestamp::now().0 + 31)).await.expect("retry"), 1);
+            assert_eq!(rx.bodies().len(), 3);
+            assert!(t.app.store.failed_deliveries(pool.id, 10).await.expect("failed").is_empty());
+        })
+        .await;
 }
 
 #[tokio::test]

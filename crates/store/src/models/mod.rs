@@ -27,10 +27,12 @@
 //!   mix the two in one transaction (on in-memory SQLite, with one connection, it hangs).
 //! - Errors become store errors through [`db`].
 
+mod alerts;
 mod join;
 mod known_devices;
 mod pools;
 
+pub(crate) use alerts::{AlertChannelRow, AlertDeliveryRow, AlertRuleChannelRow, AlertRuleRow, AlertStateRow};
 pub(crate) use join::{JoinAttemptRow, JoinTokenRow};
 pub(crate) use known_devices::KnownDevice;
 pub(crate) use pools::PoolRow;

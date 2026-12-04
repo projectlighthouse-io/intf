@@ -64,12 +64,16 @@ pub(crate) fn alive<M: SoftDeletes>(query: db::Builder<M>) -> db::Builder<M> {
     query.filter(M::DELETED_AT.is_null())
 }
 
-/// Take the write lock at the start of a transaction, as [`crate::BeginWrite`] does for raw
-/// transactions: on Postgres a transaction-scoped advisory lock, one writer at a time. On
-/// SQLite there's nothing to take (Laravel begins deferred transactions, not `IMMEDIATE`), so
-/// a transaction there must write before it reads, or it can fail with `SQLITE_BUSY` when
-/// another writer gets in between.
-pub(crate) async fn write_lock(postgres: bool) -> laravel::Result<()> {
+/// Take the write lock at the start of a `laravel::db::transaction`: on Postgres a
+/// transaction-scoped advisory lock, one writer at a time. On SQLite there's nothing to take
+/// (Laravel begins deferred transactions, not `IMMEDIATE`), so a transaction there must write
+/// before it reads, or run in `db::transaction_with_attempts`, which starts again when another
+/// writer got in between (`SQLITE_BUSY`). Public (as `store::write_lock`) for `server`'s own
+/// models, which share the lock.
+///
+/// # Errors
+/// The database.
+pub async fn write_lock(postgres: bool) -> laravel::Result<()> {
     if postgres {
         db::query!("SELECT PG_ADVISORY_XACT_LOCK(1)").select().await?;
     }

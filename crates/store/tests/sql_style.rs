@@ -292,8 +292,6 @@ const RAW_SQL: &[(&str, usize)] = &[
     ("crates/server/src/sessions.rs", 3),
     ("crates/store/src/teams.rs", 4),
     // One-statement atomic writes a model can't express (RAW_SQL.md table).
-    ("crates/server/src/social.rs", 1),
-    ("crates/server/src/users.rs", 1),
     ("crates/store/src/alerts.rs", 1),
 ];
 

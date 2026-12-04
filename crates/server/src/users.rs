@@ -12,9 +12,6 @@ use serde::Serialize;
 
 use crate::models::{EmailVerificationRow, PasswordResetRow, UserRow};
 
-/// Every column `User` reads.
-const USER: &str = "id, uuid, name, email, password_hash, remember_token, email_verified_at, password_changed_at";
-
 /// A user account. Serializes as `{ uuid, name, email }` only: the internal id and
 /// the secrets never leave the server.
 #[derive(Clone, Serialize, sqlx::FromRow)]
@@ -58,29 +55,23 @@ pub struct UserStore {
 
 impl UserStore {
     /// Insert a user if sign-up is `open`, or if no account exists yet. `None` when
-    /// refused. One statement, so two people racing for the first account can't both
-    /// get one. The unique index on `email` rejects duplicates (any case).
+    /// refused. The unique index on `email` rejects duplicates (any case).
+    ///
+    /// # Errors
+    /// The database; a taken email is a unique violation ([`is_unique_violation`]).
     pub async fn create_if(
         &self,
         name: &str,
         email: &str,
         password_hash: &str,
         open: bool,
-    ) -> Result<Option<User>, sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "INSERT INTO users (uuid, name, email, password_hash) SELECT $1, $2, $3, $4 \
-             WHERE $5 OR NOT EXISTS (SELECT 1 FROM users) \
-             RETURNING {USER}"
-            )))
-            .bind(UserUuid::new())
-            .bind(name)
-            .bind(email)
-            .bind(password_hash)
-            .bind(open)
-            .fetch_optional(p)
-            .await
+    ) -> laravel::Result<Option<User>> {
+        let postgres = self.pool.is_postgres();
+        first_account_rule(postgres, open, async move || {
+            create!(UserRow { uuid: UserUuid::new(), name: Some(name), email, password_hash: Some(password_hash) })
+                .await
         })
+        .await
     }
 
     /// The user with this address, ignoring case.
@@ -382,6 +373,32 @@ impl UserStore {
 pub(crate) async fn forget_remember_token(user: i64) -> laravel::Result<()> {
     update!(UserRow::query().filter(UserRow::id.eq(user)) { remember_token: None::<&str> }).await?;
     Ok(())
+}
+
+/// Run `create` (one new account) only if sign-up is `open` or no account exists yet; `None`
+/// when refused. Check and create are one transaction behind the store's write lock, so two
+/// people racing for the first account can't both get one: on Postgres the second waits for
+/// the first to commit and then sees its account; on SQLite the second one's write fails
+/// (`SQLITE_BUSY`) and the transaction starts again, this time seeing it.
+pub(crate) async fn first_account_rule<F>(postgres: bool, open: bool, create: F) -> laravel::Result<Option<User>>
+where
+    F: AsyncFnOnce() -> laravel::Result<UserRow> + Clone,
+{
+    db::transaction_with_attempts(3, async move |_| {
+        store::write_lock(postgres).await?;
+        if !open && UserRow::query().exists().await? {
+            return Ok(None);
+        }
+        Ok(Some(User::from(create().await?)))
+    })
+    .await
+}
+
+/// Whether `e` is a unique-constraint violation (a taken email).
+pub fn is_unique_violation(e: &laravel::Error) -> bool {
+    e.downcast_ref::<sqlx::Error>()
+        .and_then(sqlx::Error::as_database_error)
+        .is_some_and(sqlx::error::DatabaseError::is_unique_violation)
 }
 
 /// In one transaction: mark the link used (only if unused), set the user's email and

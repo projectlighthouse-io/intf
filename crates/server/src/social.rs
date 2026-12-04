@@ -551,20 +551,11 @@ impl UserStore {
 
     /// A passwordless account with an already verified address, under the same rule as
     /// sign-up: only while open or before the first account.
-    async fn create_social_if(&self, name: &str, email: &str, open: bool) -> Result<Option<User>, sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query_as(
-                "INSERT INTO users (uuid, name, email, email_verified_at) SELECT $1, $2, $3, $4 \
-             WHERE $5 OR NOT EXISTS (SELECT 1 FROM users) \
-             RETURNING id, uuid, name, email, password_hash, remember_token, email_verified_at, password_changed_at",
-            )
-            .bind(UserUuid::new())
-            .bind(name)
-            .bind(email)
-            .bind(now())
-            .bind(open)
-            .fetch_optional(p)
-            .await
+    async fn create_social_if(&self, name: &str, email: &str, open: bool) -> laravel::Result<Option<User>> {
+        let postgres = self.pool.is_postgres();
+        crate::users::first_account_rule(postgres, open, async move || {
+            create!(UserRow { uuid: UserUuid::new(), name: Some(name), email, email_verified_at: Some(now()) }).await
         })
+        .await
     }
 }

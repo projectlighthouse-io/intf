@@ -22,7 +22,7 @@ use crate::{
     rate_limit::{Feature, Subject},
     requests::accounts::{ForgotPassword, Register, ResetPassword},
     state::App,
-    users::{RESET_EXPIRES, ResetError, UserStore, VERIFY_THROTTLE, VerifyError},
+    users::{RESET_EXPIRES, ResetError, UserStore, VERIFY_THROTTLE, VerifyError, is_unique_violation},
 };
 
 /// Flash key for a one-off status line on the next page.
@@ -110,10 +110,6 @@ pub async fn register(cx: Intf, auth: Auth<AuthUser>, ip: ClientIp, input: Valid
     }
     crate::guard::login(&auth, &AuthUser::from(user), false).await?;
     Ok(to("/verify-email"))
-}
-
-fn is_unique_violation(e: &sqlx::Error) -> bool {
-    e.as_database_error().is_some_and(sqlx::error::DatabaseError::is_unique_violation)
 }
 
 /// Props for `auth/forgot-password`.

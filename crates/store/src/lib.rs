@@ -35,6 +35,7 @@ mod teams;
 use std::future::Future;
 
 use domain::store::StoreError;
+pub use models::write_lock;
 use sqlx::{PgPool, SqlitePool};
 
 /// The database the stores use.

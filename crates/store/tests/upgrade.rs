@@ -1,6 +1,8 @@
 //! The upgrade to Laravel's conventions (`20261203000001`): a database migrated and filled the
 //! way v0.2.0 stored rows (16-byte BLOB uuids on SQLite, unix-second `created_at`/`updated_at`)
-//! is migrated, and every row reads back through the store, with the same uuids and times.
+//! is migrated, and every row reads back through the store, with the same uuids and times. The
+//! same run covers `20261204000200`: the tables that had composite primary keys get an `id` for
+//! every row, read back, and keep refusing duplicates of their old keys.
 
 mod common;
 
@@ -9,13 +11,14 @@ use domain::{
     activity::{Activity, Actor},
     alerts::{AlertKind, DeliveryStatus},
     ids::{
-        AccessRuleUuid, ActivityEventUuid, AlertChannelUuid, JoinAttemptUuid, JoinTokenUuid, MachineId, MachineUuid,
-        PingRunUuid, PoolId, PoolUuid, TeamId, TerminalSessionUuid, UserId,
+        AccessRuleUuid, ActivityEventUuid, AlertChannelId, AlertChannelUuid, AlertRuleId, JoinAttemptUuid,
+        JoinTokenUuid, MachineId, MachineUuid, PingRunUuid, PoolId, PoolUuid, TeamId, TerminalSessionUuid, UserId,
     },
     join::JoinAttempt,
+    mesh::RollupSize,
     store::{
         AccessStore, ActivityStore, AlertStore, JoinAttemptStore, JoinTokenStore, LogStore, MachineStore,
-        MeshLinkStore, NotificationStore, PingStore, PoolStore, RolloutStore, TerminalStore,
+        MeshLinkStore, MetricsStore, NotificationStore, PingStore, PoolStore, RolloutStore, TerminalStore,
     },
     time::Timestamp,
 };
@@ -180,6 +183,39 @@ async fn fill(pool: &Pool, u: &Uuids) {
         "INSERT INTO agent_rollouts (version, machine_id, position, created_by, created_at) VALUES ('0.3.0', 1, 0, 1, $1)",
         at(16)
     );
+    // The other tables that had composite primary keys (`20261204000200` gives them an `id`).
+    exec!(
+        pool,
+        "INSERT INTO known_devices (user_id, device, first_seen_at) VALUES (1, 'Firefox on macOS', $1)",
+        at(17)
+    );
+    exec!(pool, "INSERT INTO alert_rule_channels (alert_rule_id, alert_channel_id) VALUES (1, 1)");
+    exec!(
+        pool,
+        "INSERT INTO alert_states (alert_rule_id, machine_id, opened_at, closed_at) VALUES (1, 1, $1, $2)",
+        at(18),
+        at(19)
+    );
+    exec!(pool, "INSERT INTO alert_states (alert_rule_id, machine_id, opened_at) VALUES (1, 1, $1)", at(20));
+    for (machine, recorded) in [(1, at(21)), (1, at(22)), (2, at(21))] {
+        exec!(
+            pool,
+            "INSERT INTO machine_metrics (machine_id, recorded_at, cpu_pct, net_rx_bytes) VALUES ($1, $2, 12.5, 100)",
+            machine,
+            recorded
+        );
+    }
+    exec!(
+        pool,
+        "INSERT INTO metric_rollups (machine_id, size, bucket_at, cpu_avg, cpu_max) VALUES (1, 'minute', $1, 12.5, 20.0)",
+        at(0) - at(0) % 60
+    );
+}
+
+/// Rows in `table`, and the distinct non-null `id`s among them: equal when every row got an id.
+async fn ids(pool: &Pool, table: &str) -> (i64, i64) {
+    let sql = format!("SELECT COUNT(*), COUNT(DISTINCT id) FROM {table}");
+    store::run!(pool, |p| sqlx::query_as(sqlx::AssertSqlSafe(sql)).fetch_one(p).await).expect("count ids")
 }
 
 /// The uuids written, to look the rows up by after the upgrade.
@@ -280,6 +316,42 @@ async fn v0_2_0_rows_read_back_after_the_upgrade() {
     let sources = s.log_sources(m).await.expect("log sources");
     assert_eq!((sources[0].uuid.0, sources[0].created_at), (u.log_source, t(15)));
     assert_eq!(s.rollout_steps(p, "0.3.0").await.expect("rollout").len(), 1);
+
+    // The tables that had composite keys (`20261204000200`): every row has its own id, and
+    // reads back.
+    for (table, rows) in [
+        ("machine_labels", 1),
+        ("known_devices", 1),
+        ("alert_states", 2),
+        ("agent_rollouts", 1),
+        ("machine_metrics", 3),
+        ("metric_rollups", 1),
+    ] {
+        assert_eq!(ids(&pool, table).await, (rows, rows), "{table}: a distinct id per row");
+    }
+    assert_eq!(cpu.channels, vec![AlertChannelId(1)]);
+    let rule = AlertRuleId(1);
+    assert_eq!(s.open_alerts(p).await.expect("open alerts"), vec![(rule, m, t(20))]);
+    let samples = s.metrics(m, t(0)).await.expect("metrics");
+    assert_eq!(samples.iter().map(|x| x.recorded_at).collect::<Vec<_>>(), vec![t(21), t(22)]);
+    let minutes = s.rollups(m, RollupSize::Minute, Timestamp(0)).await.expect("rollups");
+    assert_eq!(minutes.len(), 1);
+    // A known browser is still known, a new one is new; neither is the first.
+    assert_eq!(s.remember_device(user, "Firefox on macOS", t(30)).await.expect("device"), (false, false));
+    assert_eq!(s.remember_device(user, "Safari on iOS", t(30)).await.expect("device"), (true, false));
+    // New rows get new ids beside the old ones, and the old keys still refuse duplicates.
+    assert!(s.close_alert(rule, m, t(31)).await.expect("close"));
+    assert!(s.open_alert(rule, m, t(32)).await.expect("reopen"));
+    assert!(!s.open_alert(rule, m, t(33)).await.expect("open twice"));
+    let mut sample = samples[0].clone();
+    s.record_metric(sample.clone()).await.expect("same second");
+    sample.recorded_at = t(23);
+    s.record_metric(sample).await.expect("next second");
+    assert_eq!(s.metrics(m, t(0)).await.expect("metrics").len(), 3);
+    assert_eq!(s.start_rollout("0.3.0", &[m, MachineId(2)], user, t(34)).await.expect("rollout again"), 1);
+    for (table, rows) in [("known_devices", 2), ("alert_states", 3), ("machine_metrics", 4), ("agent_rollouts", 2)] {
+        assert_eq!(ids(&pool, table).await, (rows, rows), "{table}: a distinct id per row");
+    }
 
     // And new rows go in beside the old ones, in order.
     let new = domain::activity::NewActivity {

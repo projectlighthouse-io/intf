@@ -22,6 +22,10 @@
 //!   (`Timestamp`).
 //! - Tables with `deleted_at` (`pools`, `alert_channels`) implement [`SoftDeletes`], and every
 //!   query on them goes through [`alive`] unless it means to see deleted rows.
+//! - A model's key is its table's whole primary key, so find, save, delete and update by key
+//!   reach exactly one row: `id`, or `machine_id` on the one-row-per-machine tables. A
+//!   composite natural key is a UNIQUE constraint beside a surrogate `id`; a pivot table
+//!   (`alert_rule_channels`) has no key of its own and no model.
 //! - Read-then-write work runs in `laravel::db::transaction`, starting with [`write_lock`];
 //!   every query inside it, model or `db::table`, joins it. Raw `sqlx` queries don't: never
 //!   mix the two in one transaction (on in-memory SQLite, with one connection, it hangs).
@@ -41,7 +45,7 @@ mod rollouts;
 
 pub(crate) use access::{AccessRule, FirewallState};
 pub(crate) use activity::{ActivityEvent, Notification};
-pub(crate) use alerts::{AlertChannelRow, AlertDeliveryRow, AlertRuleChannelRow, AlertRuleRow, AlertStateRow};
+pub(crate) use alerts::{ALERT_RULE_CHANNELS, AlertChannelRow, AlertDeliveryRow, AlertRuleRow, AlertStateRow};
 pub(crate) use join::{JoinAttemptRow, JoinTokenRow};
 pub(crate) use known_devices::KnownDevice;
 pub(crate) use pools::PoolRow;
@@ -64,18 +68,35 @@ pub(crate) fn alive<M: SoftDeletes>(query: db::Builder<M>) -> db::Builder<M> {
     query.filter(M::DELETED_AT.is_null())
 }
 
-/// Take the write lock at the start of a `laravel::db::transaction`: on Postgres a
-/// transaction-scoped advisory lock, one writer at a time. On SQLite there's nothing to take
-/// (Laravel begins deferred transactions, not `IMMEDIATE`), so a transaction there must write
-/// before it reads, or run in `db::transaction_with_attempts`, which starts again when another
-/// writer got in between (`SQLITE_BUSY`). Public (as `store::write_lock`) for `server`'s own
-/// models, which share the lock.
+/// Take the write lock as the first statement of a `laravel::db::transaction`, so the work
+/// after it (read, decide, write) runs one writer at a time and reads what every earlier writer
+/// committed. Held until the transaction commits or rolls back. The same lock on both drivers,
+/// for everything that must not interleave:
+///
+/// - Postgres: `PG_ADVISORY_XACT_LOCK(1)`, a transaction-scoped advisory lock. Writers queue on
+///   it; readers outside it aren't blocked.
+/// - SQLite: the database's write lock, which is what `BEGIN IMMEDIATE` takes. Laravel 0.1.2
+///   only begins deferred transactions (`BEGIN`; its transaction API takes no begin mode), and
+///   a deferred transaction that reads first works on a snapshot: its first write then fails
+///   with `SQLITE_BUSY_SNAPSHOT` if another writer committed in between, and two read-then-write
+///   transactions can both decide on the same stale read. So the lock is a write that changes
+///   nothing: an `UPDATE` matching no row still upgrades the transaction to a writer (SQLite
+///   takes the lock when the statement starts, not per row), waiting its turn under the
+///   connection's busy timeout as `BEGIN IMMEDIATE` would. It touches `instance_settings`, a
+///   table every install has; SQLite's lock is on the whole database, so the table doesn't
+///   matter.
+///
+/// It must be the transaction's first statement: on SQLite a read before it would already
+/// have fixed the snapshot. Public (as `store::write_lock`) for `server`'s own models, which
+/// share the lock.
 ///
 /// # Errors
 /// The database.
 pub async fn write_lock(postgres: bool) -> laravel::Result<()> {
     if postgres {
         db::query!("SELECT PG_ADVISORY_XACT_LOCK(1)").select().await?;
+    } else {
+        db::query!("UPDATE instance_settings SET key = key WHERE key = ''").update().await?;
     }
     Ok(())
 }

@@ -56,7 +56,7 @@ impl From<AlertChannelRow> for AlertChannel {
     }
 }
 
-/// A pool's settings for one kind of alert. Its channels are [`AlertRuleChannelRow`]s.
+/// A pool's settings for one kind of alert. Its channels are in [`ALERT_RULE_CHANNELS`].
 #[model(table = "alert_rules")]
 pub(crate) struct AlertRuleRow {
     pub id: i64,
@@ -69,25 +69,19 @@ pub(crate) struct AlertRuleRow {
     pub updated_at: laravel::time::Timestamp,
 }
 
-/// A rule sends to a channel: the join rows of rules and channels.
-///
-/// The table's key is `(alert_rule_id, alert_channel_id)`, and a model has one key:
-/// `alert_rule_id` stands in for it. Never find, update or delete one by key.
-#[model(table = "alert_rule_channels")]
-pub(crate) struct AlertRuleChannelRow {
-    #[key]
-    pub alert_rule_id: i64,
-    #[serde(skip)]
-    pub alert_channel_id: AlertChannelId,
-}
+/// Which channels a rule sends to: a pivot table, `(alert_rule_id, alert_channel_id)` its
+/// primary key, as Laravel keeps a many-to-many relation's join rows. A pivot row has no key of
+/// its own, so it has no model (a `#[model]` needs one); it is read and written as a set through
+/// `db::table`. A rule's channels are replaced with one delete and one insert, not
+/// `#[belongs_to_many]`'s `sync`, which reads before it writes and needs the rule loaded.
+pub(crate) const ALERT_RULE_CHANNELS: &str = "alert_rule_channels";
 
 /// One firing of a rule on a machine; open while `closed_at` is null.
-///
-/// The table's key is `(alert_rule_id, machine_id, opened_at)`: `alert_rule_id` stands in for
-/// it. Never find, update or delete one by key.
+/// `(alert_rule_id, machine_id, opened_at)` is unique, and `(alert_rule_id, machine_id)` among
+/// the open ones.
 #[model(table = "alert_states")]
 pub(crate) struct AlertStateRow {
-    #[key]
+    pub id: i64,
     pub alert_rule_id: i64,
     #[serde(skip)]
     pub machine_id: MachineId,

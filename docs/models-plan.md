@@ -272,3 +272,29 @@ What intf adds on top, through the `server::models::SessionRow` model (no raw SQ
 Upgrade: nobody is signed out. The migration converts each live row: `payload` = `data` as text with the row's `public_id` put in as `_public_id`; `last_activity` = `last_seen_at` (the last write, so a session expires when it did before; rows without one count back from `expires_at` by the default 14-day lifetime); `ip` → `ip_address`. Expired rows and rows that aren't a (UTF-8) JSON object are dropped; nothing could read them. The down migration converts back (`expires_at` = `last_activity` + 14 days).
 
 Gaps against Laravel 0.1.2, recorded rather than forked: no public, stable per-row id (worked around with the payload key above); `destroy_others` and the session store aren't callable by applications, so ending sessions and pruning go through the model on the same table and rules.
+
+## Keys and locks (branch `models-keys`)
+Two workarounds removed: models that named one column of a composite key as their key, and a SQLite-only lock in `add_machine`.
+
+**Keys.** A model has one `#[key]`, and Laravel uses it for `find`, `save`, `delete`/update of a loaded model, route binding, and (`model/update.rs`, `single_table`) for any mass update or delete whose query has a subquery filter, a join, an order or a limit: those run as `WHERE <key> IN (SELECT <key> …)`. With a stand-in key such a write reaches every row sharing that one column's value. Migration `20261204000200_surrogate_keys` (SQLite: a `-- no-transaction` rebuild with foreign keys off, as finding 12; Postgres: `ALTER TABLE`; both with down files) gives each table a surrogate `id` primary key and keeps the old key as a UNIQUE constraint on the same columns, so unique rules, error messages and upsert conflict targets (`record_metric`, `roll_up`, `open_alert`'s open-alert index) are unchanged. Rows are kept; on SQLite ids follow the old key order. WITHOUT ROWID tables become rowid tables.
+
+| Model | Was keyed by | Now | Unique |
+|---|---|---|---|
+| `KnownDevice` | `device` | `id` | `(user_id, device)` |
+| `MachineLabel` | `label` | `id` | `(machine_id, label)` |
+| `AlertStateRow` | `alert_rule_id` | `id` | `(alert_rule_id, machine_id, opened_at)`; open-alert partial index kept |
+| `AgentRollout` | `version` | `id` | `(version, machine_id)` |
+| `MachineMetric` | `machine_id` | `id` | `(machine_id, recorded_at)` |
+| `MetricRollup` | `machine_id` | `id` | `(machine_id, size, bucket_at)` |
+| `AlertRuleChannelRow` | `alert_rule_id` | removed: a pivot | PK `(alert_rule_id, alert_channel_id)` unchanged |
+
+- `alert_rule_channels` is a pivot, and Laravel 0.1.2's pivot form (`#[belongs_to_many]` with an optional `#[join_row]`, which "has no key") has no model of its own. So no id and no model: it is `models::ALERT_RULE_CHANNELS`, read and written as a set through `db::table` (wave 8's delete + insert, not `sync`, which needs the rule loaded and reads first).
+- Audit of every use: no live wrong-row write was found. Every update/delete on these models filtered by plain columns (no subquery, join, order or limit), so `single_table` passed them through unchanged, and nothing called `find`/`save`/`delete` on a loaded one. The hazard was latent (e.g. `AlertStateRow` closed through a pool subquery would have closed every state of those rules).
+- One read had to change: `labels` joined `machines`, and a model query with a join selects `*`, so `machines.id` would have been read as the label's new `id`. It filters `machine_id IN (SELECT id FROM machines …)` instead (same rows and order, one statement).
+- `tests/upgrade.rs` fills the old tables on the v0.2.0 schema, migrates, and checks every row has a distinct id, reads back through the store, new rows get new ids, and the old keys still refuse duplicates.
+- Hot path to watch: `machine_metrics` is now a rowid table plus a unique index (one more B-tree write per sample on SQLite). `record_metric` must stay within the 10% gate.
+
+**Locks.** `models::write_lock(postgres)` is now one lock on both drivers, taken as a write transaction's first statement: Postgres `PG_ADVISORY_XACT_LOCK(1)`; SQLite `UPDATE instance_settings SET key = key WHERE key = ''`, a write that changes nothing but takes the database's write lock (what `BEGIN IMMEDIATE` takes). Laravel 0.1.2 can't begin `IMMEDIATE` (`TransactionManager::begin(conn, None)`; no begin-mode option anywhere in its transaction API). `models::machines::lock_machines` is gone: `add_machine` takes `write_lock` like everyone else. Every `write_lock` user (`add_machine`, `remove_machine`, `edit_machine`, `mark_stale_offline`, `create_pool`, `delete_pool`, `remember_device`, `delete_alert_channel`, `save_alert_rule`, `claim_deliveries`, `delivery_sent`, `delivery_failed`, `delete_log_source`, `append_logs`, and `server`'s `first_account_rule`) is now serialized on SQLite too, instead of relying on write-first ordering or `SQLITE_BUSY` retries. The `transaction_with_attempts` callers keep their retries for a lock wait past the busy timeout.
+- Statement counts (SQLite, +1 each, the lock): the 13 store methods above other than `add_machine` (unchanged, it already had `lock_machines`), `create_if` 2 → 3, a new social account 5 → 6. Postgres unchanged.
+
+Post-merge test pass: `cargo test -p store` and `-p server` on SQLite and Postgres (especially `upgrade`, `query_counts`, `user_query_counts`, `concurrent_joins_get_distinct_addresses`, alerts, machines, mesh, rollouts, activity), and `INTF_BENCH=1 … hot_paths` for `record_metric`.

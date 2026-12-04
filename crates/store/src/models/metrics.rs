@@ -3,12 +3,10 @@
 use domain::{ids::MachineId, mesh::RollupSize, time::Timestamp, types::Bytes};
 use laravel::model::model;
 
-/// One health sample. The table's key is `(machine_id, recorded_at)`; `machine_id` stands
-/// in for it (a key must be `Display`, and `Timestamp` isn't), so never find, update or
-/// delete a `MachineMetric` by key.
+/// One health sample. `(machine_id, recorded_at)` is unique: one sample per machine a second.
 #[model(table = "machine_metrics")]
 pub(crate) struct MachineMetric {
-    #[key]
+    pub id: i64,
     pub machine_id: i64,
     pub recorded_at: Timestamp,
     pub cpu_pct: Option<f64>,
@@ -21,11 +19,11 @@ pub(crate) struct MachineMetric {
     pub net_tx_bytes: Option<i64>,
 }
 
-/// A minute's or an hour's samples of one machine, summed up. The table's key is
-/// `(machine_id, size, bucket_at)`; `machine_id` stands in for it, as for `MachineMetric`.
+/// A minute's or an hour's samples of one machine, summed up. `(machine_id, size, bucket_at)`
+/// is unique.
 #[model(table = "metric_rollups")]
 pub(crate) struct MetricRollup {
-    #[key]
+    pub id: i64,
     pub machine_id: i64,
     pub size: RollupSize,
     pub bucket_at: Timestamp,

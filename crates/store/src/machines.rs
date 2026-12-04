@@ -40,12 +40,9 @@ impl MachineStore for SqliteStore {
         self.in_app(async move {
             let postgres = self.pool.is_postgres();
             let machine = db::transaction(async move |_| {
+                // Before reading: this transaction then reads the addresses every earlier join
+                // took, and no other join can take one until it commits.
                 models::write_lock(postgres).await?;
-                if !postgres {
-                    // SQLite: write before reading, so this transaction holds the write lock and
-                    // reads the addresses every earlier join took.
-                    m::lock_machines().await?;
-                }
                 let net: Option<String> = db::table("pools")
                     .filter(col("id").eq(new.pool_id) & col("deleted_at").is_null())
                     .value("mesh_cidr")
@@ -208,8 +205,8 @@ impl MachineStore for SqliteStore {
                         .filter(m::Machine::status.eq(MachineStatus::Online) & m::Machine::removed_at.is_null())
                         .filter(m::Machine::id.is_in(stale(cutoff)))
                 };
-                // Write first (see `models::write_lock`): stamp each going machine's last heartbeat,
-                // then read which they were, then mark them offline.
+                // Stamp each going machine's last heartbeat, then read which they were, then mark
+                // them offline.
                 m::MachinePresence::query()
                     .filter(m::MachinePresence::machine_id.is_in(online().select_column(m::Machine::id)))
                     .update_values(db::values! { offline_since: col("last_seen_at"), updated_at: col("updated_at") })
@@ -313,9 +310,13 @@ impl MachineStore for SqliteStore {
 
     async fn labels(&self, pool: PoolId) -> StoreResult<Vec<(MachineId, Label)>> {
         self.in_app(async move {
-            let labels = m::MachineLabel::query()
-                .join(m::Machine::META.table, m::Machine::id.eq(m::MachineLabel::machine_id))
+            // A subquery, not a join: a model query with a join selects `*`, and `machines.id`
+            // would then be read as the label's `id`.
+            let machines = m::Machine::query()
                 .filter(m::Machine::pool_id.eq(pool) & m::Machine::removed_at.is_null())
+                .select_column(m::Machine::id);
+            let labels = m::MachineLabel::query()
+                .filter(m::MachineLabel::machine_id.is_in(machines))
                 .order_by(m::MachineLabel::machine_id)
                 .order_by(m::MachineLabel::label)
                 .get()

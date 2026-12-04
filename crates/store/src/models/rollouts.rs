@@ -7,13 +7,10 @@ use domain::{
 };
 use laravel::model::model;
 
-/// One machine's step in rolling out `version`.
-///
-/// The table's key is `(version, machine_id)`, and a model has one key: `version` stands in
-/// for it. Never find, update or delete an `AgentRollout` by key; filter by both columns.
+/// One machine's step in rolling out `version`. `(version, machine_id)` is unique.
 #[model(table = "agent_rollouts")]
 pub(crate) struct AgentRollout {
-    #[key]
+    pub id: i64,
     pub version: String,
     #[serde(skip)]
     pub machine_id: MachineId,

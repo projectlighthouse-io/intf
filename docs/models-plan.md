@@ -222,3 +222,29 @@ Follow Laravel's conventions rather than working around them; these two lift gro
 - **Methods**: `record_metric` is a model upsert whose conflict sets `machine_id = excluded.machine_id`, keeping the first sample as `ON CONFLICT DO NOTHING` did (a model upsert needs an update column; `insert_or_ignore` would also swallow CHECK failures on SQLite, finding 7). `metrics`, `rollups`, `prune_metrics`, `prune_rollups` are model queries and deletes. Logs: `append_logs` is one multi-row insert plus the source update (was one insert per line), `delete_log_source` one transaction of two deletes, `logs` a model query with optional filters (`filter(Option<Condition>)`) and the search as a per-driver `db::raw!` (FTS5 `MATCH` on SQLite, `@@ PLAINTO_TSQUERY` on Postgres), `prune_logs` a delete with a subquery.
 - **Raw left**: `roll_up` (`INSERT … SELECT … ON CONFLICT DO UPDATE`).
 - **To measure in the final pass** (per the coordinator, no tests or benches were run for this wave): query counts of `append_logs` (expected down: 4/6 → 2/4) and every other wave-10 method (expected unchanged); hot paths `record_metric` (now a Laravel upsert: most at risk of the 10% gate), `append_logs` (multi-row insert: expected faster), `record_presence` (wave 5), `roll_up` (raw, unchanged). If `record_metric` is more than 10% slower it goes back to raw `INSERT … ON CONFLICT DO NOTHING` and on this list.
+
+## Step 4: test results (2026-12-04, `models/laravel` after every wave)
+What each check is for, and what it found.
+
+| Check | Why | Result |
+|---|---|---|
+| `cargo test -p store -p server`, SQLite | Behaviour unchanged after moving the queries onto models | 334/334 after one fix (below) |
+| The same on Postgres | Both databases are supported, and SQL differs between them | 334/334 after one fix (below) |
+| Query counts (`QUERY_COUNTS.md`, `user_query_counts.rs`) | No method sends more statements than before (no N+1) | None went up; `append_logs` down, 4/6 → 2/4 |
+| Raw SQL allowlist (`sql_style.rs`) | Raw `sqlx::query` only where `RAW_SQL.md` says why | Passes |
+| Hot paths (`INTF_BENCH=1 … hot_paths`) | Agent writes (presence, metrics, logs) must not get >10% slower | Within noise or faster; table below |
+| `deno task test`, `deno task build`, `make types` | Pages and their generated types unchanged | Pass, no diff |
+| Upgrade: v0.2.0 binary, then this branch on the same database | Existing installs keep their users, sessions and data | Pending |
+
+Fixes the test pass needed (test harness only; no behaviour test changed):
+- `user_query_counts` counted a fresh connection's setup as a statement: it now opens every connection before counting.
+- On Postgres, sqlx looks up an unknown column type (`CITEXT`, `tsvector`) once per connection with its own `pg_type` query; the counters charged it to whichever method came first (`create_if`, `update_access_rule`, `logs` +1). Both counters now skip it.
+
+Hot paths, base `dd48e8b` (before the waves) vs this branch, same machine, medians:
+
+| Path | SQLite | Postgres |
+|---|---|---|
+| presence upsert, 10k | 854 → 822 ms | 9.8 → 11.3 s (runs vary 8–14 s on both; within noise) |
+| metric insert, 10k | 1204 → 1125 ms | 9.3–16.1 → 9.4–9.7 s |
+| minute rollup | 15 → 15 ms | 9–18 → 10–12 ms |
+| log append, 100 × 100 | 490 → 170 ms | 1.45 → 0.6 s |

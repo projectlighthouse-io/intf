@@ -25,6 +25,7 @@ pub mod legacy_sign_in;
 pub mod mailer;
 pub mod mesh;
 pub mod middleware;
+mod models;
 pub mod pages;
 pub mod passwords;
 pub mod rate_limit;

@@ -50,10 +50,26 @@ struct Statements;
 
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Statements {
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
-        if event.metadata().target() == "sqlx::query" {
+        if event.metadata().target() == "sqlx::query" && !is_type_lookup(event) {
             STATEMENTS.fetch_add(1, Ordering::SeqCst);
         }
     }
+}
+
+/// Whether `event` is sqlx resolving a Postgres type it doesn't know (`CITEXT`, `tsvector`):
+/// once per connection and type, so not part of what a method sends per call.
+fn is_type_lookup(event: &tracing::Event<'_>) -> bool {
+    struct Sql(bool);
+    impl tracing::field::Visit for Sql {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "db.statement" || field.name() == "summary" {
+                self.0 |= format!("{value:?}").contains("pg_type.oid");
+            }
+        }
+    }
+    let mut sql = Sql(false);
+    event.record(&mut sql);
+    sql.0
 }
 
 fn install_counter() {

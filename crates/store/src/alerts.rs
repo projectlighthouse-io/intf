@@ -13,13 +13,9 @@ use domain::{
 use laravel::{db, model::Model};
 
 use crate::{
-    Pool, SqliteStore,
+    SqliteStore,
     models::{self, AlertChannelRow, AlertDeliveryRow, AlertRuleChannelRow, AlertRuleRow, AlertStateRow, alive},
 };
-
-/// Every column `Delivery` reads.
-const DELIVERY: &str = "id, uuid, alert_channel_id, machine_id, event, title, body, link, status, attempts, \
-                        last_error, created_at, sent_at";
 
 /// The channel a delivery goes to, as a subquery.
 fn channel_of(delivery: AlertDeliveryId) -> db::Builder {
@@ -227,31 +223,52 @@ impl AlertStore for SqliteStore {
     }
 
     async fn claim_deliveries(&self, now: Timestamp, hold: i64, limit: i64) -> StoreResult<Vec<Delivery>> {
-        // Raw SQL (crates/store/RAW_SQL.md): one statement that claims and returns the rows, with
-        // `FOR UPDATE SKIP LOCKED` on Postgres, which Laravel's builder can't write.
-        // Postgres: rows another sender is claiming right now are skipped, not waited for.
-        // SQLite: one writer at a time, so the statement alone is enough.
-        let lock = if matches!(self.pool, Pool::Postgres(_)) { " FOR UPDATE SKIP LOCKED" } else { "" };
-        let sql = format!(
-            "UPDATE alert_deliveries \
-             SET status = 'sending', attempts = attempts + 1, claimed_until = $2 \
-             WHERE id IN (\
-                 SELECT id \
-                 FROM alert_deliveries \
-                 WHERE (status = 'pending' AND next_attempt_at <= $1) OR (status = 'sending' AND claimed_until < $1) \
-                 ORDER BY id \
-                 LIMIT $3{lock}) \
-             RETURNING {DELIVERY}"
-        );
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
-                .bind(now)
-                .bind(Timestamp(now.0 + hold))
-                .bind(limit)
-                .fetch_all(p)
-                .await
-                .map_err(crate::db)
+        let postgres = self.pool.is_postgres();
+        let limit = u64::try_from(limit).unwrap_or(0);
+        let until = Timestamp(now.0 + hold);
+        // Two senders must never claim the same delivery. The claim is one transaction behind the
+        // write lock that selects the due rows `FOR UPDATE SKIP LOCKED` (Postgres; SQLite has one
+        // writer at a time) and marks them `sending`. The rows stay locked until the commit, so
+        // what was read is what was claimed. On SQLite, a sender that read before another one's
+        // claim committed fails its write (`SQLITE_BUSY`) and starts again, reading the claim.
+        self.in_app(async move {
+            db::transaction_with_attempts(3, async move |_| {
+                models::write_lock(postgres).await?;
+                let due = AlertDeliveryRow::query()
+                    .filter(
+                        (AlertDeliveryRow::status.eq(DeliveryStatus::Pending)
+                            & AlertDeliveryRow::next_attempt_at.le(now))
+                            | (AlertDeliveryRow::status.eq(DeliveryStatus::Sending)
+                                & AlertDeliveryRow::claimed_until.lt(now)),
+                    )
+                    .order_by(AlertDeliveryRow::id)
+                    .limit(limit)
+                    .lock_for_update()
+                    .skip_locked()
+                    .get()
+                    .await?;
+                if due.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let ids: Vec<i64> = due.iter().map(|d| d.id).collect();
+                AlertDeliveryRow::query()
+                    .filter(AlertDeliveryRow::id.is_in(ids))
+                    .update_values(db::values! {
+                        status: DeliveryStatus::Sending,
+                        attempts: db::col("attempts") + 1,
+                        claimed_until: until,
+                    })
+                    .await?;
+                // The rows as the update left them.
+                Ok(due
+                    .into_iter()
+                    .map(|d| Delivery { status: DeliveryStatus::Sending, attempts: d.attempts + 1, ..d.into() })
+                    .collect())
+            })
+            .await
+            .map_err(models::db)
         })
+        .await
     }
 
     async fn delivery_sent(&self, delivery: AlertDeliveryId, now: Timestamp) -> StoreResult<()> {

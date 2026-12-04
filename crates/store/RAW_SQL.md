@@ -7,8 +7,7 @@ it runs through `db::query!` on Laravel's connection unless the row says raw `sq
 
 | Where | Query | Why it stays SQL |
 | --- | --- | --- |
-| `store::AlertStore::claim_deliveries` | `UPDATE … WHERE id IN (SELECT … LIMIT n FOR UPDATE SKIP LOCKED) RETURNING …` | Claims and returns due deliveries in one statement. Laravel 0.1.2 has no row locks or update-returning; a model version is select-then-update (2 statements) and two senders on Postgres could claim the same row. |
-| `store::JoinTokenStore::use_join_token` | `UPDATE join_tokens SET use_count = use_count + 1 WHERE … RETURNING *` (through `db::query!`, not sqlx) | Check and spend in one statement so two agents can't both take the last use, and return the spent token. A model mass update returns only a row count; a read after it adds a statement and reopens the race. |
+| `store::JoinTokenStore::use_join_token` | `UPDATE join_tokens SET use_count = use_count + 1 WHERE … RETURNING *` (through `db::query!`, not sqlx) | Check and spend in one statement so two agents can't both take the last use, and return the spent token. A model mass update returns only a row count, so it can't say which token it spent. |
 | `store::MaintenanceStore::end_expired_maintenance` | `UPDATE machines … RETURNING id, pool_id` (through `db::query!`, not sqlx) | Ends every expired window and says which machines it ended, atomically: a model mass update returns only a count, and reading the expired machines first would let a window that's changed in between be ended without being reported (or reported without being ended). |
 | `store::MetricsStore::roll_up` | `INSERT INTO metric_rollups … SELECT … GROUP BY … ON CONFLICT DO UPDATE` (through `db::query!`, not sqlx) | Laravel can't express it: the builder's `insert_using` has no conflict clause, and `upsert` takes values, not a query. Aggregating in Rust and upserting the result would be a read and a separate write, with samples recorded between them missed. |
 

@@ -11,6 +11,7 @@ Statement counts are per call, SQLite / Postgres (`crates/store/QUERY_COUNTS.md`
 | `server::social::UserStore::create_social_if` | the same, for a passwordless account with a verified email | Same rule and reason as `create_if`. |
 | `store::AlertStore::claim_deliveries` | `UPDATE … WHERE id IN (SELECT … LIMIT n FOR UPDATE SKIP LOCKED) RETURNING …` | Claims and returns due deliveries in one statement. Laravel 0.1.2 has no row locks or update-returning; a model version is select-then-update (2 statements) and two senders on Postgres could claim the same row. |
 | `store::JoinTokenStore::use_join_token` | `UPDATE join_tokens SET use_count = use_count + 1 WHERE … RETURNING *` (through `db::query!`, not sqlx) | Check and spend in one statement so two agents can't both take the last use, and return the spent token. A model mass update returns only a row count; a read after it adds a statement and reopens the race. |
+| `store::AccessStore::update_access_rule` | `UPDATE access_rules SET … WHERE id = $n RETURNING …` | One statement. A model can't update and return the row: a mass update returns a count, and an instance update needs the model loaded first, so it would take two. |
 
 Not modelled at all (not table groups of a wave): `sessions` (Laravel's session payload, read
 and written by `server::session_store` and `server::sessions`), and `crates/identity`'s tables.

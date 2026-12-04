@@ -1,28 +1,25 @@
 use domain::{
     alerts::{
-        AlertChannel, AlertKind, AlertRule, ChannelKind, Delivery, DeliveryStatus, NewDelivery, NewNotification,
-        Notification, RuleDefaults, RuleSettings,
+        AlertChannel, AlertKind, AlertRule, ChannelKind, Delivery, DeliveryStatus, NewDelivery, RuleDefaults,
+        RuleSettings,
     },
     ids::{
         ActivityEventId, AlertChannelId, AlertChannelUuid, AlertDeliveryId, AlertDeliveryUuid, AlertRuleId, MachineId,
-        NotificationUuid, PoolId, UserId,
+        PoolId,
     },
-    store::{AlertStore, NewChannel, NotificationStore, StoreError, StoreResult},
-    time::{Stamp, Timestamp},
+    store::{AlertStore, NewChannel, StoreError, StoreResult},
+    time::Timestamp,
 };
 use laravel::{db, model::Model};
 
 use crate::{
-    BeginWrite, Pool, SqliteStore,
+    Pool, SqliteStore,
     models::{self, AlertChannelRow, AlertDeliveryRow, AlertRuleChannelRow, AlertRuleRow, AlertStateRow, alive},
 };
 
 /// Every column `Delivery` reads.
 const DELIVERY: &str = "id, uuid, alert_channel_id, machine_id, event, title, body, link, status, attempts, \
                         last_error, created_at, sent_at";
-
-/// Every column `Notification` reads.
-const NOTIFICATION: &str = "id, uuid, title, body, link, tone, read_at, created_at";
 
 /// The channel a delivery goes to, as a subquery.
 fn channel_of(delivery: AlertDeliveryId) -> db::Builder {
@@ -344,83 +341,5 @@ impl AlertStore for SqliteStore {
             .await
             .map_err(models::db)?;
         Ok(rows.into_iter().map(Into::into).collect())
-    }
-}
-
-impl NotificationStore for SqliteStore {
-    async fn notify(&self, users: &[UserId], new: NewNotification, now: Timestamp) -> StoreResult<()> {
-        run!(&self.pool, |p| {
-            let mut tx = p.begin_write().await?;
-            for user in users {
-                sqlx::query(
-                    "INSERT INTO notifications (uuid, user_id, activity_event_id, title, body, link, tone, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-                )
-                .bind(NotificationUuid::new())
-                .bind(user)
-                .bind(new.activity_event_id)
-                .bind(&new.title)
-                .bind(&new.body)
-                .bind(&new.link)
-                .bind(new.tone)
-                .bind(Stamp(now))
-                .execute(&mut *tx)
-                .await
-                .map_err(crate::db)?;
-            }
-            tx.commit().await.map_err(crate::db)
-        })
-    }
-
-    async fn notifications(
-        &self,
-        user: UserId,
-        before: Option<NotificationUuid>,
-        limit: i64,
-    ) -> StoreResult<Vec<Notification>> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "SELECT {NOTIFICATION} \
-             FROM notifications \
-             WHERE user_id = $1 AND (CAST($2 AS BIGINT) IS NULL OR id < (SELECT id FROM notifications WHERE uuid = $3)) \
-             ORDER BY id DESC \
-             LIMIT $4"
-            )))
-            .bind(user)
-            .bind(before.map(|_| 1_i64))
-            .bind(before)
-            .bind(limit)
-            .fetch_all(p)
-            .await
-            .map_err(crate::db)
-        })
-    }
-
-    async fn unread_notifications(&self, user: UserId) -> StoreResult<i64> {
-        run!(&self.pool, |p| {
-            sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL")
-                .bind(user)
-                .fetch_one(p)
-                .await
-                .map_err(crate::db)
-        })
-    }
-
-    async fn mark_read(&self, user: UserId, which: Option<NotificationUuid>, now: Timestamp) -> StoreResult<()> {
-        run!(&self.pool, |p| {
-            sqlx::query(
-                "UPDATE notifications \
-             SET read_at = $1 \
-             WHERE user_id = $2 AND read_at IS NULL AND (CAST($3 AS BIGINT) IS NULL OR uuid = $4)",
-            )
-            .bind(now)
-            .bind(user)
-            .bind(which.map(|_| 1_i64))
-            .bind(which)
-            .execute(p)
-            .await
-            .map(drop)
-            .map_err(crate::db)
-        })
     }
 }

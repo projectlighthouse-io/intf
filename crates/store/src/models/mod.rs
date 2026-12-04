@@ -27,15 +27,21 @@
 //!   mix the two in one transaction (on in-memory SQLite, with one connection, it hangs).
 //! - Errors become store errors through [`db`].
 
+mod access;
+mod activity;
 mod alerts;
 mod join;
 mod known_devices;
 mod pools;
+mod rollouts;
 
+pub(crate) use access::{AccessRule, FirewallState};
+pub(crate) use activity::{ActivityEvent, Notification};
 pub(crate) use alerts::{AlertChannelRow, AlertDeliveryRow, AlertRuleChannelRow, AlertRuleRow, AlertStateRow};
 pub(crate) use join::{JoinAttemptRow, JoinTokenRow};
 pub(crate) use known_devices::KnownDevice;
 pub(crate) use pools::PoolRow;
+pub(crate) use rollouts::AgentRollout;
 
 use domain::{store::StoreError, time::Timestamp};
 use laravel::{

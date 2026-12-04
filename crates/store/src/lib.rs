@@ -84,10 +84,15 @@ impl SqlStore {
     /// Run model work in the caller's Laravel context, or, for a caller outside any (a test
     /// calling the store directly), in the one the store was made in. Laravel's database
     /// calls panic outside a context; intf itself always has one.
-    async fn in_app<F: Future>(&self, work: F) -> F::Output {
+    fn in_app<'a, F: Future + Send + 'a>(
+        &self,
+        work: F,
+    ) -> std::pin::Pin<Box<dyn Future<Output = F::Output> + Send + 'a>> {
+        // Boxed: model work makes large futures, and a caller awaiting many store calls in one
+        // `async fn` (the query-count test) would otherwise hold them all on its stack.
         match &self.context {
-            Some(context) if laravel::context::Context::current().is_none() => context.clone().scope(work).await,
-            _ => work.await,
+            Some(context) if laravel::context::Context::current().is_none() => Box::pin(context.clone().scope(work)),
+            _ => Box::pin(work),
         }
     }
 

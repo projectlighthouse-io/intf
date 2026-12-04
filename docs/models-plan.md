@@ -158,3 +158,10 @@ Follow Laravel's conventions rather than working around them; these two lift gro
 - **Query counts** (SQLite / Postgres): `add_machine` 6/8 → 6/7, `edit_machine` 5/7 → 3/5, `mark_stale_offline` 5/7 → 3/5; the rest unchanged.
 - **Hot path** (`record_presence`, 10k calls, SQLite WAL file, interleaved with the base build on a loaded machine): base 1546–4440 ms, models 1431–2480 ms; no slower within the noise.
 - **Tests**: store green on SQLite and Postgres. `cargo test -p server --test agents` on Postgres: green but the two known flaky tests; on SQLite (one in-memory connection at the time) the agents tests stalled on Laravel parking its connection, the harness issue fixed on `models/laravel`.
+
+## Wave 6: done
+- **Models** (`models/mesh.rs`): `AgentConnection` (`BelongsTo<Machine>`), `MeshLink` (two `BelongsTo<Machine>`, `machine_a`/`machine_b` by foreign key), `PingRun` (`replies` is `db::Json<Vec<Option<f64>>>`), `TerminalSession`.
+- **Methods**: every `AgentConnectionStore`, `MeshLinkStore` and `TerminalStore` method; `start_ping`, `unanswered_pings` (its seconds arithmetic is a per-driver `db::raw!` filter), `latest_ping`. `upsert_link` is a model upsert on `(machine_a_id, machine_b_id)` (Laravel adds `updated_at = excluded.updated_at`); `set_latency` keeps `updated_at` as it was (`update_values` would stamp it); `is_connected` is `exists()`.
+- **Raw left**: `finish_ping` (`UPDATE … RETURNING`).
+- **Query counts**: unchanged (all 1). Once, on Postgres, `MetricsStore::rollups` (still raw) counted 2: the counter is process-wide and caught a stray statement; reruns give 1.
+- **`SqlStore::in_app` boxes the work**: with every method wrapped, the query-count test (one `async fn` awaiting every method) overflowed its stack; boxing keeps each call's future off the caller's.

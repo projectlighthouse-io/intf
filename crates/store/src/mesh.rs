@@ -5,16 +5,20 @@ use domain::{
         TerminalSession,
     },
     store::{MeshLinkStore, MetricsStore, PingStore, StoreResult, TerminalStore},
-    time::{Stamp, Timestamp},
+    time::Timestamp,
     types::{Bytes, Millis},
 };
+use laravel::{db, model::row};
 use sqlx::types::Json;
 
-use crate::{SqliteStore, db};
-
-/// Every column `MeshLink` reads.
-const LINK: &str =
-    "id, pool_id, machine_a_id, machine_b_id, path, last_handshake_at, latency_ms, rx_bytes, tx_bytes, updated_at";
+use crate::{
+    SqliteStore, db as sqlx_db,
+    models::{
+        self,
+        machines::Machine,
+        mesh::{self as m},
+    },
+};
 
 /// Every column `MachineMetric` reads.
 const METRIC: &str = "machine_id, recorded_at, cpu_pct, load_1m, mem_used_bytes, disk_used_bytes, temp_c, swap_used_bytes, \
@@ -24,8 +28,10 @@ const METRIC: &str = "machine_id, recorded_at, cpu_pct, load_1m, mem_used_bytes,
 const PING: &str =
     "id, uuid, from_machine_id, to_machine_id, requested_by, sent, received, avg_ms, replies, created_at";
 
-/// Every column `TerminalSession` reads.
-const TERMINAL: &str = "id, uuid, machine_id, user_id, unix_user, started_at, ended_at, end_reason";
+/// Machines that haven't been removed, as a subquery of their ids.
+fn live_machines() -> db::Builder {
+    Machine::query().filter(Machine::removed_at.is_null()).select_column(Machine::id)
+}
 
 impl MeshLinkStore for SqliteStore {
     async fn upsert_link(
@@ -38,58 +44,55 @@ impl MeshLinkStore for SqliteStore {
         tx: Bytes,
         now: Timestamp,
     ) -> StoreResult<()> {
-        run!(&self.pool, |p| {
-            sqlx::query(
-            "INSERT INTO mesh_links (pool_id, machine_a_id, machine_b_id, path, last_handshake_at, rx_bytes, tx_bytes, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
-             ON CONFLICT (machine_a_id, machine_b_id) \
-             DO UPDATE SET path = excluded.path, last_handshake_at = excluded.last_handshake_at, \
-                 rx_bytes = excluded.rx_bytes, tx_bytes = excluded.tx_bytes, updated_at = excluded.updated_at",
-        )
-        .bind(pool)
-        .bind(pair.a())
-        .bind(pair.b())
-        .bind(path)
-        .bind(last_handshake_at)
-        .bind(rx)
-        .bind(tx)
-        .bind(Stamp(now))
-        .execute(p)
-        .await
-        .map_err(db)?;
+        self.in_app(async move {
+            m::MeshLink::upsert(
+                [row!(m::MeshLink {
+                    pool_id: pool,
+                    machine_a_id: pair.a().0,
+                    machine_b_id: pair.b().0,
+                    path,
+                    last_handshake_at,
+                    rx_bytes: rx.0,
+                    tx_bytes: tx.0,
+                    updated_at: now.to_laravel(),
+                })],
+                [m::MeshLink::machine_a_id, m::MeshLink::machine_b_id],
+                (m::MeshLink::path, m::MeshLink::last_handshake_at, m::MeshLink::rx_bytes, m::MeshLink::tx_bytes),
+            )
+            .await
+            .map_err(models::db)?;
             Ok(())
         })
+        .await
     }
 
     async fn set_latency(&self, pair: MachinePair, ms: Millis) -> StoreResult<()> {
-        run!(&self.pool, |p| {
-            sqlx::query("UPDATE mesh_links SET latency_ms = $1 WHERE machine_a_id = $2 AND machine_b_id = $3")
-                .bind(ms)
-                .bind(pair.a())
-                .bind(pair.b())
-                .execute(p)
+        self.in_app(async move {
+            m::MeshLink::query()
+                .filter(m::MeshLink::machine_a_id.eq(pair.a().0) & m::MeshLink::machine_b_id.eq(pair.b().0))
+                .update_values(db::values! { latency_ms: ms.0, updated_at: db::col("updated_at") })
                 .await
-                .map_err(db)?;
+                .map_err(models::db)?;
             Ok(())
         })
+        .await
     }
 
     async fn links(&self, pool: PoolId) -> StoreResult<Vec<MeshLink>> {
-        run!(&self.pool, |p| {
+        self.in_app(async move {
             // A removed machine's links go with it.
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "SELECT {LINK} \
-             FROM mesh_links \
-             WHERE pool_id = $1 \
-               AND machine_a_id IN (SELECT id FROM machines WHERE removed_at IS NULL) \
-               AND machine_b_id IN (SELECT id FROM machines WHERE removed_at IS NULL) \
-             ORDER BY machine_a_id, machine_b_id"
-            )))
-            .bind(pool)
-            .fetch_all(p)
-            .await
-            .map_err(db)
+            let links = m::MeshLink::query()
+                .filter(m::MeshLink::pool_id.eq(pool))
+                .filter(m::MeshLink::machine_a_id.is_in(live_machines()))
+                .filter(m::MeshLink::machine_b_id.is_in(live_machines()))
+                .order_by(m::MeshLink::machine_a_id)
+                .order_by(m::MeshLink::machine_b_id)
+                .get()
+                .await
+                .map_err(models::db)?;
+            Ok(links.into_iter().map(Into::into).collect())
         })
+        .await
     }
 }
 
@@ -111,7 +114,7 @@ impl MetricsStore for SqliteStore {
             .bind(m.net_tx_bytes)
             .execute(p)
             .await
-            .map_err(db)?;
+            .map_err(sqlx_db)?;
             Ok(())
         })
     }
@@ -149,7 +152,7 @@ impl MetricsStore for SqliteStore {
             }
         };
         run!(&self.pool, |p| {
-            let done = sqlx::query(sql).bind(from).bind(to).execute(p).await.map_err(db)?;
+            let done = sqlx::query(sql).bind(from).bind(to).execute(p).await.map_err(sqlx_db)?;
             Ok(done.rows_affected())
         })
     }
@@ -167,7 +170,7 @@ impl MetricsStore for SqliteStore {
             .bind(since)
             .fetch_all(p)
             .await
-            .map_err(db)
+            .map_err(sqlx_db)
         })
     }
 
@@ -178,7 +181,7 @@ impl MetricsStore for SqliteStore {
                 .bind(before)
                 .execute(p)
                 .await
-                .map_err(db)?;
+                .map_err(sqlx_db)?;
             Ok(done.rows_affected())
         })
     }
@@ -192,7 +195,7 @@ impl MetricsStore for SqliteStore {
             .bind(since)
             .fetch_all(p)
             .await
-            .map_err(db)
+            .map_err(sqlx_db)
         })
     }
 
@@ -202,7 +205,7 @@ impl MetricsStore for SqliteStore {
                 .bind(before)
                 .execute(p)
                 .await
-                .map_err(db)?;
+                .map_err(sqlx_db)?;
             Ok(done.rows_affected())
         })
     }
@@ -217,22 +220,20 @@ impl PingStore for SqliteStore {
         count: u8,
         now: Timestamp,
     ) -> StoreResult<PingRun> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-            "INSERT INTO ping_runs (uuid, from_machine_id, to_machine_id, requested_by, sent, received, created_at) \
-             VALUES ($1, $2, $3, $4, $5, 0, $6) \
-             RETURNING {PING}"
-        )))
-        .bind(PingRunUuid::new())
-        .bind(from)
-        .bind(to)
-        .bind(by)
-        .bind(i64::from(count))
-        .bind(Stamp(now))
-        .fetch_one(p)
-        .await
-        .map_err(db)
+        self.in_app(async move {
+            let run = m::PingRun::create()
+                .uuid(PingRunUuid::new())
+                .from_machine_id(from.map(|m| m.0))
+                .to_machine_id(to.0)
+                .requested_by(by)
+                .sent(i64::from(count))
+                .received(0)
+                .created_at(now.to_laravel())
+                .await
+                .map_err(models::db)?;
+            Ok(run.into())
         })
+        .await
     }
 
     async fn finish_ping(
@@ -241,6 +242,8 @@ impl PingStore for SqliteStore {
         from: Option<MachineId>,
         replies: &[Option<f64>],
     ) -> StoreResult<Option<PingRun>> {
+        // Raw (crates/store/RAW_SQL.md): one `UPDATE … RETURNING` that only the first answer
+        // wins; the builder has no `RETURNING`, and a read after would be a second statement.
         run!(&self.pool, |p| {
             let got: Vec<f64> = replies.iter().flatten().copied().collect();
             #[allow(clippy::cast_precision_loss)] // at most 10 packets
@@ -259,40 +262,40 @@ impl PingStore for SqliteStore {
             .bind(from)
             .fetch_optional(p)
             .await
-            .map_err(db)
+            .map_err(sqlx_db)
         })
     }
 
     async fn unanswered_pings(&self, now: Timestamp, grace: i64) -> StoreResult<Vec<PingRun>> {
-        // `created_at` is a Laravel timestamp; the arithmetic is in unix seconds.
-        let created = match self.pool {
-            crate::Pool::Sqlite(_) => "UNIXEPOCH(created_at)",
-            crate::Pool::Postgres(_) => "EXTRACT(EPOCH FROM created_at)",
-        };
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "SELECT {PING} \
-             FROM ping_runs \
-             WHERE replies IS NULL AND {created} + sent + $2 <= $1"
-            )))
-            .bind(now)
-            .bind(grace)
-            .fetch_all(p)
-            .await
-            .map_err(db)
+        self.in_app(async move {
+            // `created_at` is a Laravel timestamp; the arithmetic is in unix seconds.
+            let now = now.0;
+            let due = match self.pool {
+                crate::Pool::Sqlite(_) => db::raw!("UNIXEPOCH(created_at) + sent + {grace} <= {now}"),
+                crate::Pool::Postgres(_) => db::raw!("EXTRACT(EPOCH FROM created_at) + sent + {grace} <= {now}"),
+            };
+            let runs = m::PingRun::query()
+                .filter(m::PingRun::replies.is_null())
+                .filter(due)
+                .get()
+                .await
+                .map_err(models::db)?;
+            Ok(runs.into_iter().map(Into::into).collect())
         })
+        .await
     }
 
     async fn latest_ping(&self, to: MachineId) -> StoreResult<Option<PingRun>> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "SELECT {PING} FROM ping_runs WHERE to_machine_id = $1 ORDER BY id DESC LIMIT 1"
-            )))
-            .bind(to)
-            .fetch_optional(p)
-            .await
-            .map_err(db)
+        self.in_app(async move {
+            let run = m::PingRun::query()
+                .filter(m::PingRun::to_machine_id.eq(to.0))
+                .order_by(m::PingRun::id.desc())
+                .first()
+                .await
+                .map_err(models::db)?;
+            Ok(run.map(Into::into))
         })
+        .await
     }
 }
 
@@ -304,19 +307,18 @@ impl TerminalStore for SqliteStore {
         unix_user: &str,
         now: Timestamp,
     ) -> StoreResult<TerminalSession> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-            "INSERT INTO terminal_sessions (uuid, machine_id, user_id, unix_user, started_at) VALUES ($1, $2, $3, $4, $5) RETURNING {TERMINAL}"
-        )))
-        .bind(TerminalSessionUuid::new())
-        .bind(machine)
-        .bind(user)
-        .bind(unix_user)
-        .bind(now)
-        .fetch_one(p)
-        .await
-        .map_err(db)
+        self.in_app(async move {
+            let session = m::TerminalSession::create()
+                .uuid(TerminalSessionUuid::new())
+                .machine_id(machine.0)
+                .user_id(user)
+                .unix_user(unix_user)
+                .started_at(now)
+                .await
+                .map_err(models::db)?;
+            Ok(session.into())
         })
+        .await
     }
 
     async fn close_terminal(
@@ -325,52 +327,54 @@ impl TerminalStore for SqliteStore {
         reason: TerminalEndReason,
         now: Timestamp,
     ) -> StoreResult<bool> {
-        run!(&self.pool, |p| {
-            let done = sqlx::query(
-                "UPDATE terminal_sessions SET ended_at = $1, end_reason = $2 WHERE id = $3 AND ended_at IS NULL",
-            )
-            .bind(now)
-            .bind(reason)
-            .bind(session)
-            .execute(p)
-            .await
-            .map_err(db)?;
-            Ok(done.rows_affected() == 1)
+        self.in_app(async move {
+            let done = m::TerminalSession::query()
+                .filter(m::TerminalSession::id.eq(session.0) & m::TerminalSession::ended_at.is_null())
+                .update()
+                .ended_at(Some(now))
+                .end_reason(Some(reason))
+                .await
+                .map_err(models::db)?;
+            Ok(done == 1)
         })
+        .await
     }
 
     async fn terminal(&self, uuid: TerminalSessionUuid) -> StoreResult<Option<TerminalSession>> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!("SELECT {TERMINAL} FROM terminal_sessions WHERE uuid = $1")))
-                .bind(uuid)
-                .fetch_optional(p)
+        self.in_app(async move {
+            let session = m::TerminalSession::query()
+                .filter(m::TerminalSession::uuid.eq(uuid))
+                .first()
                 .await
-                .map_err(db)
+                .map_err(models::db)?;
+            Ok(session.map(Into::into))
         })
+        .await
     }
 
     async fn open_terminals(&self, user: UserId) -> StoreResult<Vec<TerminalSession>> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "SELECT {TERMINAL} FROM terminal_sessions WHERE user_id = $1 AND ended_at IS NULL ORDER BY id DESC"
-            )))
-            .bind(user)
-            .fetch_all(p)
-            .await
-            .map_err(db)
+        self.in_app(async move {
+            let sessions = m::TerminalSession::query()
+                .filter(m::TerminalSession::user_id.eq(user) & m::TerminalSession::ended_at.is_null())
+                .order_by(m::TerminalSession::id.desc())
+                .get()
+                .await
+                .map_err(models::db)?;
+            Ok(sessions.into_iter().map(Into::into).collect())
         })
+        .await
     }
 
     async fn close_all_terminals(&self, now: Timestamp) -> StoreResult<u64> {
-        run!(&self.pool, |p| {
-            let done = sqlx::query(
-                "UPDATE terminal_sessions SET ended_at = $1, end_reason = 'disconnected' WHERE ended_at IS NULL",
-            )
-            .bind(now)
-            .execute(p)
-            .await
-            .map_err(db)?;
-            Ok(done.rows_affected())
+        self.in_app(async move {
+            m::TerminalSession::query()
+                .filter(m::TerminalSession::ended_at.is_null())
+                .update()
+                .ended_at(Some(now))
+                .end_reason(Some(TerminalEndReason::Disconnected))
+                .await
+                .map_err(models::db)
         })
+        .await
     }
 }

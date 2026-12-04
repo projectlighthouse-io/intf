@@ -29,6 +29,7 @@
 
 mod known_devices;
 pub(crate) mod machines;
+pub(crate) mod mesh;
 
 pub(crate) use known_devices::KnownDevice;
 

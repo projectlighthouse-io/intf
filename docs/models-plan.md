@@ -248,3 +248,11 @@ Hot paths, base `dd48e8b` (before the waves) vs this branch, same machine, media
 | metric insert, 10k | 1204 → 1125 ms | 9.3–16.1 → 9.4–9.7 s |
 | minute rollup | 15 → 15 ms | 9–18 → 10–12 ms |
 | log append, 100 × 100 | 490 → 170 ms | 1.45 → 0.6 s |
+
+## Framework pass (branch `models-framework`)
+Correctness and Laravel's conventions over statement counts: the last raw `sqlx` writes in `store` and `server`'s users moved onto Laravel.
+- `update_access_rule`, `finish_ping`: model mass update, then `find`, in one `db::transaction` (write first, so the row stays locked until the read). 1/1 → 2/3.
+- `end_expired_maintenance`, `roll_up`: same single statement through `db::query!` (`update_returning_all_as`, `insert`). Counts unchanged.
+- `create_if`, `create_social_if`: `users::first_account_rule`, a `db::transaction_with_attempts` taking `store::write_lock` (now public), then `exists` and `create!`. `create_if` 1/1 → 2/4, a new social account 4/4 → 5/7.
+- `claim_deliveries`: correction to wave 8's finding: the builder has `lock_for_update()` / `skip_locked()` (left out on SQLite). Now a write-locked `db::transaction_with_attempts` selecting the due rows `FOR UPDATE SKIP LOCKED`, then one mass update (`attempts = attempts + 1`). 1/1 → 2/4.
+- Left: `models::machines::lock_machines` (the SQLite no-op `UPDATE` in `add_machine`) isn't `write_lock`'s equivalent: `write_lock` does nothing on SQLite, while `lock_machines` takes SQLite's write lock up front.

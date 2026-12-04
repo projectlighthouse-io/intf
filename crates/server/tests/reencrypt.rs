@@ -36,7 +36,11 @@ async fn toolkit_sealed_channels_are_rewritten_once() {
         config: old,
         created_by: UserId(1),
     };
-    let channel = t.app.store.create_alert_channel(channel, Timestamp::now()).await.expect("channel");
+    let channel = t
+        .laravel
+        .scope(async || t.app.store.create_alert_channel(channel, Timestamp::now()).await)
+        .await
+        .expect("channel");
 
     assert_eq!(run(&t.app, Backup::AlreadyTaken).await.expect("re-encrypt"), 1);
     let stored: Vec<u8> = store::run!(&t.app.pool, |p| {

@@ -80,6 +80,8 @@ impl SqlStore {
     /// Run `work` (model queries) in a Laravel application: the caller's, or else the one the
     /// store was made in. Laravel's database calls panic outside one.
     async fn in_app<T>(&self, work: impl Future<Output = T>) -> T {
+        // Boxed: model futures are large, and a debug build's test thread stack is small.
+        let work = Box::pin(work);
         match (laravel::context::Context::current(), &self.app) {
             (None, Some(app)) => app.clone().scope(work).await,
             _ => work.await,

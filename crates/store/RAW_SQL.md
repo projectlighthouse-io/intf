@@ -13,5 +13,14 @@ Statement counts are per call, SQLite / Postgres (`crates/store/QUERY_COUNTS.md`
 | `store::JoinTokenStore::use_join_token` | `UPDATE join_tokens SET use_count = use_count + 1 WHERE … RETURNING *` (through `db::query!`, not sqlx) | Check and spend in one statement so two agents can't both take the last use, and return the spent token. A model mass update returns only a row count; a read after it adds a statement and reopens the race. |
 | `store::AccessStore::update_access_rule` | `UPDATE access_rules SET … WHERE id = $n RETURNING …` | One statement. A model can't update and return the row: a mass update returns a count, and an instance update needs the model loaded first, so it would take two. |
 
-Not modelled at all (not table groups of a wave): `sessions` (Laravel's session payload, read
-and written by `server::session_store` and `server::sessions`), and `crates/identity`'s tables.
+Not modelled at all (not table groups of a wave):
+- `sessions`: Laravel's session payload, read and written by `server::session_store`,
+  `server::sessions`, `server::legacy_sign_in` and the `sessions:prune` command.
+- `crates/identity`'s tables (passkeys, TOTP, backup codes, trusted devices, teams): wave 3 was
+  skipped; `store::teams` reads `teams.mesh_range` and two `users` columns the same way.
+- Tooling: `server::database` (migration state and SQLite pragmas), `server::backup` (`VACUUM
+  INTO`, `PRAGMA integrity_check`), `server::reencrypt` (a one-off rewrite of sealed columns
+  across identity and alerts), and `store::lib`'s Postgres advisory lock for `write_lock`.
+
+`crates/store/tests/sql_style.rs` (`raw_sql_only_where_allowed`) holds the per-file counts and
+fails when raw SQL appears anywhere else.

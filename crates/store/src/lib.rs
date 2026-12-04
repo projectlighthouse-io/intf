@@ -27,6 +27,7 @@ mod logs;
 mod machines;
 mod mesh;
 mod models;
+mod notifications;
 mod pools;
 mod rollouts;
 mod teams;
@@ -61,6 +62,8 @@ impl Pool {
 #[derive(Debug, Clone)]
 pub struct SqlStore {
     pool: Pool,
+    /// The application the store was made in, for model queries called from outside one.
+    app: Option<laravel::context::Context>,
 }
 
 /// The old name, from when the store was SQLite only.
@@ -68,8 +71,19 @@ pub type SqliteStore = SqlStore;
 
 impl SqlStore {
     /// Use an open pool. SQLite connections must have `foreign_keys = ON`.
+    /// Made inside a Laravel application (as the server and the store tests do), model queries
+    /// called from outside one (a test calling the store directly) run in that application.
     pub fn new(pool: impl Into<Pool>) -> Self {
-        Self { pool: pool.into() }
+        Self { pool: pool.into(), app: laravel::context::Context::current() }
+    }
+
+    /// Run `work` (model queries) in a Laravel application: the caller's, or else the one the
+    /// store was made in. Laravel's database calls panic outside one.
+    async fn in_app<T>(&self, work: impl Future<Output = T>) -> T {
+        match (laravel::context::Context::current(), &self.app) {
+            (None, Some(app)) => app.clone().scope(work).await,
+            _ => work.await,
+        }
     }
 
     /// The database pool, for callers that need the backend (migrations, backups).

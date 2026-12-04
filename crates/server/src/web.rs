@@ -1,5 +1,5 @@
-//! Laravel's `web` group as intf runs it: cookies, the session in our `sessions` table
-//! (driver `intf`), CSRF, the one-time carry-over of toolkit sign-ins, and Inertia.
+//! Laravel's `web` group as intf runs it: cookies, the session in Laravel's `sessions` table
+//! (its `database` driver), CSRF, the one-time carry-over of toolkit sign-ins, and Inertia.
 //!
 //! Order (outermost first):
 //! 0. The client IP through trusted proxies ([`crate::client_ip::tag`]) and our security headers
@@ -9,8 +9,9 @@
 //!    drops them (they don't decrypt as Laravel's).
 //! 3. `EncryptCookies`, `StartSession`.
 //! 4. [`crate::legacy_sign_in::SignIn`]: sign in whoever the toolkit's cookies named.
-//! 5. `PreventRequestForgery`: 419 without the session's token.
-//! 6. Inertia ([`crate::pages::Pages`]).
+//! 5. [`crate::sessions::PublicId`]: the session's browser list id.
+//! 6. `PreventRequestForgery`: 419 without the session's token.
+//! 7. Inertia ([`crate::pages::Pages`]).
 //!
 //! Cookies: the session cookie is `[session] cookie_name`, the CSRF cookie `XSRF-TOKEN`, and
 //! "remember me" Laravel's `remember_web` (not configurable). Laravel encrypts each cookie's
@@ -27,9 +28,6 @@ use laravel::{
 };
 
 use crate::config::Config;
-
-/// The session driver name (`SESSION_DRIVER`).
-pub const DRIVER: &str = "intf";
 
 /// The session settings from `[session]` and `server.secure_cookies`, for Laravel's config.
 #[derive(Clone, Debug)]
@@ -51,11 +49,16 @@ impl SessionSettings {
         }
     }
 
-    /// Set Laravel's `session` section: our driver, cookie name, lifetime (exact, not rounded
-    /// to minutes as `SESSION_LIFETIME` would), SameSite and Secure.
+    /// Set Laravel's `session` section: the `database` driver on the default connection's
+    /// `sessions` table, unencrypted (the browser list reads the payload's public id), cookie
+    /// name, lifetime (exact, not rounded to minutes as `SESSION_LIFETIME` would), SameSite and
+    /// Secure.
     pub fn apply(&self, config: &mut LaravelConfig) {
         let session = &mut config.session;
-        session.driver = laravel::config::session::Driver::Custom(DRIVER.to_owned());
+        session.driver = laravel::config::session::Driver::Database;
+        session.connection = None;
+        "sessions".clone_into(&mut session.table);
+        session.encrypt = false;
         session.cookie.clone_from(&self.cookie);
         session.lifetime = self.lifetime.into();
         session.same_site = self.same_site.into();
@@ -82,6 +85,7 @@ pub fn group(
         .with(EncryptCookies::default())
         .with(StartSession)
         .with(crate::legacy_sign_in::SignIn)
+        .with(crate::sessions::PublicId)
         .with(PreventRequestForgery::new())
         .with(laravel::inertia::middleware(pages));
 }

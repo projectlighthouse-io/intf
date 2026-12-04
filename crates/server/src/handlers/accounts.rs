@@ -209,7 +209,7 @@ pub async fn reset(cx: Intf, auth: Auth<AuthUser>, ip: ClientIp, input: Valid<Re
     // The new hash and token: sessions and remember cookies made before don't match them.
     let user = users.by_id(user.id).await.map_err(server_error)?.ok_or_else(super::not_found)?;
     crate::guard::login(&auth, &AuthUser::from(user.clone()), false).await?;
-    crate::sessions::end_others(&cx.pool, user.id, None).await.map_err(server_error)?;
+    crate::sessions::end_others(user.id, None).await?;
     Ok(to("/"))
 }
 

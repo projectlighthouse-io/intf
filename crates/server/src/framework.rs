@@ -54,13 +54,6 @@ pub fn configure(cfg: &Config) -> Result<ApplicationBuilder, AppError> {
         .with_services(|app| {
             app.instance(Mounted::default());
             app.instance(crate::guard::Users);
-            // Sessions live in our `sessions` table, through the app's pool once mounted.
-            app.sessions().extend(crate::web::DRIVER, |app| async move {
-                let mounted = app.resolve::<Mounted>().await?;
-                let pool = mounted.0.get().map(|state| state.pool.clone());
-                pool.map(crate::session_store::Sessions)
-                    .ok_or_else(|| laravel::Error::new(503, crate::error::AppError::Config("starting".into())))
-            });
         })
         .with_auth(|auth, _| {
             auth.session::<crate::guard::Users>();

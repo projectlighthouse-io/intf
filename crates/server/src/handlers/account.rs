@@ -120,8 +120,8 @@ pub async fn show(
             .map(|p| PoolLink { uuid: p.uuid, name: p.name }),
         None => None,
     };
-    let current = session.get::<String>(crate::session_store::PUBLIC_ID).and_then(|id| id.parse::<uuid::Uuid>().ok());
-    let devices = crate::sessions::list(&cx.pool, user.id).await.map_err(server_error)?;
+    let current = crate::sessions::current(&session);
+    let devices = crate::sessions::list(user.id).await?;
     let sessions = devices
         .into_iter()
         .map(|d| AccountSession {
@@ -234,8 +234,7 @@ pub async fn change_password(
     users.store_password_hash(user.id, new.as_str()).await.map_err(server_error)?;
     users.forget_remember_token(user.id).await.map_err(server_error)?;
     users.password_changed(user.id, Timestamp::now().secs()).await.map_err(server_error)?;
-    let keep = session.get::<String>(crate::session_store::PUBLIC_ID).and_then(|id| id.parse().ok());
-    crate::sessions::end_others(&cx.pool, user.id, keep).await.map_err(server_error)?;
+    crate::sessions::end_others(user.id, Some(&session.id())).await?;
     // A new session id, with the new password's fingerprint: this browser stays in.
     let fresh = users.by_id(user.id).await.map_err(server_error)?.ok_or_else(super::not_found)?;
     crate::guard::login(&auth, &AuthUser::from(fresh), false).await?;
@@ -311,24 +310,18 @@ pub async fn confirm(
 /// `DELETE /account/sessions/{session}`: sign one browser out. Sudo mode, so a stolen
 /// session can't lock the owner out.
 pub async fn end_session(
-    cx: Intf,
     RecentlyConfirmed(user): RecentlyConfirmed,
     Params(id): Params<uuid::Uuid>,
 ) -> Result<Redirect> {
-    match crate::sessions::end(&cx.pool, user.id, id).await.map_err(server_error)? {
+    match crate::sessions::end(user.id, id).await? {
         true => Ok(to("/account")),
         false => Err(super::not_found()),
     }
 }
 
 /// `DELETE /account/sessions`: sign out everywhere else.
-pub async fn end_other_sessions(
-    cx: Intf,
-    RecentlyConfirmed(user): RecentlyConfirmed,
-    session: Session,
-) -> Result<Redirect> {
-    let keep = session.get::<String>(crate::session_store::PUBLIC_ID).and_then(|id| id.parse().ok());
-    crate::sessions::end_others(&cx.pool, user.id, keep).await.map_err(server_error)?;
+pub async fn end_other_sessions(RecentlyConfirmed(user): RecentlyConfirmed, session: Session) -> Result<Redirect> {
+    crate::sessions::end_others(user.id, Some(&session.id())).await?;
     Ok(to("/account"))
 }
 

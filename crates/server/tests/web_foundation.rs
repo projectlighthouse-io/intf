@@ -40,7 +40,7 @@ async fn me(auth: Auth<AuthUser>) -> laravel::Result<Json<Value>> {
 }
 
 async fn session_id(session: Session) -> Json<Value> {
-    Json(json!({ "public_id": session.get::<String>(server::session_store::PUBLIC_ID) }))
+    Json(json!({ "public_id": session.get::<String>(server::sessions::PUBLIC_ID) }))
 }
 
 async fn login(auth: Auth<AuthUser>, Json(body): Json<Value>) -> laravel::Result<Response> {
@@ -150,23 +150,20 @@ fn codec(t: &TestApp) -> securecookie::Codec {
     )
 }
 
-/// A toolkit session row signed in as `email` and its cookie, as the toolkit wrote them. Returns
-/// the row's public id.
+/// A toolkit session row signed in as `email` and its cookie, as the toolkit wrote them and
+/// migration `20261204000100` moved them into Laravel's table (the row's public id in the
+/// payload). Returns the row's public id.
 async fn toolkit_session(t: &TestApp, email: &str) -> uuid::Uuid {
     let user = t.user_id(email).await;
     let (id, public) = ("toolkit-session-id", uuid::Uuid::now_v7());
-    let data = json!({ "data": { "_auth_id": user, "_token": "t" }, "flash": [] }).to_string().into_bytes();
-    let expires =
-        i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("now").as_secs())
-            .expect("secs")
-            + 3600;
+    let payload = json!({ "data": { "_auth_id": user, "_token": "t" }, "flash": [], "_public_id": public.to_string() })
+        .to_string();
     store::run!(&t.app.pool, |p| {
-        sqlx::query("INSERT INTO sessions (id, data, expires_at, user_id, public_id) VALUES ($1, $2, $3, $4, $5)")
+        sqlx::query("INSERT INTO sessions (id, user_id, payload, last_activity) VALUES ($1, $2, $3, $4)")
             .bind(id)
-            .bind(&data)
-            .bind(expires)
             .bind(user)
-            .bind(domain::ids::StoredUuid(public))
+            .bind(&payload)
+            .bind(domain::time::Stamp(domain::time::Timestamp::now()))
             .execute(p)
             .await
             .map(drop)
@@ -201,11 +198,12 @@ async fn the_session_cookie_follows_the_session_config() {
     assert!(set_cookie(&res, "intf_session").is_none());
 
     // The session is a row in `sessions`, with a public id that the session knows.
-    let rows: i64 = store::run!(&t.app.pool, |p| {
-        sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE public_id IS NOT NULL").fetch_one(p).await
-    })
-    .expect("count");
-    assert_eq!(rows, 1);
+    let payloads: Vec<String> =
+        store::run!(&t.app.pool, |p| sqlx::query_scalar("SELECT payload FROM sessions").fetch_all(p).await)
+            .expect("payloads");
+    assert_eq!(payloads.len(), 1);
+    let stored: Value = serde_json::from_str(&payloads[0]).expect("json");
+    assert!(stored[server::sessions::PUBLIC_ID].is_string(), "{stored}");
     let public = t.get("/_t/session").await.json()["public_id"].clone();
     assert!(public.is_string(), "{public}");
 }
@@ -336,16 +334,16 @@ async fn sudo_mode_lasts_fifteen_minutes() {
         i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("now").as_secs())
             .expect("secs")
             - 15 * 60;
-    let rows: Vec<(String, Vec<u8>)> = store::run!(&t.app.pool, |p| {
-        sqlx::query_as("SELECT id, data FROM sessions WHERE user_id IS NOT NULL").fetch_all(p).await
+    let rows: Vec<(String, String)> = store::run!(&t.app.pool, |p| {
+        sqlx::query_as("SELECT id, payload FROM sessions WHERE user_id IS NOT NULL").fetch_all(p).await
     })
     .expect("rows");
-    for (id, data) in rows {
-        let mut data: Value = serde_json::from_slice(&data).expect("json");
+    for (id, payload) in rows {
+        let mut data: Value = serde_json::from_str(&payload).expect("json");
         data[sudo::CONFIRMED_AT] = stale.into();
         store::run!(&t.app.pool, |p| {
-            sqlx::query("UPDATE sessions SET data = $1 WHERE id = $2")
-                .bind(data.to_string().into_bytes())
+            sqlx::query("UPDATE sessions SET payload = $1 WHERE id = $2")
+                .bind(data.to_string())
                 .bind(&id)
                 .execute(p)
                 .await

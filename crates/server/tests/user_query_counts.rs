@@ -157,7 +157,7 @@ async fn pass(pool: &store::Pool, n: u32) -> Vec<(&'static str, usize)> {
     )
     .expect("created");
 
-    counted!("sessions::end_others", server::sessions::end_others(pool, sam.id, None)).expect("db");
+    counted!("sessions::end_others", server::sessions::end_others(sam.id, None)).expect("db");
     counts
 }
 

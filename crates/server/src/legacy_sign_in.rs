@@ -7,9 +7,11 @@
 //! - the toolkit "remember me" cookie `remember`: signed `(user id, token)`, 400 days, read with
 //!   [`identity::legacy::Keys::remember`].
 //!
-//! [`SignIn`] runs after `StartSession`. With nobody signed in: the toolkit session's row gives
-//! the user ([`identity::legacy::session_user`]); they're signed in with Laravel (a new session
-//! id; the row's public id carried over) and the old row is deleted. Failing that, a remember
+//! [`SignIn`] runs after `StartSession`. With nobody signed in: the toolkit session's row (in
+//! Laravel's `sessions` table since migration `20261204000100`, its JSON in `payload`) gives the
+//! user ([`identity::legacy::session_user`]); they're signed in with Laravel (a new session id;
+//! the row's browser list id, [`crate::sessions::PUBLIC_ID`], carried over) and the old row is
+//! deleted. Failing that, a remember
 //! cookie whose token matches `users.remember_token` (compared in constant time) signs the user
 //! in with Laravel's remember cookie. The old `remember` cookie is expired either way; the
 //! session cookie is replaced by Laravel's own.
@@ -24,7 +26,8 @@ use laravel::{
 
 use crate::{
     guard::{AuthUser, Users},
-    session_store::PUBLIC_ID,
+    models::SessionRow,
+    sessions::PUBLIC_ID,
 };
 
 /// The toolkit's remember cookie.
@@ -149,31 +152,28 @@ impl Middleware for SignIn {
     }
 }
 
-/// Sign in the user of the toolkit session `id`, and delete its row. Whether someone was.
+/// Sign in the user of the toolkit session `id` if it hasn't expired (Laravel's rule: active
+/// within the session lifetime), and delete its row. Whether someone was.
 async fn from_session(auth: &Auth<AuthUser>, session: &laravel::session::Session, id: &str) -> laravel::Result<bool> {
-    let Some(app) = crate::framework::state().await else { return Ok(false) };
-    let now =
-        i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs())
-            .unwrap_or(i64::MAX);
-    let row: Option<(Vec<u8>, Option<domain::ids::StoredUuid>)> = store::run!(&app.pool, |p| {
-        sqlx::query_as("SELECT data, public_id FROM sessions WHERE id = $1 AND expires_at > $2")
-            .bind(id)
-            .bind(now)
-            .fetch_optional(p)
-            .await
-    })?;
-    let Some((data, public_id)) = row else { return Ok(false) };
-    let user = match identity::legacy::session_user(&data) {
+    let lifetime = *laravel::config().session.lifetime;
+    let idle_since = laravel::time::Timestamp::now().checked_sub(lifetime).unwrap_or(laravel::time::Timestamp::MIN);
+    let row =
+        SessionRow::query().filter(SessionRow::id.eq(id) & SessionRow::last_activity.ge(idle_since)).first().await?;
+    let Some(row) = row else { return Ok(false) };
+    let user = match identity::legacy::session_user(row.payload.as_bytes()) {
         Some(user_id) => Users.find(&user_id).await?,
         None => None,
     };
     if let Some(user) = &user {
+        let public_id = serde_json::from_str::<serde_json::Value>(&row.payload)
+            .ok()
+            .and_then(|stored| stored.get(PUBLIC_ID)?.as_str().map(str::to_owned));
         if let Some(public_id) = public_id {
-            session.put(PUBLIC_ID, public_id.to_string());
+            session.put(PUBLIC_ID, public_id);
         }
         crate::guard::login(auth, user, false).await?;
     }
-    store::run!(&app.pool, |p| sqlx::query("DELETE FROM sessions WHERE id = $1").bind(id).execute(p).await.map(drop))?;
+    SessionRow::query().filter(SessionRow::id.eq(id)).delete().await?;
     Ok(user.is_some())
 }
 

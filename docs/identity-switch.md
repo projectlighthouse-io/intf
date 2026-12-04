@@ -1,5 +1,7 @@
 # The identity switch (migration step 5)
 
+> Later: the `intf` session driver (`server::session_store`) was replaced by Laravel's own `database` driver and table; see docs/models-plan.md, "Sessions on Laravel's table". Mentions of `session_store` and `public_id` below describe v0.2.0.
+
 Every signed-in page moves from the toolkit's router, session, CSRF, auth, Inertia and validation onto Laravel for Rust, and teams, two-factor and passkeys move onto `crates/identity`. Branch: `migrate/identity-switch` (from `migrate/laravel-rust`). It may be red in the middle; it merges back only when every gate below is green.
 
 Rule for the whole migration: use Laravel for Rust where it can do the job; intf-native code where it can't; no new work in toolkit crates.

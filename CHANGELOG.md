@@ -15,6 +15,9 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the new schema: back up first (`intf backup` on SQLite, a dump on Postgres) and restore that
   backup to go back. The down migration restores the old shapes too (fractions of a second are
   dropped).
+- Sessions move to Laravel's own `database` session driver and its `sessions` table (migration
+  `20261204000100`, with a down migration). Signed-in browsers stay signed in: each live
+  session row is converted in place, keeping its browser list entry; expired rows are dropped.
 
 ## [0.2.0] - 2026-12-03
 

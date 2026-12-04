@@ -182,7 +182,8 @@ impl Restore {
     }
 }
 
-/// Delete expired sessions.
+/// Delete expired sessions (those idle longer than the session lifetime), as Laravel's session
+/// lottery does now and then.
 #[derive(clap::Parser)]
 #[command(name = "session:prune")]
 struct SessionPrune;
@@ -192,17 +193,9 @@ impl SessionPrune {
     async fn handle(self) -> laravel::Result<u8> {
         exit(
             async {
-                let app = state().await?;
-                let now = domain::time::Timestamp::now().secs();
-                let n = store::run!(&app.pool, |p| {
-                    sqlx::query("DELETE FROM sessions WHERE expires_at <= $1")
-                        .bind(now)
-                        .execute(p)
-                        .await
-                        .map(|r| r.rows_affected())
-                })?;
+                let n = crate::sessions::prune().await?;
                 println!("pruned {n} expired session(s)");
-                Ok::<_, AppError>(())
+                Ok::<_, laravel::Error>(())
             }
             .await,
         )

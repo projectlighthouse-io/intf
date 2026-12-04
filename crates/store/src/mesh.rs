@@ -9,10 +9,9 @@ use domain::{
     types::{Bytes, Millis},
 };
 use laravel::{db, model::row};
-use sqlx::types::Json;
 
 use crate::{
-    SqliteStore, db as sqlx_db,
+    SqliteStore,
     models::{
         self,
         machines::Machine,
@@ -20,10 +19,6 @@ use crate::{
         metrics as mm,
     },
 };
-
-/// Every column `PingRun` reads.
-const PING: &str =
-    "id, uuid, from_machine_id, to_machine_id, requested_by, sent, received, avg_ms, replies, created_at";
 
 /// Machines that haven't been removed, as a subquery of their ids.
 fn live_machines() -> db::Builder {
@@ -122,43 +117,45 @@ impl MetricsStore for SqliteStore {
     }
 
     async fn roll_up(&self, size: RollupSize, from: Timestamp, to: Timestamp) -> StoreResult<u64> {
-        // Raw (crates/store/RAW_SQL.md): one `INSERT … SELECT … GROUP BY … ON CONFLICT DO
-        // UPDATE`; the builder's `insert_using` has no conflict clause.
+        // SQL on Laravel's connection (crates/store/RAW_SQL.md): one `INSERT … SELECT … GROUP BY …
+        // ON CONFLICT DO UPDATE` over every sample in the window, in the database. The builder's
+        // `insert_using` has no conflict clause, and `upsert` takes values, not a query.
         // Both databases: integer division buckets, CAST keeps Postgres from returning NUMERIC.
-        let sql = match size {
-            RollupSize::Minute => {
-                "INSERT INTO metric_rollups (machine_id, size, bucket_at, cpu_avg, cpu_max, mem_used_avg, \
-                 disk_used_max, net_rx_bytes, net_tx_bytes) \
-             SELECT machine_id, 'minute', recorded_at - (recorded_at % 60), CAST(AVG(cpu_pct) AS DOUBLE PRECISION), \
-                 MAX(cpu_pct), CAST(AVG(mem_used_bytes) AS BIGINT), MAX(disk_used_bytes), \
-                 CAST(SUM(net_rx_bytes) AS BIGINT), CAST(SUM(net_tx_bytes) AS BIGINT) \
-             FROM machine_metrics \
-             WHERE recorded_at >= $1 AND recorded_at < $2 \
-             GROUP BY machine_id, recorded_at - (recorded_at % 60) \
-             ON CONFLICT (machine_id, size, bucket_at) DO UPDATE SET cpu_avg = excluded.cpu_avg, \
-                 cpu_max = excluded.cpu_max, mem_used_avg = excluded.mem_used_avg, \
-                 disk_used_max = excluded.disk_used_max, net_rx_bytes = excluded.net_rx_bytes, \
-                 net_tx_bytes = excluded.net_tx_bytes"
-            }
-            RollupSize::Hour => {
-                "INSERT INTO metric_rollups (machine_id, size, bucket_at, cpu_avg, cpu_max, mem_used_avg, \
-                 disk_used_max, net_rx_bytes, net_tx_bytes) \
-             SELECT machine_id, 'hour', bucket_at - (bucket_at % 3600), CAST(AVG(cpu_avg) AS DOUBLE PRECISION), \
-                 MAX(cpu_max), CAST(AVG(mem_used_avg) AS BIGINT), MAX(disk_used_max), \
-                 CAST(SUM(net_rx_bytes) AS BIGINT), CAST(SUM(net_tx_bytes) AS BIGINT) \
-             FROM metric_rollups \
-             WHERE size = 'minute' AND bucket_at >= $1 AND bucket_at < $2 \
-             GROUP BY machine_id, bucket_at - (bucket_at % 3600) \
-             ON CONFLICT (machine_id, size, bucket_at) DO UPDATE SET cpu_avg = excluded.cpu_avg, \
-                 cpu_max = excluded.cpu_max, mem_used_avg = excluded.mem_used_avg, \
-                 disk_used_max = excluded.disk_used_max, net_rx_bytes = excluded.net_rx_bytes, \
-                 net_tx_bytes = excluded.net_tx_bytes"
-            }
-        };
-        run!(&self.pool, |p| {
-            let done = sqlx::query(sql).bind(from).bind(to).execute(p).await.map_err(sqlx_db)?;
+        self.in_app(async move {
+            let query = match size {
+                RollupSize::Minute => db::query!(
+                    "INSERT INTO metric_rollups (machine_id, size, bucket_at, cpu_avg, cpu_max, mem_used_avg, \
+                     disk_used_max, net_rx_bytes, net_tx_bytes) \
+                     SELECT machine_id, 'minute', recorded_at - (recorded_at % 60), \
+                         CAST(AVG(cpu_pct) AS DOUBLE PRECISION), MAX(cpu_pct), CAST(AVG(mem_used_bytes) AS BIGINT), \
+                         MAX(disk_used_bytes), CAST(SUM(net_rx_bytes) AS BIGINT), CAST(SUM(net_tx_bytes) AS BIGINT) \
+                     FROM machine_metrics \
+                     WHERE recorded_at >= {from} AND recorded_at < {to} \
+                     GROUP BY machine_id, recorded_at - (recorded_at % 60) \
+                     ON CONFLICT (machine_id, size, bucket_at) DO UPDATE SET cpu_avg = excluded.cpu_avg, \
+                         cpu_max = excluded.cpu_max, mem_used_avg = excluded.mem_used_avg, \
+                         disk_used_max = excluded.disk_used_max, net_rx_bytes = excluded.net_rx_bytes, \
+                         net_tx_bytes = excluded.net_tx_bytes"
+                ),
+                RollupSize::Hour => db::query!(
+                    "INSERT INTO metric_rollups (machine_id, size, bucket_at, cpu_avg, cpu_max, mem_used_avg, \
+                     disk_used_max, net_rx_bytes, net_tx_bytes) \
+                     SELECT machine_id, 'hour', bucket_at - (bucket_at % 3600), \
+                         CAST(AVG(cpu_avg) AS DOUBLE PRECISION), MAX(cpu_max), CAST(AVG(mem_used_avg) AS BIGINT), \
+                         MAX(disk_used_max), CAST(SUM(net_rx_bytes) AS BIGINT), CAST(SUM(net_tx_bytes) AS BIGINT) \
+                     FROM metric_rollups \
+                     WHERE size = 'minute' AND bucket_at >= {from} AND bucket_at < {to} \
+                     GROUP BY machine_id, bucket_at - (bucket_at % 3600) \
+                     ON CONFLICT (machine_id, size, bucket_at) DO UPDATE SET cpu_avg = excluded.cpu_avg, \
+                         cpu_max = excluded.cpu_max, mem_used_avg = excluded.mem_used_avg, \
+                         disk_used_max = excluded.disk_used_max, net_rx_bytes = excluded.net_rx_bytes, \
+                         net_tx_bytes = excluded.net_tx_bytes"
+                ),
+            };
+            let done = query.insert().await.map_err(models::db)?;
             Ok(done.rows_affected())
         })
+        .await
     }
 
     async fn rollups(&self, machine: MachineId, size: RollupSize, since: Timestamp) -> StoreResult<Vec<MetricRollup>> {
@@ -245,28 +242,36 @@ impl PingStore for SqliteStore {
         from: Option<MachineId>,
         replies: &[Option<f64>],
     ) -> StoreResult<Option<PingRun>> {
-        // Raw (crates/store/RAW_SQL.md): one `UPDATE … RETURNING` that only the first answer
-        // wins; the builder has no `RETURNING`, and a read after would be a second statement.
-        run!(&self.pool, |p| {
+        let replies = replies.to_vec();
+        self.in_app(async move {
             let got: Vec<f64> = replies.iter().flatten().copied().collect();
             #[allow(clippy::cast_precision_loss)] // at most 10 packets
             let avg = (!got.is_empty()).then(|| got.iter().sum::<f64>() / got.len() as f64);
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "UPDATE ping_runs \
-             SET sent = $1, received = $2, avg_ms = $3, replies = $4 \
-             WHERE id = $5 AND replies IS NULL AND (CAST($6 AS BIGINT) IS NULL OR from_machine_id = $6) \
-             RETURNING {PING}"
-            )))
-            .bind(i64::try_from(replies.len()).unwrap_or(i64::MAX))
-            .bind(i64::try_from(got.len()).unwrap_or(i64::MAX))
-            .bind(avg)
-            .bind(Json(replies))
-            .bind(run)
-            .bind(from)
-            .fetch_optional(p)
+            let sent = i64::try_from(replies.len()).unwrap_or(i64::MAX);
+            let received = i64::try_from(got.len()).unwrap_or(i64::MAX);
+            // Only the first answer counts (`replies IS NULL`). The update writes first and keeps
+            // the row locked until the read in the same transaction, so the run read back is
+            // exactly this answer's; a later answer updates nothing and gets `None`.
+            let finished = db::transaction(async move |_| {
+                let done = m::PingRun::query()
+                    .filter(m::PingRun::id.eq(run.0) & m::PingRun::replies.is_null())
+                    .filter(from.map(|f| m::PingRun::from_machine_id.eq(f.0)))
+                    .update()
+                    .sent(sent)
+                    .received(received)
+                    .avg_ms(avg)
+                    .replies(Some(db::Json(replies)))
+                    .await?;
+                if done == 0 {
+                    return Ok(None);
+                }
+                m::PingRun::query().find(run.0).await
+            })
             .await
-            .map_err(sqlx_db)
+            .map_err(models::db)?;
+            Ok(finished.map(Into::into))
         })
+        .await
     }
 
     async fn unanswered_pings(&self, now: Timestamp, grace: i64) -> StoreResult<Vec<PingRun>> {

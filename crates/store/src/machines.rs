@@ -12,7 +12,7 @@ use laravel::{
 };
 
 use crate::{
-    SqliteStore, db as sqlx_db,
+    SqliteStore,
     models::{
         self,
         machines::{self as m, parse},
@@ -404,19 +404,20 @@ impl domain::store::MaintenanceStore for SqliteStore {
     }
 
     async fn end_expired_maintenance(&self, now: Timestamp) -> StoreResult<Vec<(MachineId, PoolId)>> {
-        // Raw (crates/store/RAW_SQL.md): one `UPDATE … RETURNING`; the builder has no
-        // `RETURNING`, and a read first would be a second statement.
-        run!(&self.pool, |p| {
-            sqlx::query_as(
+        // SQL on Laravel's connection (crates/store/RAW_SQL.md): one `UPDATE … RETURNING` ends
+        // the windows and says which machines it ended, so a window can't end twice or be
+        // missed between a read and the write. A model mass update returns only a count.
+        self.in_app(async move {
+            db::query!(
                 "UPDATE machines \
-             SET maintenance_since = NULL, maintenance_until = NULL, maintenance_note = NULL, isolated = FALSE \
-             WHERE maintenance_since IS NOT NULL AND maintenance_until <= $1 AND removed_at IS NULL \
-             RETURNING id, pool_id",
+                 SET maintenance_since = NULL, maintenance_until = NULL, maintenance_note = NULL, isolated = FALSE \
+                 WHERE maintenance_since IS NOT NULL AND maintenance_until <= {now} AND removed_at IS NULL \
+                 RETURNING id, pool_id"
             )
-            .bind(now)
-            .fetch_all(p)
+            .update_returning_all_as::<(MachineId, PoolId)>()
             .await
-            .map_err(sqlx_db)
+            .map_err(models::db)
         })
+        .await
     }
 }

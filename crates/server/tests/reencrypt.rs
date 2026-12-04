@@ -21,7 +21,12 @@ async fn toolkit_sealed_channels_are_rewritten_once() {
     let t = TestApp::new().await;
     t.sam_with_team().await;
     let uuid = t.create_pool(json!({ "name": "home" })).await;
-    let pool = t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await.expect("db").expect("pool");
+    let pool = t
+        .laravel
+        .scope(async || t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await)
+        .await
+        .expect("db")
+        .expect("pool");
 
     // Sealed the way the app did before: the toolkit's crypt, with the same APP_KEY.
     use configured::ExposeSecret;
@@ -36,7 +41,11 @@ async fn toolkit_sealed_channels_are_rewritten_once() {
         config: old,
         created_by: UserId(1),
     };
-    let channel = t.app.store.create_alert_channel(channel, Timestamp::now()).await.expect("channel");
+    let channel = t
+        .laravel
+        .scope(async || t.app.store.create_alert_channel(channel, Timestamp::now()).await)
+        .await
+        .expect("channel");
 
     assert_eq!(run(&t.app, Backup::AlreadyTaken).await.expect("re-encrypt"), 1);
     let stored: Vec<u8> = store::run!(&t.app.pool, |p| {
@@ -59,9 +68,10 @@ async fn toolkit_sealed_totp_secrets_are_rewritten() {
     let purpose = format!("factor2/totp:{user}");
     let old = toolkit.encrypt(purpose.as_bytes(), b"twenty random bytes!").expect("seal");
     store::run!(&t.app.pool, |p| {
-        sqlx::query("INSERT INTO totp_secrets (user_id, secret_encrypted, created_at) VALUES ($1, $2, 0)")
+        sqlx::query("INSERT INTO totp_secrets (user_id, secret_encrypted, created_at) VALUES ($1, $2, $3)")
             .bind(user)
             .bind(&old)
+            .bind(domain::time::Stamp(domain::time::Timestamp(0)))
             .execute(p)
             .await
             .map(drop)

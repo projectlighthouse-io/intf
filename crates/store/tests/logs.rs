@@ -13,7 +13,7 @@ fn line(at: i64, level: LogLevel, message: &str) -> NewLogLine {
     NewLogLine { logged_at: Timestamp(NOW.0 + at), level, message: message.into() }
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn sources_lines_search_tail_and_retention() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");

@@ -14,7 +14,11 @@ use laravel::axum::http::StatusCode;
 use serde_json::json;
 
 async fn pool_id(t: &TestApp, uuid: &str) -> domain::pools::Pool {
-    t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await.expect("db").expect("pool")
+    t.laravel
+        .scope(async || t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await)
+        .await
+        .expect("db")
+        .expect("pool")
 }
 
 async fn add_machine(

@@ -3,17 +3,12 @@
 use laravel::{auth::Authenticated, http::Redirect, inertia, routing::Params, session::Session, validation::Valid};
 use std::time::Duration;
 
-use db::Uuid;
 use domain::activity::Activity;
+use domain::ids::StoredUuid;
 use serde::{Deserialize, Serialize};
 
 use super::server_error;
-use crate::{
-    api_tokens::{ApiToken, Scope},
-    client_ip::ClientIp,
-    requests::api_tokens::NewApiToken,
-    users::UserStore,
-};
+use crate::{api_tokens::Scope, client_ip::ClientIp, requests::api_tokens::NewApiToken, users::UserStore};
 
 /// Flash key for the secret of the token just made: shown once.
 pub(crate) const CREATED: &str = "api_token_created";
@@ -74,7 +69,7 @@ pub async fn destroy(
     user: Authenticated<crate::guard::AuthUser>,
     Params(token): Params<String>,
 ) -> super::Result<Redirect> {
-    let token: Uuid<ApiToken> = token.parse().map_err(|_| super::not_found())?;
+    let token: StoredUuid = token.parse().map_err(|_| super::not_found())?;
     let users = UserStore { pool: cx.pool.clone() };
     match users.revoke_api_token(user.id, token).await.map_err(server_error)? {
         true => {

@@ -38,7 +38,12 @@ async fn rules_page_edits_checker_and_default_deny() {
     let t = TestApp::new().await;
     t.sam_with_team().await;
     let uuid = t.create_pool(json!({ "name": "home" })).await;
-    let pool = t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await.expect("db").expect("pool");
+    let pool = t
+        .laravel
+        .scope(async || t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await)
+        .await
+        .expect("db")
+        .expect("pool");
     let mac = add_machine(&t, &pool, "mac", 1, &[]).await;
     let db = add_machine(&t, &pool, "db", 2, &["db"]).await;
     let rules = format!("/pools/{uuid}/rules");
@@ -80,10 +85,16 @@ async fn rules_page_edits_checker_and_default_deny() {
         "needs sudo: {}",
         res.status
     );
-    assert_eq!(t.app.store.find_pool(pool.uuid).await.expect("db").expect("pool").access_mode, AccessMode::AllowAll);
+    assert_eq!(
+        t.laravel.scope(async || t.app.store.find_pool(pool.uuid).await).await.expect("db").expect("pool").access_mode,
+        AccessMode::AllowAll
+    );
     t.post("/account/confirm-password", json!({ "password": PASSWORD })).await;
     assert!(t.request("PATCH", &switch, Some(json!({ "mode": "default_deny" }))).await.status.is_redirection());
-    assert_eq!(t.app.store.find_pool(pool.uuid).await.expect("db").expect("pool").access_mode, AccessMode::DefaultDeny);
+    assert_eq!(
+        t.laravel.scope(async || t.app.store.find_pool(pool.uuid).await).await.expect("db").expect("pool").access_mode,
+        AccessMode::DefaultDeny
+    );
 
     let check = t.visit(&q(80)).await.json()["props"]["check"].clone();
     assert_eq!(

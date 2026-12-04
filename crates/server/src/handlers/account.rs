@@ -72,7 +72,7 @@ pub struct PasskeyItem {
 #[ts(export, export_to = "account.ts", rename = "ApiToken")]
 pub struct ApiTokenItem {
     #[ts(type = "string")]
-    uuid: db::Uuid<crate::api_tokens::ApiToken>,
+    uuid: domain::ids::StoredUuid,
     name: String,
     #[ts(type = "string[]")]
     scopes: Vec<crate::api_tokens::Scope>,

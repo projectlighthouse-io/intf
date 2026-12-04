@@ -3,11 +3,14 @@
 
 use std::time::Duration;
 
-use db::Uuid;
+use domain::ids::StoredUuid;
+use laravel::{db::Json, model::create};
 use serde::{Deserialize, Serialize};
-use sqlx::types::Json;
 
-use crate::users::{User, UserStore};
+use crate::{
+    models::ApiTokenRow,
+    users::{User, UserStore},
+};
 
 /// What a token may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -36,10 +39,10 @@ impl Scope {
 }
 
 /// A token as its owner sees it: never the secret or the hash.
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug)]
 pub struct ApiToken {
     /// Public id.
-    pub uuid: Uuid<ApiToken>,
+    pub uuid: StoredUuid,
     /// e.g. "cli-macbook".
     pub name: String,
     /// What it may do.
@@ -52,56 +55,49 @@ pub struct ApiToken {
 
 impl UserStore {
     /// The user's tokens, newest first.
-    pub async fn api_tokens(&self, user: i64) -> Result<Vec<ApiToken>, sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query_as(
-            "SELECT uuid, name, scopes, last_used_at, expires_at FROM api_tokens WHERE user_id = $1 ORDER BY id DESC",
-        )
-        .bind(user)
-        .fetch_all(p)
-        .await
-        })
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn api_tokens(&self, user: i64) -> laravel::Result<Vec<ApiToken>> {
+        let rows =
+            ApiTokenRow::query().filter(ApiTokenRow::user_id.eq(user)).order_by(ApiTokenRow::id.desc()).get().await?;
+        Ok(rows.into_iter().map(ApiToken::from).collect())
     }
 
     /// Make a token; returns the secret, the only time it exists outside the database's hash.
+    ///
+    /// # Errors
+    /// The database.
     pub async fn create_api_token(
         &self,
         user: &User,
         name: &str,
         scopes: &[Scope],
         ttl: Option<Duration>,
-    ) -> Result<String, sqlx::Error> {
+    ) -> laravel::Result<String> {
         let secret = format!("intf_{}", crate::users::random_token());
         let expires_at = ttl.map(|ttl| {
             domain::time::Timestamp::now().secs().saturating_add(i64::try_from(ttl.as_secs()).unwrap_or(i64::MAX))
         });
-        store::run!(&self.pool, |p| {
-            sqlx::query(
-                "INSERT INTO api_tokens (uuid, user_id, name, token_hash, scopes, expires_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6)",
-            )
-            .bind(Uuid::<ApiToken>::new())
-            .bind(user.id)
-            .bind(name)
-            .bind(crate::users::hash_token(&secret))
-            .bind(Json(scopes))
-            .bind(expires_at)
-            .execute(p)
-            .await
-            .map(drop)
-        })?;
+        create!(ApiTokenRow {
+            uuid: StoredUuid::new(),
+            user_id: user.id,
+            name,
+            token_hash: crate::users::hash_token(&secret),
+            scopes: Json(scopes.to_vec()),
+            expires_at,
+        })
+        .await?;
         Ok(secret)
     }
 
     /// Revoke one of the user's tokens. `false` if it isn't theirs.
-    pub async fn revoke_api_token(&self, user: i64, token: Uuid<ApiToken>) -> Result<bool, sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            let done = sqlx::query("DELETE FROM api_tokens WHERE user_id = $1 AND uuid = $2")
-                .bind(user)
-                .bind(token)
-                .execute(p)
-                .await?;
-            Ok(done.rows_affected() > 0)
-        })
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn revoke_api_token(&self, user: i64, token: StoredUuid) -> laravel::Result<bool> {
+        let deleted =
+            ApiTokenRow::query().filter(ApiTokenRow::user_id.eq(user) & ApiTokenRow::uuid.eq(token)).delete().await?;
+        Ok(deleted > 0)
     }
 }

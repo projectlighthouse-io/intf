@@ -10,7 +10,7 @@ use domain::{
     time::Timestamp,
 };
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn machines_get_addresses_in_order_and_reuse_freed_ones() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -24,7 +24,7 @@ async fn machines_get_addresses_in_order_and_reuse_freed_ones() {
     assert_eq!(c.mesh_ip, a.mesh_ip);
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn name_and_key_are_unique() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -36,7 +36,7 @@ async fn name_and_key_are_unique() {
     ));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn pool_full() {
     let db = memory().await;
     let mut new = new_pool(db.team, "tiny");
@@ -47,7 +47,7 @@ async fn pool_full() {
     assert!(matches!(db.store.add_machine(new_machine(p.id, "c", 3), NOW).await, Err(StoreError::PoolFull)));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn deleted_pool_takes_no_machines() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -55,7 +55,7 @@ async fn deleted_pool_takes_no_machines() {
     assert!(matches!(db.store.add_machine(new_machine(p.id, "a", 1), NOW).await, Err(StoreError::NotFound)));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn lookups_are_scoped_to_the_pool() {
     let db = memory().await;
     let home = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("home");
@@ -66,7 +66,7 @@ async fn lookups_are_scoped_to_the_pool() {
     assert!(matches!(db.store.machine(home.id, MachineUuid::new()).await, Err(StoreError::NotFound)));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn labels_are_saved() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -83,7 +83,7 @@ async fn labels_are_saved() {
     assert_eq!(labels, ["home", "storage"]);
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn status_presence_and_offline_detection() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -117,7 +117,7 @@ async fn status_presence_and_offline_detection() {
     assert_eq!(db.store.machine(p.id, m.uuid).await.expect("m").joined_at, Some(NOW), "joined_at kept");
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn facts_upsert() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -143,7 +143,7 @@ async fn facts_upsert() {
     assert_eq!(db.store.facts(m.id).await.expect("facts"), Some(facts));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::file_app)]
 async fn concurrent_joins_get_distinct_addresses() {
     let db = file("ipam-race").await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -151,7 +151,7 @@ async fn concurrent_joins_get_distinct_addresses() {
         .map(|n| {
             let store = db.store.clone();
             let new = new_machine(p.id, &format!("m{n}"), n);
-            tokio::spawn(async move { store.add_machine(new, NOW).await })
+            laravel::task::spawn(async move { store.add_machine(new, NOW).await })
         })
         .collect();
     let mut ips = Vec::new();
@@ -163,7 +163,7 @@ async fn concurrent_joins_get_distinct_addresses() {
     assert_eq!(ips.len(), 20);
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn agent_credentials_find_live_machines_only() {
     use domain::types::TokenHash;
     let db = memory().await;
@@ -177,7 +177,7 @@ async fn agent_credentials_find_live_machines_only() {
     assert!(db.store.machine_by_agent_secret(&hash).await.expect("db").is_none(), "removed machines can't connect");
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn agent_connections_open_and_close() {
     use domain::{mesh::DisconnectReason, store::AgentConnectionStore};
     let db = memory().await;
@@ -193,7 +193,7 @@ async fn agent_connections_open_and_close() {
     assert!(!db.store.is_connected(m.id).await.expect("db"));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn edit_machine_and_labels() {
     use domain::machines::MachineEdit;
     let db = memory().await;
@@ -215,7 +215,7 @@ async fn edit_machine_and_labels() {
     assert!(matches!(db.store.edit_machine(a.id, edit("mac")).await, Err(StoreError::Taken("name"))));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn maintenance_starts_changes_and_ends_by_itself() {
     use domain::{machines::Maintenance, store::MaintenanceStore};
     let db = memory().await;

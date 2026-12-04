@@ -8,11 +8,19 @@
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use configured::{ExposeSecret, SecretString};
-use db::Uuid;
+use domain::ids::UserUuid;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::users::{User, UserStore};
+use laravel::{
+    db,
+    model::{Model, create, update},
+};
+
+use crate::{
+    models::{SocialAccountRow, UserRow},
+    users::{User, UserStore},
+};
 
 /// One provider's credentials, `[socialite.github]` or `[socialite.google]`. Unknown keys are
 /// an error:
@@ -371,10 +379,6 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0_u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Every column `User` reads, prefixed for the join.
-const USER: &str = "u.id, u.uuid, u.name, u.email, u.password_hash, u.remember_token, u.email_verified_at, \
-                    u.password_changed_at";
-
 /// Why a provider sign-in produced no user.
 #[derive(Debug)]
 pub enum SocialError {
@@ -391,12 +395,18 @@ pub enum SocialError {
     /// recent password (or passkey) confirmation, or a stolen session could add its own.
     NeedsConfirmation,
     /// The database failed.
-    Db(sqlx::Error),
+    Db(laravel::Error),
+}
+
+impl From<laravel::Error> for SocialError {
+    fn from(e: laravel::Error) -> Self {
+        Self::Db(e)
+    }
 }
 
 impl From<sqlx::Error> for SocialError {
     fn from(e: sqlx::Error) -> Self {
-        Self::Db(e)
+        Self::Db(e.into())
     }
 }
 
@@ -408,11 +418,11 @@ pub enum UnlinkError {
     /// No password, no passkey and no other provider: unlinking would lock them out.
     LastSignIn,
     /// The database failed.
-    Db(sqlx::Error),
+    Db(laravel::Error),
 }
 
-impl From<sqlx::Error> for UnlinkError {
-    fn from(e: sqlx::Error) -> Self {
+impl From<laravel::Error> for UnlinkError {
+    fn from(e: laravel::Error) -> Self {
         Self::Db(e)
     }
 }
@@ -423,88 +433,80 @@ fn now() -> i64 {
 
 impl UserStore {
     /// The user linked to this provider account.
-    pub async fn by_social(&self, provider: &str, provider_id: &str) -> Result<Option<User>, sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "SELECT {USER} \
-             FROM users u \
-             JOIN social_accounts s ON s.user_id = u.id \
-             WHERE s.provider = $1 AND s.provider_id = $2"
-            )))
-            .bind(provider)
-            .bind(provider_id)
-            .fetch_optional(p)
-            .await
-        })
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn by_social(&self, provider: &str, provider_id: &str) -> laravel::Result<Option<User>> {
+        let row = UserRow::query()
+            .filter(
+                UserRow::id.is_in(
+                    db::table(SocialAccountRow::META.table)
+                        .select(["user_id"])
+                        .filter(db::col("provider").eq(provider) & db::col("provider_id").eq(provider_id)),
+                ),
+            )
+            .first()
+            .await?;
+        Ok(row.map(User::from))
     }
 
-    async fn link_social(&self, user_id: i64, social: &SocialUser) -> Result<(), sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query(
-            "INSERT INTO social_accounts (user_id, provider, provider_id, email, username, avatar_url, last_used_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        )
-        .bind(user_id)
-        .bind(social.provider)
-        .bind(&social.id)
-        .bind(social.email.as_deref())
-        .bind(social.username.as_deref())
-        .bind(social.avatar.as_deref())
-        .bind(now())
-        .execute(p)
-        .await?;
-            Ok(())
+    async fn link_social(&self, user_id: i64, social: &SocialUser) -> laravel::Result<()> {
+        create!(SocialAccountRow {
+            user_id,
+            provider: social.provider,
+            provider_id: &social.id,
+            email: social.email.as_deref(),
+            username: social.username.as_deref(),
+            avatar_url: social.avatar.as_deref(),
+            last_used_at: Some(now()),
         })
+        .await?;
+        Ok(())
     }
 
     /// Each sign-in refreshes what the provider reports.
-    async fn touch_social(&self, social: &SocialUser) -> Result<(), sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query(
-                "UPDATE social_accounts \
-             SET email = $1, username = $2, avatar_url = $3, last_used_at = $4 \
-             WHERE provider = $5 AND provider_id = $6",
-            )
-            .bind(social.email.as_deref())
-            .bind(social.username.as_deref())
-            .bind(social.avatar.as_deref())
-            .bind(now())
-            .bind(social.provider)
-            .bind(&social.id)
-            .execute(p)
-            .await?;
-            Ok(())
-        })
+    async fn touch_social(&self, social: &SocialUser) -> laravel::Result<()> {
+        update!(
+            SocialAccountRow::query().filter(
+                SocialAccountRow::provider.eq(social.provider) & SocialAccountRow::provider_id.eq(&social.id)
+            ) {
+                email: social.email.as_deref(),
+                username: social.username.as_deref(),
+                avatar_url: social.avatar.as_deref(),
+                last_used_at: Some(now()),
+            }
+        )
+        .await?;
+        Ok(())
     }
 
     /// The providers linked to a user.
-    pub async fn social_providers(&self, user_id: i64) -> Result<Vec<String>, sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query_scalar("SELECT provider FROM social_accounts WHERE user_id = $1 ORDER BY provider")
-                .bind(user_id)
-                .fetch_all(p)
-                .await
-        })
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn social_providers(&self, user_id: i64) -> laravel::Result<Vec<String>> {
+        SocialAccountRow::query()
+            .filter(SocialAccountRow::user_id.eq(user_id))
+            .order_by(SocialAccountRow::provider)
+            .pluck(SocialAccountRow::provider)
+            .await
     }
 
     /// Unlink `provider`, unless it's the user's last way in. `passkeys` is how many
     /// passkeys they have.
     pub async fn unlink_social(&self, user: &User, provider: &str, passkeys: usize) -> Result<(), UnlinkError> {
-        store::run!(&self.pool, |p| {
-            let linked = self.social_providers(user.id).await?;
-            if !linked.iter().any(|p| p == provider) {
-                return Err(UnlinkError::NotLinked);
-            }
-            if user.password_hash.is_none() && passkeys == 0 && linked.len() == 1 {
-                return Err(UnlinkError::LastSignIn);
-            }
-            sqlx::query("DELETE FROM social_accounts WHERE user_id = $1 AND provider = $2")
-                .bind(user.id)
-                .bind(provider)
-                .execute(p)
-                .await?;
-            Ok(())
-        })
+        let linked = self.social_providers(user.id).await?;
+        if !linked.iter().any(|p| p == provider) {
+            return Err(UnlinkError::NotLinked);
+        }
+        if user.password_hash.is_none() && passkeys == 0 && linked.len() == 1 {
+            return Err(UnlinkError::LastSignIn);
+        }
+        SocialAccountRow::query()
+            .filter(SocialAccountRow::user_id.eq(user.id) & SocialAccountRow::provider.eq(provider))
+            .delete()
+            .await?;
+        Ok(())
     }
 
     /// The account for `social`, linking or creating it as the module docs say.
@@ -549,20 +551,11 @@ impl UserStore {
 
     /// A passwordless account with an already verified address, under the same rule as
     /// sign-up: only while open or before the first account.
-    async fn create_social_if(&self, name: &str, email: &str, open: bool) -> Result<Option<User>, sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query_as(
-                "INSERT INTO users (uuid, name, email, email_verified_at) SELECT $1, $2, $3, $4 \
-             WHERE $5 OR NOT EXISTS (SELECT 1 FROM users) \
-             RETURNING id, uuid, name, email, password_hash, remember_token, email_verified_at, password_changed_at",
-            )
-            .bind(Uuid::<User>::new())
-            .bind(name)
-            .bind(email)
-            .bind(now())
-            .bind(open)
-            .fetch_optional(p)
-            .await
+    async fn create_social_if(&self, name: &str, email: &str, open: bool) -> laravel::Result<Option<User>> {
+        let postgres = self.pool.is_postgres();
+        crate::users::first_account_rule(postgres, open, async move || {
+            create!(UserRow { uuid: UserUuid::new(), name: Some(name), email, email_verified_at: Some(now()) }).await
         })
+        .await
     }
 }

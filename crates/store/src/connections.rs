@@ -6,7 +6,11 @@ use domain::{
     types::{AgentVersion, IpAddress},
 };
 
-use crate::{SqliteStore, db, one_row};
+use crate::{
+    SqliteStore,
+    models::{self, mesh::AgentConnection},
+    one_row,
+};
 
 impl AgentConnectionStore for SqliteStore {
     async fn open_connection(
@@ -16,21 +20,17 @@ impl AgentConnectionStore for SqliteStore {
         remote_addr: Option<IpAddress>,
         now: Timestamp,
     ) -> StoreResult<AgentConnectionId> {
-        run!(&self.pool, |p| {
-            sqlx::query_scalar(
-                "INSERT INTO agent_connections (machine_id, agent_version, remote_addr, connected_at) \
-             VALUES ($1, $2, $3, $4) \
-             RETURNING id",
-            )
-            .bind(machine)
-            .bind(agent_version)
-            .bind(remote_addr)
-            .bind(now)
-            .fetch_one(p)
-            .await
-            .map(AgentConnectionId)
-            .map_err(db)
+        self.in_app(async move {
+            let connection = AgentConnection::create()
+                .machine_id(machine.0)
+                .agent_version(agent_version.map(|v| v.to_string()))
+                .remote_addr(remote_addr.map(|a| a.to_string()))
+                .connected_at(now)
+                .await
+                .map_err(models::db)?;
+            Ok(AgentConnectionId(connection.id))
         })
+        .await
     }
 
     async fn close_connection(
@@ -39,49 +39,40 @@ impl AgentConnectionStore for SqliteStore {
         reason: DisconnectReason,
         now: Timestamp,
     ) -> StoreResult<()> {
-        run!(&self.pool, |p| {
-            let done = sqlx::query(
-                "UPDATE agent_connections \
-             SET disconnected_at = $1, disconnect_reason = $2 \
-             WHERE id = $3 AND disconnected_at IS NULL",
-            )
-            .bind(now)
-            .bind(reason)
-            .bind(connection)
-            .execute(p)
-            .await
-            .map_err(db)?;
-            one_row(done.rows_affected())
+        self.in_app(async move {
+            let done = AgentConnection::query()
+                .filter(AgentConnection::id.eq(connection.0) & AgentConnection::disconnected_at.is_null())
+                .update()
+                .disconnected_at(Some(now))
+                .disconnect_reason(Some(reason))
+                .await
+                .map_err(models::db)?;
+            one_row(done)
         })
+        .await
     }
 
     async fn is_connected(&self, machine: MachineId) -> StoreResult<bool> {
-        run!(&self.pool, |p| {
-            sqlx::query_scalar::<_, i64>(
-                "SELECT COUNT(*) \
-             FROM agent_connections \
-             WHERE machine_id = $1 AND disconnected_at IS NULL",
-            )
-            .bind(machine)
-            .fetch_one(p)
-            .await
-            .map(|n| n > 0)
-            .map_err(db)
+        self.in_app(async move {
+            AgentConnection::query()
+                .filter(AgentConnection::machine_id.eq(machine.0) & AgentConnection::disconnected_at.is_null())
+                .exists()
+                .await
+                .map_err(models::db)
         })
+        .await
     }
 
     async fn close_all_connections(&self, now: Timestamp) -> StoreResult<u64> {
-        run!(&self.pool, |p| {
-            let done = sqlx::query(
-                "UPDATE agent_connections \
-             SET disconnected_at = $1, disconnect_reason = 'server_restart' \
-             WHERE disconnected_at IS NULL",
-            )
-            .bind(now)
-            .execute(p)
-            .await
-            .map_err(db)?;
-            Ok(done.rows_affected())
+        self.in_app(async move {
+            AgentConnection::query()
+                .filter(AgentConnection::disconnected_at.is_null())
+                .update()
+                .disconnected_at(Some(now))
+                .disconnect_reason(Some(DisconnectReason::ServerRestart))
+                .await
+                .map_err(models::db)
         })
+        .await
     }
 }

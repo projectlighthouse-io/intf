@@ -10,7 +10,7 @@ use domain::{
     time::Timestamp,
 };
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn records_and_pages_newest_first() {
     let db = memory().await;
     let p = db.store.create_pool(new_pool(db.team, "home"), NOW).await.expect("pool");
@@ -49,17 +49,18 @@ async fn records_and_pages_newest_first() {
     assert!(db.store.activity(other, None, 10).await.expect("other").is_empty());
 }
 
-#[tokio::test]
+#[laravel::test(app = common::memory_app)]
 async fn the_table_rejects_inconsistent_actors() {
     let db = memory().await;
     // A user actor without a user: the CHECK refuses it even if code slips.
     let bad = store::run!(&db.pool, |p| {
         sqlx::query(
             "INSERT INTO activity_events (uuid, team_id, actor_kind, action, created_at) \
-             VALUES ($1, $2, 'user', 'pool.created', 0)",
+             VALUES ($1, $2, 'user', 'pool.created', $3)",
         )
-        .bind(uuid::Uuid::now_v7())
+        .bind(domain::ids::StoredUuid::new())
         .bind(db.team)
+        .bind(domain::time::Stamp(NOW))
         .execute(p)
         .await
         .map(drop)

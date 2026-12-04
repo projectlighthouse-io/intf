@@ -14,11 +14,24 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use store::{Pool, run};
 use uuid::Uuid;
 
+/// The last migration the toolkit's tables match: the next one (`20261203000001`) stores uuids
+/// as text and `created_at` as Laravel timestamps, which the toolkit can't read or write.
+const TOOLKIT_SCHEMA: i64 = 20261130000030;
+
 async fn sqlite_pool() -> sqlx::SqlitePool {
+    let pool = sqlite_pool_at(None).await;
+    sqlx::migrate!("../../migrations").run(&pool).await.unwrap();
+    pool
+}
+
+/// SQLite in memory, migrated up to `version` (or not at all).
+async fn sqlite_pool_at(version: Option<i64>) -> sqlx::SqlitePool {
     let opts = SqliteConnectOptions::from_str("sqlite::memory:").unwrap().foreign_keys(true);
     // One connection: each in-memory connection is its own database.
     let pool = SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.unwrap();
-    sqlx::migrate!("../../migrations").run(&pool).await.unwrap();
+    if let Some(version) = version {
+        sqlx::migrate!("../../migrations").run_to(version, &pool).await.unwrap();
+    }
     pool
 }
 
@@ -44,12 +57,22 @@ async fn databases() -> Vec<Pool> {
 async fn user(pool: &Pool, email: &str) -> i64 {
     run!(pool, |p| {
         sqlx::query_scalar("INSERT INTO users (uuid, email) VALUES ($1, $2) RETURNING id")
-            .bind(Uuid::now_v7())
+            .bind(domain::ids::UserUuid::new())
             .bind(email)
             .fetch_one(p)
             .await
     })
     .unwrap()
+}
+
+/// A user as the toolkit stored one (a 16-byte BLOB uuid), before `20261203000001`.
+async fn toolkit_user(pool: &sqlx::SqlitePool, email: &str) -> i64 {
+    sqlx::query_scalar("INSERT INTO users (uuid, email) VALUES ($1, $2) RETURNING id")
+        .bind(Uuid::now_v7())
+        .bind(email)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 /// What the toolkit's `add_member` did; intf has no such action yet.
@@ -377,14 +400,16 @@ mod toolkit {
 #[tokio::test]
 async fn reads_what_the_toolkit_wrote() {
     use ::teams::Store;
-    let sqlite = sqlite_pool().await;
+    // The toolkit writes on the schema it knew; then the upgrade runs; then we read.
+    let sqlite = sqlite_pool_at(Some(TOOLKIT_SCHEMA)).await;
     let pool = Pool::Sqlite(sqlite.clone());
-    let (ada, bob) = (user(&pool, "ada@x.com").await, user(&pool, "bob@x.com").await);
+    let (ada, bob) = (toolkit_user(&sqlite, "ada@x.com").await, toolkit_user(&sqlite, "bob@x.com").await);
     let t = toolkit::on(&sqlite);
     let lab = t.create_team(ada, None, "Lab").await.unwrap();
     let ops = t.create_team(bob, None, "Ops").await.unwrap();
     t.add_member(&lab, bob, toolkit::TeamRole::Member).await.unwrap();
     t.store().set_current_team_id(bob, Some(lab.id)).await.unwrap();
+    sqlx::migrate!("../../migrations").run(&sqlite).await.unwrap();
 
     let ours = teams::team_by_uuid(&pool, lab.uuid.as_uuid()).await.unwrap().unwrap();
     assert_eq!((ours.id, ours.name.as_str()), (lab.id, "Lab"));
@@ -404,7 +429,7 @@ async fn reads_what_the_toolkit_wrote() {
 }
 
 #[tokio::test]
-async fn the_toolkit_reads_what_we_wrote() {
+async fn the_toolkit_reads_what_we_wrote_after_a_rollback() {
     use ::teams::Store;
     let sqlite = sqlite_pool().await;
     let pool = Pool::Sqlite(sqlite.clone());
@@ -415,6 +440,9 @@ async fn the_toolkit_reads_what_we_wrote() {
     let s = MemorySession::default();
     teams::switch(&pool, &s, bob, lab.uuid).await.unwrap().unwrap();
 
+    // The toolkit can't read text uuids: the upgrade is one-way for the old code, unless the
+    // migration is undone, which puts the rows back as it stored them.
+    sqlx::migrate!("../../migrations").undo(&sqlite, TOOLKIT_SCHEMA).await.unwrap();
     let t = toolkit::on(&sqlite);
     let theirs = t.store().team_by_uuid(lab.uuid.into()).await.unwrap().unwrap();
     assert_eq!((theirs.id, theirs.name.as_str(), theirs.org_id), (lab.id, "Lab", None));

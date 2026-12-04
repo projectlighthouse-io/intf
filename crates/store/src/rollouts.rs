@@ -1,14 +1,23 @@
 use domain::{
     ids::{MachineId, PoolId, UserId},
     rollouts::{RolloutStatus, RolloutStep},
-    store::{RolloutStore, StoreResult},
+    store::{RolloutStore, StoreError, StoreResult},
     time::Timestamp,
 };
+use laravel::{
+    db::{self, col},
+    model::Model,
+};
 
-use crate::{BeginWrite, SqliteStore, db};
+use crate::{
+    SqliteStore,
+    models::{self, AgentRollout as Step},
+};
 
-/// Every column `RolloutStep` reads.
-const STEP: &str = "version, machine_id, status, position, started_at, finished_at, error";
+/// Steps matching `query`, as the domain has them.
+async fn steps(query: db::Builder<Step>) -> StoreResult<Vec<RolloutStep>> {
+    Ok(query.get().await.map_err(models::db)?.into_iter().map(RolloutStep::from).collect())
+}
 
 impl RolloutStore for SqliteStore {
     async fn start_rollout(
@@ -18,59 +27,56 @@ impl RolloutStore for SqliteStore {
         by: UserId,
         now: Timestamp,
     ) -> StoreResult<u64> {
-        run!(&self.pool, |p| {
-            let mut tx = p.begin_write().await?;
-            let mut added = 0;
-            for (position, machine) in machines.iter().enumerate() {
-                let done = sqlx::query(
-                    "INSERT INTO agent_rollouts (version, machine_id, position, created_by, created_at) \
-                 VALUES ($1, $2, $3, $4, $5) \
-                 ON CONFLICT (version, machine_id) DO NOTHING",
-                )
-                .bind(version)
-                .bind(machine)
-                .bind(i64::try_from(position).unwrap_or(i64::MAX))
-                .bind(by)
-                .bind(now)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-                added += done.rows_affected();
+        self.in_app(async move {
+            // SQLite's `INSERT OR IGNORE` would also skip a row that fails the table's version
+            // CHECK, where the conflict alone should be skipped: refuse it here, as the table would.
+            if !(1..=64).contains(&version.chars().count()) {
+                return Err(StoreError::Db("CHECK failed: agent_rollouts.version is 1 to 64 characters".into()));
             }
-            tx.commit().await.map_err(db)?;
-            Ok(added)
+            if machines.is_empty() {
+                return Ok(0);
+            }
+            // One insert for every machine: all of them start, or none.
+            let rows: Vec<db::Values> = machines
+                .iter()
+                .enumerate()
+                .map(|(position, machine)| {
+                    db::values! {
+                        version: version,
+                        machine_id: *machine,
+                        position: i64::try_from(position).unwrap_or(i64::MAX),
+                        created_by: by,
+                        created_at: now.to_laravel(),
+                    }
+                })
+                .collect();
+            db::table(Step::META.table).insert_or_ignore(rows).await.map_err(models::db)
         })
+        .await
     }
 
     async fn active_rollout_steps(&self) -> StoreResult<Vec<RolloutStep>> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "SELECT {STEP} \
-             FROM agent_rollouts \
-             WHERE version IN (SELECT version FROM agent_rollouts WHERE status IN ('pending', 'updating')) \
-             ORDER BY version, position"
-            )))
-            .fetch_all(p)
-            .await
-            .map_err(db)
+        self.in_app(async move {
+            let active = Step::query()
+                .filter(Step::status.is_in([RolloutStatus::Pending, RolloutStatus::Updating]))
+                .select_column(Step::version);
+            steps(Step::query().filter(Step::version.is_in(active)).order_by(Step::version).order_by(Step::position))
+                .await
         })
+        .await
     }
 
     async fn rollout_steps(&self, pool: PoolId, version: &str) -> StoreResult<Vec<RolloutStep>> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(
-                "SELECT r.version, r.machine_id, r.status, r.position, r.started_at, r.finished_at, r.error \
-             FROM agent_rollouts r \
-             JOIN machines m ON m.id = r.machine_id \
-             WHERE m.pool_id = $1 AND r.version = $2 \
-             ORDER BY r.position",
+        self.in_app(async move {
+            let machines = db::table("machines").select(["id"]).filter(col("pool_id").eq(pool));
+            steps(
+                Step::query()
+                    .filter(Step::machine_id.is_in(machines) & Step::version.eq(version))
+                    .order_by(Step::position),
             )
-            .bind(pool)
-            .bind(version)
-            .fetch_all(p)
             .await
-            .map_err(db)
         })
+        .await
     }
 
     async fn move_rollout_step(
@@ -82,43 +88,35 @@ impl RolloutStore for SqliteStore {
         error: Option<&str>,
         now: Timestamp,
     ) -> StoreResult<bool> {
-        let finished = matches!(to, RolloutStatus::Done | RolloutStatus::RolledBack | RolloutStatus::Failed);
-        run!(&self.pool, |p| {
-            let done = sqlx::query(
-                "UPDATE agent_rollouts \
-             SET status = $1, error = $2, \
-                 started_at = CASE WHEN $1 = 'updating' THEN $3 ELSE started_at END, \
-                 finished_at = CASE WHEN $4 THEN $3 ELSE finished_at END \
-             WHERE version = $5 AND machine_id = $6 AND status = $7",
-            )
-            .bind(to)
-            .bind(error)
-            .bind(now)
-            .bind(finished)
-            .bind(version)
-            .bind(machine)
-            .bind(from)
-            .execute(p)
-            .await
-            .map_err(db)?;
-            Ok(done.rows_affected() == 1)
+        self.in_app(async move {
+            let finished = matches!(to, RolloutStatus::Done | RolloutStatus::RolledBack | RolloutStatus::Failed);
+            let mut update = Step::query()
+                .filter(Step::version.eq(version) & Step::machine_id.eq(machine) & Step::status.eq(from))
+                .update()
+                .status(to)
+                .error(error.map(str::to_owned));
+            if to == RolloutStatus::Updating {
+                update = update.started_at(now);
+            }
+            if finished {
+                update = update.finished_at(now);
+            }
+            Ok(update.await.map_err(models::db)? == 1)
         })
+        .await
     }
 
     async fn stop_rollout(&self, version: &str, error: &str, now: Timestamp) -> StoreResult<u64> {
-        run!(&self.pool, |p| {
-            let done = sqlx::query(
-                "UPDATE agent_rollouts \
-             SET status = 'failed', error = $1, finished_at = $2 \
-             WHERE version = $3 AND status = 'pending'",
-            )
-            .bind(error)
-            .bind(now)
-            .bind(version)
-            .execute(p)
-            .await
-            .map_err(db)?;
-            Ok(done.rows_affected())
+        self.in_app(async move {
+            Step::query()
+                .filter(Step::version.eq(version) & Step::status.eq(RolloutStatus::Pending))
+                .update()
+                .status(RolloutStatus::Failed)
+                .error(error)
+                .finished_at(now)
+                .await
+                .map_err(models::db)
         })
+        .await
     }
 }

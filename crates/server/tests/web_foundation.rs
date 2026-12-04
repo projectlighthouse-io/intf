@@ -166,7 +166,7 @@ async fn toolkit_session(t: &TestApp, email: &str) -> uuid::Uuid {
             .bind(&data)
             .bind(expires)
             .bind(user)
-            .bind(public)
+            .bind(domain::ids::StoredUuid(public))
             .execute(p)
             .await
             .map(drop)

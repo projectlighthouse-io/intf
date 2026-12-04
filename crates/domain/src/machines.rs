@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// What kind of computer it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type, laravel::Enum, Serialize, Deserialize, ts_rs::TS)]
 #[sqlx(type_name = "TEXT", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "models.ts")]
@@ -23,7 +23,7 @@ pub enum MachineKind {
 }
 
 /// Where a machine is in its life.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type, laravel::Enum, Serialize, Deserialize, ts_rs::TS)]
 #[sqlx(type_name = "TEXT", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "models.ts")]
@@ -41,7 +41,7 @@ pub enum MachineStatus {
 }
 
 /// CPU architecture the agent reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type, laravel::Enum, Serialize, Deserialize)]
 #[sqlx(type_name = "TEXT", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum Arch {
@@ -83,6 +83,7 @@ pub struct Machine {
     /// Who added it, when a person did.
     pub created_by: Option<UserId>,
     /// Created.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub created_at: Timestamp,
     /// In maintenance since; `None` when not in maintenance.
     pub maintenance_since: Option<Timestamp>,
@@ -135,6 +136,7 @@ pub struct MachinePresence {
     /// The last heartbeat before it last went offline.
     pub offline_since: Option<Timestamp>,
     /// Row written.
+    #[sqlx(try_from = "crate::time::Stamp")]
     pub updated_at: Timestamp,
 }
 

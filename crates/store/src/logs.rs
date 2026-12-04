@@ -4,23 +4,29 @@ use domain::{
     store::{LogStore, StoreResult},
     time::Timestamp,
 };
+use laravel::{
+    db::{self, col},
+    model::{Model, row},
+};
 
-use crate::{BeginWrite, Pool, SqliteStore, db, one_row, unique};
-
-/// Every column `LogSource` reads.
-const SOURCE: &str = "id, uuid, machine_id, kind, target, enabled, dropped_lines, error, created_at";
+use crate::{
+    Pool, SqliteStore,
+    models::{self, logs as l, machines as m},
+    one_row,
+};
 
 impl LogStore for SqliteStore {
     async fn log_sources(&self, machine: MachineId) -> StoreResult<Vec<LogSource>> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "SELECT {SOURCE} FROM log_sources WHERE machine_id = $1 ORDER BY id"
-            )))
-            .bind(machine)
-            .fetch_all(p)
-            .await
-            .map_err(db)
+        self.in_app(async move {
+            let sources = l::LogSource::query()
+                .filter(l::LogSource::machine_id.eq(machine.0))
+                .order_by(l::LogSource::id)
+                .get()
+                .await
+                .map_err(models::db)?;
+            Ok(sources.into_iter().map(Into::into).collect())
         })
+        .await
     }
 
     async fn create_log_source(
@@ -30,39 +36,33 @@ impl LogStore for SqliteStore {
         target: &str,
         now: Timestamp,
     ) -> StoreResult<LogSource> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "INSERT INTO log_sources (uuid, machine_id, kind, target, created_at) \
-             VALUES ($1, $2, $3, $4, $5) \
-             RETURNING {SOURCE}"
-            )))
-            .bind(LogSourceUuid::new())
-            .bind(machine)
-            .bind(kind)
-            .bind(target)
-            .bind(now)
-            .fetch_one(p)
-            .await
-            .map_err(|e| unique(e, &[("log_sources", "target")]))
+        self.in_app(async move {
+            let source = l::LogSource::create()
+                .uuid(LogSourceUuid::new())
+                .machine_id(machine.0)
+                .kind(kind)
+                .target(target)
+                .created_at(now.to_laravel())
+                .await
+                .map_err(|e| m::unique(e, &[("log_sources", "target")]))?;
+            Ok(source.into())
         })
+        .await
     }
 
     async fn delete_log_source(&self, source: LogSourceId) -> StoreResult<()> {
-        run!(&self.pool, |p| {
-            let mut tx = p.begin_write().await?;
-            sqlx::query("DELETE FROM log_lines WHERE log_source_id = $1")
-                .bind(source)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-            let done = sqlx::query("DELETE FROM log_sources WHERE id = $1")
-                .bind(source)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-            one_row(done.rows_affected())?;
-            tx.commit().await.map_err(db)
+        self.in_app(async move {
+            let postgres = self.pool.is_postgres();
+            let done = db::transaction(async move |_| {
+                models::write_lock(postgres).await?;
+                l::LogLine::query().filter(l::LogLine::log_source_id.eq(source.0)).delete().await?;
+                l::LogSource::query().filter(l::LogSource::id.eq(source.0)).delete().await
+            })
+            .await
+            .map_err(models::db)?;
+            one_row(done)
         })
+        .await
     }
 
     async fn append_logs(
@@ -72,89 +72,77 @@ impl LogStore for SqliteStore {
         dropped: i64,
         error: Option<&str>,
     ) -> StoreResult<()> {
-        run!(&self.pool, |p| {
-            let mut tx = p.begin_write().await?;
-            for l in lines {
-                sqlx::query("INSERT INTO log_lines (log_source_id, logged_at, level, message) VALUES ($1, $2, $3, $4)")
-                    .bind(source)
-                    .bind(l.logged_at)
-                    .bind(l.level)
-                    .bind(&l.message)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(db)?;
-            }
-            sqlx::query(
-                "UPDATE log_sources \
-             SET dropped_lines = dropped_lines + $1, error = $2 \
-             WHERE id = $3",
-            )
-            .bind(dropped.max(0))
-            .bind(error)
-            .bind(source)
-            .execute(&mut *tx)
+        self.in_app(async move {
+            let postgres = self.pool.is_postgres();
+            let rows: Vec<_> = lines
+                .iter()
+                .map(|line| {
+                    row!(l::LogLine {
+                        log_source_id: source.0,
+                        logged_at: line.logged_at,
+                        level: line.level,
+                        message: line.message.clone(),
+                    })
+                })
+                .collect();
+            let error = error.map(ToOwned::to_owned);
+            db::transaction(async move |_| {
+                models::write_lock(postgres).await?;
+                // One statement for the whole batch.
+                l::LogLine::insert(rows).await?;
+                l::LogSource::query()
+                    .filter(l::LogSource::id.eq(source.0))
+                    .update_values(db::values! { dropped_lines: col("dropped_lines") + dropped.max(0), error: error })
+                    .await?;
+                Ok(())
+            })
             .await
-            .map_err(db)?;
-            tx.commit().await.map_err(db)
+            .map_err(models::db)
         })
+        .await
     }
 
     async fn logs(&self, machine: MachineId, q: &LogQuery) -> StoreResult<Vec<LogLine>> {
-        // Level names are the enum's own, so they're safe to write into the query.
-        let levels = q
-            .min_level
-            .map(|min| {
-                let names: Vec<String> = min.and_above().into_iter().map(|l| format!("'{}'", l.as_str())).collect();
-                format!(" AND l.level IN ({})", names.join(", "))
-            })
-            .unwrap_or_default();
-        let search = match (&q.search, &self.pool) {
-            (None, _) => None,
-            (Some(s), Pool::Sqlite(_)) => fts5_query(s)
-                .map(|m| (" AND l.id IN (SELECT rowid FROM log_lines_fts WHERE log_lines_fts MATCH $5)", m)),
-            (Some(s), Pool::Postgres(_)) => Some(s.trim())
-                .filter(|s| !s.is_empty())
-                .map(|s| (" AND l.message_tsv @@ PLAINTO_TSQUERY('simple', $5)", s.to_owned())),
-        };
-        let (clause, term) = search.map_or(("", None), |(c, t)| (c, Some(t)));
-        let limit_at = if term.is_some() { 6 } else { 5 };
-        let sql = format!(
-            "SELECT l.id, l.log_source_id, l.logged_at, l.level, l.message \
-             FROM log_lines l \
-             JOIN log_sources s ON s.id = l.log_source_id \
-             WHERE s.machine_id = $1 \
-               AND (CAST($2 AS BIGINT) IS NULL OR l.log_source_id = $2) \
-               AND (CAST($3 AS BIGINT) IS NULL OR l.logged_at >= $3) \
-               AND (CAST($4 AS BIGINT) IS NULL OR l.id > $4){levels}{clause} \
-             ORDER BY l.id DESC \
-             LIMIT ${limit_at}"
-        );
-        run!(&self.pool, |p| {
-            let mut query =
-                sqlx::query_as(sqlx::AssertSqlSafe(&*sql)).bind(machine).bind(q.source).bind(q.since).bind(q.after);
-            if let Some(t) = &term {
-                query = query.bind(t);
-            }
-            query.bind(q.limit.clamp(1, 1000)).fetch_all(p).await.map_err(db)
+        self.in_app(async move {
+            let search = match (&q.search, &self.pool) {
+                (None, _) => None,
+                (Some(s), Pool::Sqlite(_)) => fts5_query(s).map(|term| {
+                    db::raw!("log_lines.id IN (SELECT rowid FROM log_lines_fts WHERE log_lines_fts MATCH {term})")
+                }),
+                (Some(s), Pool::Postgres(_)) => Some(s.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(|term| db::raw!("log_lines.message_tsv @@ PLAINTO_TSQUERY('simple', {term})")),
+            };
+            let lines = l::LogLine::query()
+                .join(l::LogSource::META.table, l::LogSource::id.eq(l::LogLine::log_source_id))
+                .filter(l::LogSource::machine_id.eq(machine.0))
+                .filter(q.source.map(|s| l::LogLine::log_source_id.eq(s.0)))
+                .filter(q.since.map(|t| l::LogLine::logged_at.ge(t)))
+                .filter(q.after.map(|a| l::LogLine::id.gt(a.0)))
+                .filter(q.min_level.map(|min| l::LogLine::level.is_in(min.and_above())))
+                .filter(search)
+                .order_by(l::LogLine::id.desc())
+                .limit(u64::try_from(q.limit.clamp(1, 1000)).unwrap_or(1))
+                .get()
+                .await
+                .map_err(models::db)?;
+            Ok(lines.into_iter().map(Into::into).collect())
         })
+        .await
     }
 
     async fn prune_logs(&self, pool: PoolId, before: Timestamp) -> StoreResult<u64> {
-        run!(&self.pool, |p| {
-            let done = sqlx::query(
-                "DELETE FROM log_lines \
-             WHERE logged_at < $1 AND log_source_id IN (\
-                 SELECT s.id \
-                 FROM log_sources s \
-                 JOIN machines m ON m.id = s.machine_id \
-                 WHERE m.pool_id = $2)",
-            )
-            .bind(before)
-            .bind(pool)
-            .execute(p)
-            .await
-            .map_err(db)?;
-            Ok(done.rows_affected())
+        self.in_app(async move {
+            let sources = l::LogSource::query()
+                .join(m::Machine::META.table, m::Machine::id.eq(l::LogSource::machine_id))
+                .filter(m::Machine::pool_id.eq(pool))
+                .select_column(l::LogSource::id);
+            l::LogLine::query()
+                .filter(l::LogLine::logged_at.lt(before) & l::LogLine::log_source_id.is_in(sources))
+                .delete()
+                .await
+                .map_err(models::db)
         })
+        .await
     }
 }

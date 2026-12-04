@@ -34,7 +34,7 @@ async fn back_up_restore_and_keep_n() {
     database::migrate(&pool).await.expect("migrate");
     store::run!(&pool, |p| {
         sqlx::query("INSERT INTO teams (uuid, name) VALUES ($1, 'Sam''s lab')")
-            .bind(uuid::Uuid::now_v7())
+            .bind(domain::ids::TeamUuid::new())
             .execute(p)
             .await
             .map(drop)

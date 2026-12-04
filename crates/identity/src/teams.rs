@@ -8,6 +8,7 @@
 //!
 //! Internal ids (`i64`) are for queries only; what serializes carries uuids.
 
+use domain::ids::StoredUuid;
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -109,11 +110,11 @@ pub struct TeamItem {
     pub current: bool,
 }
 
-type TeamRow = (i64, Uuid, String);
-type MemberRow = (i64, Uuid, String, String);
+type TeamRow = (i64, StoredUuid, String);
+type MemberRow = (i64, StoredUuid, String, String);
 
 fn from_row((id, uuid, name, key): MemberRow) -> Option<Membership> {
-    Some(Membership { team: Team { id, uuid, name }, role: Role::from_key(&key)? })
+    Some(Membership { team: Team { id, uuid: uuid.0, name }, role: Role::from_key(&key)? })
 }
 
 /// A new team owned by `owner`, standing alone (names may repeat).
@@ -125,7 +126,7 @@ pub async fn create_team(pool: &store::Pool, owner: i64, name: &str) -> Result<T
     let id: i64 = store::run!(pool, |p| {
         let mut tx = p.begin().await?;
         let id: i64 = sqlx::query_scalar("INSERT INTO teams (uuid, name) VALUES ($1, $2) RETURNING id")
-            .bind(uuid)
+            .bind(StoredUuid(uuid))
             .bind(name)
             .fetch_one(&mut *tx)
             .await?;
@@ -147,9 +148,12 @@ pub async fn create_team(pool: &store::Pool, owner: i64, name: &str) -> Result<T
 /// The database.
 pub async fn team_by_uuid(pool: &store::Pool, uuid: Uuid) -> Result<Option<Team>, Error> {
     let row: Option<TeamRow> = store::run!(pool, |p| {
-        sqlx::query_as("SELECT id, uuid, name FROM teams WHERE uuid = $1").bind(uuid).fetch_optional(p).await
+        sqlx::query_as("SELECT id, uuid, name FROM teams WHERE uuid = $1")
+            .bind(StoredUuid(uuid))
+            .fetch_optional(p)
+            .await
     })?;
-    Ok(row.map(|(id, uuid, name)| Team { id, uuid, name }))
+    Ok(row.map(|(id, uuid, name)| Team { id, uuid: uuid.0, name }))
 }
 
 /// `user`'s role in `team`; `None` if not a member.
@@ -196,7 +200,7 @@ pub async fn membership_by_uuid(pool: &store::Pool, team: Uuid, user: i64) -> Re
             "SELECT t.id, t.uuid, t.name, m.role FROM teams t JOIN team_members m ON m.team_id = t.id \
              WHERE t.uuid = $1 AND m.user_id = $2",
         )
-        .bind(team)
+        .bind(StoredUuid(team))
         .bind(user)
         .fetch_optional(p)
         .await

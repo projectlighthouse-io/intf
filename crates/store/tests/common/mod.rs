@@ -1,23 +1,45 @@
-//! A migrated database with one user and one team, for store tests.
+//! A migrated database with one user and one team, for store tests, inside a Laravel
+//! application whose default connection is that database (so models work in the tests).
+//!
+//! A test names its application with `#[laravel::test(app = common::memory_app)]` (or
+//! `file_app`, for the concurrency tests) and opens the database in its body with
+//! [`memory`] (or [`file`]). The body runs inside the application; tasks it starts must
+//! use `laravel::task::spawn` to stay inside it.
 #![allow(dead_code)] // each test file uses a different part
 
-use std::{str::FromStr, time::Duration};
+use std::{
+    future::Future,
+    path::PathBuf,
+    str::FromStr,
+    sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use domain::{
-    ids::{TeamId, UserId},
+    ids::{TeamId, TeamUuid, UserId, UserUuid},
     machines::{MachineKind, NewMachine},
     pools::{NewPool, PoolNetwork, PoolSettings},
     time::Timestamp,
     types::{Slug, WgPublicKey},
 };
+use laravel::{
+    Application,
+    config::{Env, database::ConnectionConfig},
+};
 use sqlx::{
-    postgres::PgPoolOptions,
-    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
+    postgres::PgConnectOptions,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode},
 };
 use store::{Pool, SqlStore, run};
 
 /// A fixed "now" so tests don't depend on the clock.
 pub const NOW: Timestamp = Timestamp(1_800_000_000);
+
+/// The name of the test's connection: the application's default.
+const CONNECTION: &str = "test";
 
 pub struct Db {
     pub store: SqlStore,
@@ -25,7 +47,7 @@ pub struct Db {
     pub user: UserId,
     pub team: TeamId,
     /// Removed on drop.
-    file: Option<std::path::PathBuf>,
+    file: Option<PathBuf>,
 }
 
 impl Drop for Db {
@@ -38,62 +60,148 @@ impl Drop for Db {
     }
 }
 
+/// What the application's connection points at, for [`memory`] and [`file`] to open.
+#[derive(Clone)]
+enum Target {
+    /// SQLite in memory: one connection (each in-memory connection is its own database).
+    Memory,
+    /// A SQLite file with several connections.
+    File(PathBuf),
+    /// A Postgres database that doesn't exist yet: `admin` is the server's URL, `name` the
+    /// database to create.
+    Postgres { admin: String, name: String },
+}
+
 /// `TEST_DATABASE_URL=postgres://…` runs the suite on Postgres (a fresh database per test);
 /// otherwise SQLite.
-fn postgres_url() -> Option<String> {
+pub fn postgres_url() -> Option<String> {
     std::env::var("TEST_DATABASE_URL").ok().filter(|u| u.starts_with("postgres"))
 }
 
-/// In memory: one connection (each in-memory connection is its own database).
-pub async fn memory() -> Db {
+/// The application for a test that opens its database with [`memory`].
+pub fn memory_app() -> Application {
     if let Some(url) = postgres_url() {
-        return postgres(&url, 1).await;
+        return postgres_app(&url, 2);
     }
-    open(SqliteConnectOptions::from_str("sqlite::memory:").expect("url"), 1, None).await
+    let opts = SqliteConnectOptions::from_str("sqlite::memory:").expect("url").foreign_keys(true);
+    application(Target::Memory, ConnectionConfig::sqlite(opts), 1)
 }
 
-/// A fresh Postgres database named `intf_t_…` (`make test-pg` drops old ones first).
-async fn postgres(url: &str, max: u32) -> Db {
-    let admin = sqlx::PgPool::connect(url).await.expect("admin connect");
-    let name = format!("intf_t_{}", uuid::Uuid::now_v7().simple());
-    sqlx::query(sqlx::AssertSqlSafe(&*format!("CREATE DATABASE {name}")))
-        .execute(&admin)
-        .await
-        .expect("a fresh database");
-    admin.close().await;
-    let base = url.rsplit_once('/').map_or(url, |(b, _)| b);
-    let pool =
-        PgPoolOptions::new().max_connections(max.max(2)).connect(&format!("{base}/{name}")).await.expect("connect");
-    sqlx::migrate!("../../migrations-pg").run(&pool).await.expect("migrate");
-    seed(Pool::Postgres(pool), None).await
-}
-
-/// A temp file with several connections, for concurrency tests.
-pub async fn file(name: &str) -> Db {
+/// The application for a test that opens its database with [`file`]: several connections,
+/// for concurrency tests.
+pub fn file_app() -> Application {
     if let Some(url) = postgres_url() {
-        return postgres(&url, 8).await;
+        return postgres_app(&url, 8);
     }
-    let path = std::env::temp_dir().join(format!("intf-store-{name}-{}.db", std::process::id()));
+    let path = std::env::temp_dir().join(format!("intf-store-{}.db", uuid::Uuid::now_v7().simple()));
     let opts = SqliteConnectOptions::new()
         .filename(&path)
         .create_if_missing(true)
+        .foreign_keys(true)
         .journal_mode(SqliteJournalMode::Wal)
         .busy_timeout(Duration::from_secs(10));
-    open(opts, 8, Some(path)).await
+    application(Target::File(path), ConnectionConfig::sqlite(opts), 8)
 }
 
-async fn open(opts: SqliteConnectOptions, max: u32, file: Option<std::path::PathBuf>) -> Db {
-    let pool =
-        SqlitePoolOptions::new().max_connections(max).connect_with(opts.foreign_keys(true)).await.expect("connect");
-    sqlx::migrate!("../../migrations").run(&pool).await.expect("migrate");
-    seed(Pool::Sqlite(pool), file).await
+/// A fresh Postgres database named `intf_t_…` (`make test-pg` drops old ones first). Laravel
+/// connects lazily, so [`open`] creates it before the first query.
+fn postgres_app(url: &str, max: u32) -> Application {
+    let name = format!("intf_t_{}", uuid::Uuid::now_v7().simple());
+    let base = url.rsplit_once('/').map_or(url, |(b, _)| b);
+    // In UTC, as `server::database` connects: Laravel's timestamps assume it.
+    let opts = PgConnectOptions::from_str(&format!("{base}/{name}")).expect("url").options([("timezone", "UTC")]);
+    application(Target::Postgres { admin: url.to_owned(), name }, ConnectionConfig::postgres(opts), max)
+}
+
+/// Built like `server::framework` builds the app's: our connection as Laravel's default, with
+/// no idle timeout or lifetime (an in-memory database lives as long as its connection).
+fn application(target: Target, mut connection: ConnectionConfig, max: u32) -> Application {
+    connection.max_connections = max;
+    connection.idle_timeout = None;
+    connection.max_lifetime = None;
+    Application::configure()
+        .replace_env(Env::from_iter([("APP_ENV", "testing"), ("APP_NAME", "intf store tests")]))
+        .with_config(move |config, _| {
+            config.database.default = CONNECTION.to_owned();
+            config.database.add_connection(CONNECTION, connection);
+        })
+        .with_services(move |app| {
+            app.instance(target);
+        })
+        .create()
+}
+
+/// The test's database, in memory on SQLite. Needs [`memory_app`].
+pub async fn memory() -> Db {
+    open().await
+}
+
+/// The test's database in a temp file with several connections. Needs [`file_app`]; `_name`
+/// is only a label now (the file's name is unique per test).
+pub async fn file(_name: &str) -> Db {
+    open().await
+}
+
+/// Create (Postgres) and migrate the application's database, and seed it.
+async fn open() -> Db {
+    let (pool, file) = create().await;
+    migrate(&pool).await;
+    seed(pool, file).await
+}
+
+/// The test's database (needs [`memory_app`]), migrated only up to `version` and empty: for
+/// upgrade tests, which write rows the way older code did and then [`migrate`].
+pub async fn memory_at(version: i64) -> Pool {
+    let (pool, _) = create().await;
+    match &pool {
+        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").run_to(version, p).await.expect("migrate"),
+        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").run_to(version, p).await.expect("migrate"),
+    }
+    pool
+}
+
+/// Run every migration not run yet.
+pub async fn migrate(pool: &Pool) {
+    match pool {
+        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").run(p).await.expect("migrate"),
+        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").run(p).await.expect("migrate"),
+    }
+}
+
+/// Create (Postgres) the application's database and open the pool Laravel holds for it.
+async fn create() -> (Pool, Option<PathBuf>) {
+    let target = (*laravel::resolve::<Target>().await.expect("a test application from common::*_app")).clone();
+    let file = match &target {
+        Target::Postgres { admin, name } => {
+            let admin = sqlx::PgPool::connect(admin).await.expect("admin connect");
+            sqlx::query(sqlx::AssertSqlSafe(&*format!("CREATE DATABASE {name}")))
+                .execute(&admin)
+                .await
+                .expect("a fresh database");
+            admin.close().await;
+            None
+        }
+        Target::File(path) => Some(path.clone()),
+        Target::Memory => None,
+    };
+    (laravel_pool(&target).await, file)
+}
+
+/// The pool Laravel opened for the test's connection: the one the store and models share.
+async fn laravel_pool(target: &Target) -> Pool {
+    if matches!(target, Target::Postgres { .. }) {
+        let conn = laravel::db::connection_for::<sqlx::Postgres>(CONNECTION).expect("connection");
+        return Pool::Postgres(conn.native_pool().await.expect("pool"));
+    }
+    let conn = laravel::db::connection_for::<sqlx::Sqlite>(CONNECTION).expect("connection");
+    Pool::Sqlite(conn.native_pool().await.expect("pool"))
 }
 
 /// One user and one team.
-async fn seed(pool: Pool, file: Option<std::path::PathBuf>) -> Db {
+async fn seed(pool: Pool, file: Option<PathBuf>) -> Db {
     let user = run!(&pool, |p| {
         sqlx::query_scalar("INSERT INTO users (uuid, name, email) VALUES ($1, 'Sam', 'sam@example.com') RETURNING id")
-            .bind(uuid::Uuid::now_v7())
+            .bind(UserUuid::new())
             .fetch_one(p)
             .await
     })
@@ -107,7 +215,7 @@ async fn seed(pool: Pool, file: Option<std::path::PathBuf>) -> Db {
 pub async fn new_team(pool: &Pool) -> TeamId {
     run!(pool, |p| {
         sqlx::query_scalar("INSERT INTO teams (uuid, name) VALUES ($1, 'Lab') RETURNING id")
-            .bind(uuid::Uuid::now_v7())
+            .bind(TeamUuid::new())
             .fetch_one(p)
             .await
     })
@@ -156,4 +264,57 @@ pub fn new_machine(pool: domain::ids::PoolId, name: &str, n: u8) -> NewMachine {
         created_by: None,
         labels: vec![],
     }
+}
+
+/// SQL statements sent to the database, counted at the sqlx level (its `sqlx::query` log
+/// events), so raw sqlx queries and Laravel's (models, the query builder) count alike.
+/// Laravel's own `db::listen` only sees Laravel's queries, not native sqlx ones.
+static STATEMENTS: AtomicUsize = AtomicUsize::new(0);
+
+/// Every SQL statement `work` sends, as `(result, count)`.
+///
+/// The counter is process-wide (SQLite runs statements on its own worker thread), so only a
+/// test binary that counts one call at a time, with nothing else running, gets exact numbers:
+/// `tests/query_counts.rs`.
+pub async fn count<T>(work: impl Future<Output = T>) -> (T, usize) {
+    install_counter();
+    let before = STATEMENTS.load(Ordering::SeqCst);
+    let out = work.await;
+    (out, STATEMENTS.load(Ordering::SeqCst) - before)
+}
+
+fn install_counter() {
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    INSTALLED.get_or_init(|| {
+        use tracing_subscriber::layer::SubscriberExt;
+        let subscriber = tracing_subscriber::registry().with(Statements);
+        tracing::subscriber::set_global_default(subscriber).expect("no other tracing subscriber in store tests");
+    });
+}
+
+/// Counts `sqlx::query` events: one per statement.
+struct Statements;
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Statements {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if event.metadata().target() == "sqlx::query" && !is_type_lookup(event) {
+            STATEMENTS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Whether `event` is sqlx resolving a Postgres type it doesn't know (`CITEXT`, `tsvector`):
+/// once per connection and type, so not part of what a method sends per call.
+fn is_type_lookup(event: &tracing::Event<'_>) -> bool {
+    struct Sql(bool);
+    impl tracing::field::Visit for Sql {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "db.statement" || field.name() == "summary" {
+                self.0 |= format!("{value:?}").contains("pg_type.oid");
+            }
+        }
+    }
+    let mut sql = Sql(false);
+    event.record(&mut sql);
+    sql.0
 }

@@ -184,11 +184,11 @@ async fn switching_to_a_team_you_cant_open_changes_nothing() {
     let t = sam_and_eve().await;
     let sams = {
         // Sam's uuid, read as Sam would see it: from the rows.
-        let uuid: Vec<u8> = store::run!(&t.app.pool, |p| {
+        let uuid: Option<domain::ids::StoredUuid> = store::run!(&t.app.pool, |p| {
             sqlx::query_scalar("SELECT uuid FROM teams WHERE name = 'Sam''s lab'").fetch_one(p).await
         })
-        .unwrap_or_default();
-        uuid::Uuid::from_slice(&uuid).map(|u| u.to_string()).unwrap_or_default()
+        .ok();
+        uuid.map(|u| u.to_string()).unwrap_or_default()
     };
     t.post("/teams", json!({ "name": "Eve's lab" })).await;
     if !sams.is_empty() {

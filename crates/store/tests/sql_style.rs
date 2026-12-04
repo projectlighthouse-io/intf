@@ -274,3 +274,44 @@ fn the_checker_catches_and_spares() {
     assert_eq!(placeholder("SELECT x FROM t WHERE id = ?"), Some(27));
     assert_eq!(placeholder("SELECT '?' FROM t WHERE id = $1"), None);
 }
+
+/// Files still allowed raw `sqlx::query*` calls, and how many: everything else runs on Laravel
+/// models. Each entry's reason is in `crates/store/RAW_SQL.md`. Lower a count when a query moves
+/// to a model; never raise one without a RAW_SQL.md entry.
+const RAW_SQL: &[(&str, usize)] = &[
+    // Not table groups of a wave: identity's tables, Laravel's sessions, and tooling.
+    ("crates/identity/src/passkeys.rs", 7),
+    ("crates/identity/src/teams.rs", 10),
+    ("crates/identity/src/two_factor.rs", 16),
+    ("crates/server/src/backup.rs", 2),
+    ("crates/server/src/commands/mod.rs", 1),
+    ("crates/server/src/database.rs", 3),
+    ("crates/server/src/legacy_sign_in.rs", 2),
+    ("crates/server/src/reencrypt.rs", 4),
+    ("crates/server/src/session_store.rs", 10),
+    ("crates/server/src/sessions.rs", 3),
+    ("crates/store/src/teams.rs", 4),
+];
+
+#[test]
+fn raw_sql_only_where_allowed() {
+    let root = root();
+    let mut rs = Vec::new();
+    for krate in ["identity", "server", "store"] {
+        files(&root.join("crates").join(krate).join("src"), "rs", &mut rs);
+    }
+    let mut problems = Vec::new();
+    for path in rs {
+        let rel = path.strip_prefix(&root).expect("under root").to_string_lossy().replace('\\', "/");
+        let used = std::fs::read_to_string(&path).expect("read").matches("sqlx::query").count();
+        let allowed = RAW_SQL.iter().find(|(f, _)| *f == rel).map_or(0, |(_, n)| *n);
+        if used > allowed {
+            problems.push(format!("{rel}: {used} raw sqlx::query calls, {allowed} allowed"));
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "raw SQL outside the allowlist (see crates/store/RAW_SQL.md):\n{}",
+        problems.join("\n")
+    );
+}

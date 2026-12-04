@@ -11,20 +11,16 @@
 //!
 //! [`Passkeys`] doesn't log anyone in, check sudo mode or rate limit: the app does. The
 //! session must be stored server side: a client-side session would let a browser replay
-//! an old challenge.
+//! an old challenge. Calls that touch the table need a Laravel context (see the crate docs).
 
 use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use domain::{
-    ids::StoredUuid,
-    time::{Stamp, Timestamp},
-};
+use domain::time::Timestamp;
+use laravel::db::{self, Json};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use sqlx::types::Json;
-use store::{Pool, run};
 use uuid::Uuid;
 use webauthn_rs::prelude::{
     AuthenticationResult, DiscoverableAuthentication, PasskeyAuthentication, PasskeyRegistration, Webauthn,
@@ -38,7 +34,7 @@ pub use webauthn_rs::prelude::{
     RequestChallengeResponse, Url, WebauthnError,
 };
 
-use crate::SessionData;
+use crate::{SessionData, models::PasskeyRow};
 
 /// Session key of a registration: `(user_id, user_handle, PasskeyRegistration)`.
 pub const REGISTER: &str = "_passkeys_register";
@@ -77,9 +73,15 @@ pub enum PasskeyError {
     /// The ceremony state couldn't be written to the session.
     #[error("passkey ceremony state: {0}")]
     State(#[from] serde_json::Error),
-    /// The database.
-    #[error("database: {0}")]
-    Database(#[from] sqlx::Error),
+    /// The database. (`laravel::Error` isn't a `std::error::Error`, so it isn't the source.)
+    #[error("database: {0:#}")]
+    Database(laravel::Error),
+}
+
+impl From<laravel::Error> for PasskeyError {
+    fn from(e: laravel::Error) -> Self {
+        Self::Database(e)
+    }
 }
 
 /// A user's passkey, as the account page lists it: no internal ids.
@@ -104,10 +106,6 @@ pub struct Used {
     pub passkey: Passkey,
 }
 
-/// A row of `passkeys`.
-/// Uuids and `created_at` as stored (text or `UUID`; a Laravel timestamp).
-type Row = (i64, StoredUuid, i64, String, Vec<u8>, StoredUuid, Json<Credential>, Option<i64>, Stamp);
-
 struct Stored {
     id: i64,
     user_id: i64,
@@ -116,17 +114,17 @@ struct Stored {
     passkey: Passkey,
 }
 
-impl From<Row> for Stored {
-    fn from(row: Row) -> Self {
-        let (id, public_id, user_id, name, _credential_id, user_handle, Json(credential), last_used_at, created_at) =
-            row;
-        let (public_id, user_handle, created_at) = (public_id.0, user_handle.0, created_at.0.secs());
-        Self { id, user_id, user_handle, credential, passkey: Passkey { public_id, name, created_at, last_used_at } }
+impl From<PasskeyRow> for Stored {
+    fn from(row: PasskeyRow) -> Self {
+        let passkey = Passkey {
+            public_id: row.public_id,
+            name: row.name,
+            created_at: Timestamp::from(row.created_at).secs(),
+            last_used_at: row.last_used_at,
+        };
+        Self { id: row.id, user_id: row.user_id, user_handle: row.user_handle, credential: row.credential.0, passkey }
     }
 }
-
-const SELECT: &str = "SELECT id, public_id, user_id, name, credential_id, user_handle, credential, last_used_at, \
-                      created_at FROM passkeys";
 
 /// A ceremony waiting in the session (the toolkit's shape).
 #[derive(Serialize, Deserialize)]
@@ -138,7 +136,6 @@ struct Ceremony<T> {
 /// Passkeys over the `passkeys` table. Cheap to clone.
 #[derive(Clone)]
 pub struct Passkeys {
-    pool: Pool,
     webauthn: Arc<Webauthn>,
 }
 
@@ -149,13 +146,13 @@ impl Passkeys {
     ///
     /// # Errors
     /// [`PasskeyError::Config`] if the URL doesn't parse or has no host.
-    pub fn new(pool: impl Into<Pool>, app_url: &str, app_name: &str) -> Result<Self, PasskeyError> {
+    pub fn new(app_url: &str, app_name: &str) -> Result<Self, PasskeyError> {
         let config = |e: &dyn std::fmt::Display| PasskeyError::Config(e.to_string());
         let origin = Url::parse(app_url).map_err(|e| config(&e))?;
         let rp_id = origin.host_str().ok_or_else(|| config(&"the app URL has no host"))?.to_owned();
         let webauthn =
             WebauthnBuilder::new(&rp_id, &origin).and_then(|b| b.rp_name(app_name).build()).map_err(|e| config(&e))?;
-        Ok(Self { pool: pool.into(), webauthn: Arc::new(webauthn) })
+        Ok(Self { webauthn: Arc::new(webauthn) })
     }
 
     /// The user's passkeys, newest first.
@@ -215,33 +212,26 @@ impl Passkeys {
         }
         let credential = self.webauthn.finish_passkey_registration(answer, &state).map_err(PasskeyError::Rejected)?;
         let credential_id: &[u8] = credential.cred_id().as_ref();
-        if self.by_credential_id(credential_id).await?.is_some() {
+        let credential_id = credential_id.to_vec();
+        if self.by_credential_id(&credential_id).await?.is_some() {
             return Err(PasskeyError::AlreadyRegistered);
         }
         let passkey =
             Passkey { public_id: Uuid::now_v7(), name: name.trim().to_owned(), created_at: now(), last_used_at: None };
-        let added = run!(&self.pool, |p| {
-            sqlx::query(
-                "INSERT INTO passkeys (public_id, user_id, name, credential_id, user_handle, credential, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
-            )
-            .bind(StoredUuid(passkey.public_id))
-            .bind(user)
-            .bind(&passkey.name)
-            .bind(credential_id)
-            .bind(StoredUuid(handle))
-            .bind(Json(&credential))
-            .bind(Stamp(Timestamp(passkey.created_at)))
-            .execute(p)
-            .await
-            .map(drop)
-        });
+        let added = PasskeyRow::create()
+            .public_id(passkey.public_id)
+            .user_id(user)
+            .name(passkey.name.clone())
+            .credential_id(credential_id)
+            .user_handle(handle)
+            .credential(Json(credential))
+            // The time this returns as `created_at`.
+            .created_at(Timestamp(passkey.created_at).to_laravel())
+            .await;
         match added {
             Ok(_) => Ok(passkey),
-            // Registered by a concurrent request since the check above.
-            Err(e) if e.as_database_error().is_some_and(sqlx::error::DatabaseError::is_unique_violation) => {
-                Err(PasskeyError::AlreadyRegistered)
-            }
+            // Registered by a concurrent request since the check above: `credential_id` is unique.
+            Err(e) if db::is_unique_violation(&e) => Err(PasskeyError::AlreadyRegistered),
             Err(e) => Err(e.into()),
         }
     }
@@ -334,15 +324,11 @@ impl Passkeys {
     /// # Errors
     /// The database.
     pub async fn rename(&self, user: i64, passkey: Uuid, name: &str) -> Result<bool, PasskeyError> {
-        let done = run!(&self.pool, |p| {
-            sqlx::query("UPDATE passkeys SET name = $1 WHERE user_id = $2 AND public_id = $3")
-                .bind(name.trim())
-                .bind(user)
-                .bind(StoredUuid(passkey))
-                .execute(p)
-                .await
-                .map(|r| r.rows_affected())
-        })?;
+        let done = PasskeyRow::query()
+            .filter(PasskeyRow::user_id.eq(user) & PasskeyRow::public_id.eq(passkey))
+            .update()
+            .name(name.trim().to_owned())
+            .await?;
         Ok(done > 0)
     }
 
@@ -351,14 +337,10 @@ impl Passkeys {
     /// # Errors
     /// The database.
     pub async fn remove(&self, user: i64, passkey: Uuid) -> Result<bool, PasskeyError> {
-        let done = run!(&self.pool, |p| {
-            sqlx::query("DELETE FROM passkeys WHERE user_id = $1 AND public_id = $2")
-                .bind(user)
-                .bind(StoredUuid(passkey))
-                .execute(p)
-                .await
-                .map(|r| r.rows_affected())
-        })?;
+        let done = PasskeyRow::query()
+            .filter(PasskeyRow::user_id.eq(user) & PasskeyRow::public_id.eq(passkey))
+            .delete()
+            .await?;
         Ok(done > 0)
     }
 
@@ -367,11 +349,7 @@ impl Passkeys {
     /// # Errors
     /// The database.
     pub async fn delete_all(&self, user: i64) -> Result<(), PasskeyError> {
-        run!(&self.pool, |p| sqlx::query("DELETE FROM passkeys WHERE user_id = $1")
-            .bind(user)
-            .execute(p)
-            .await
-            .map(drop))?;
+        PasskeyRow::query().filter(PasskeyRow::user_id.eq(user)).delete().await?;
         Ok(())
     }
 
@@ -379,31 +357,24 @@ impl Passkeys {
     async fn used(&self, mut stored: Stored, result: &AuthenticationResult) -> Result<Used, PasskeyError> {
         stored.credential.update_credential(result);
         let at = now();
-        run!(&self.pool, |p| {
-            sqlx::query("UPDATE passkeys SET credential = $1, last_used_at = $2 WHERE id = $3")
-                .bind(Json(&stored.credential))
-                .bind(at)
-                .bind(stored.id)
-                .execute(p)
-                .await
-                .map(drop)
-        })?;
+        PasskeyRow::query()
+            .filter(PasskeyRow::id.eq(stored.id))
+            .update()
+            .credential(Json(stored.credential.clone()))
+            .last_used_at(Some(at))
+            .await?;
         stored.passkey.last_used_at = Some(at);
         Ok(Used { user_id: stored.user_id, passkey: stored.passkey })
     }
 
     async fn stored(&self, user: i64) -> Result<Vec<Stored>, PasskeyError> {
-        let sql = format!("{SELECT} WHERE user_id = $1 ORDER BY id DESC");
-        let rows: Vec<Row> =
-            run!(&self.pool, |p| sqlx::query_as(sqlx::AssertSqlSafe(&*sql)).bind(user).fetch_all(p).await)?;
+        let rows =
+            PasskeyRow::query().filter(PasskeyRow::user_id.eq(user)).order_by(PasskeyRow::id.desc()).get().await?;
         Ok(rows.into_iter().map(Stored::from).collect())
     }
 
     async fn by_credential_id(&self, credential_id: &[u8]) -> Result<Option<Stored>, PasskeyError> {
-        let sql = format!("{SELECT} WHERE credential_id = $1");
-        let row: Option<Row> = run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*sql)).bind(credential_id).fetch_optional(p).await
-        })?;
+        let row = PasskeyRow::query().filter(PasskeyRow::credential_id.eq(credential_id.to_vec())).first().await?;
         Ok(row.map(Stored::from))
     }
 }

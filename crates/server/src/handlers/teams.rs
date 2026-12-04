@@ -24,8 +24,8 @@ pub struct SelectPage {
 
 /// `GET /teams/select`: where a page that needs a team sends someone without a pick.
 /// No teams yet: create one.
-pub async fn select_page(cx: Intf, Authenticated(user): Authenticated<AuthUser>, session: Session) -> Result<Response> {
-    let teams = identity::teams::picker(&cx.pool, &WebSession(session), user.id).await.map_err(|e| failed(&e))?;
+pub async fn select_page(Authenticated(user): Authenticated<AuthUser>, session: Session) -> Result<Response> {
+    let teams = identity::teams::picker(&WebSession(session), user.id).await.map_err(|e| failed(&e))?;
     if teams.is_empty() {
         return Ok(to(identity::teams::CREATE_PATH).into_response());
     }
@@ -50,22 +50,21 @@ pub async fn store(
     session: Session,
     input: Valid<StoreTeam>,
 ) -> Result<Redirect> {
-    let team = identity::teams::create_team(&cx.pool, user.id, input.name.trim()).await.map_err(|e| failed(&e))?;
+    let team = identity::teams::create_team(user.id, input.name.trim()).await.map_err(|e| failed(&e))?;
     crate::activity::record(&cx, team.id, user.id, Some(ip), domain::activity::Activity::TeamCreated).await;
     let web = WebSession(session);
-    identity::teams::switch(&cx.pool, &web, user.id, team.uuid).await.map_err(|e| failed(&e))?;
+    identity::teams::switch(&web, user.id, team.uuid).await.map_err(|e| failed(&e))?;
     Ok(to(identity::teams::intended(&web, "/")))
 }
 
 /// `POST /teams/{team}/switch`: make it the current team. 404 unless a member.
 pub async fn switch(
-    cx: Intf,
     Authenticated(user): Authenticated<AuthUser>,
     session: Session,
     Params(team): Params<uuid::Uuid>,
 ) -> Result<Redirect> {
     let web = WebSession(session);
-    match identity::teams::switch(&cx.pool, &web, user.id, team).await.map_err(|e| failed(&e))? {
+    match identity::teams::switch(&web, user.id, team).await.map_err(|e| failed(&e))? {
         Some(_) => Ok(to(identity::teams::intended(&web, "/"))),
         None => Err(super::not_found()),
     }

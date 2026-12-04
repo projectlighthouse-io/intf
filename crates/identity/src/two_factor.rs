@@ -11,6 +11,13 @@
 //! - Backup codes are stored as SHA-256 hashes and work once.
 //! - A trusted browser's cookie holds `{user_id}:{token}` (the app's cookie layer encrypts
 //!   it); the token is stored hashed. Cookies the toolkit signed still pass.
+//!
+//! The single-use rules are each one conditional `UPDATE` (a model mass update whose filter
+//! is the rule, reporting how many rows it changed): a TOTP step is recorded only if it is
+//! newer than the last one, a backup code is spent only while unused, a trusted browser
+//! counts only while unexpired. Two requests racing for the same code both run the update;
+//! the database applies them one at a time and re-checks the filter, so only one changes the
+//! row. Calls need a Laravel context (see the crate docs).
 
 use std::{
     net::IpAddr,
@@ -19,18 +26,21 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use domain::{
-    ids::StoredUuid,
-    time::{Stamp, Timestamp},
+use domain::time::Timestamp;
+use laravel::{
+    db::{self, Driver},
+    model::Model,
 };
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use store::{Pool, run};
 use totp_rs::{Algorithm, Secret, TOTP};
 use uuid::Uuid;
 
-use crate::{Sealer, SessionData, legacy};
+use crate::{
+    Sealer, SessionData, legacy,
+    models::{BackupCodeRow, TotpSecretRow, TrustedDeviceRow},
+};
 
 /// The trusted-browser cookie's name.
 pub const TRUST_COOKIE: &str = "two_factor_trusted";
@@ -85,8 +95,8 @@ pub enum Error {
     Other(#[from] crate::Error),
 }
 
-impl From<sqlx::Error> for Error {
-    fn from(e: sqlx::Error) -> Self {
+impl From<laravel::Error> for Error {
+    fn from(e: laravel::Error) -> Self {
         Self::Other(e.into())
     }
 }
@@ -164,10 +174,14 @@ pub struct TrustedDevice {
 /// A user's secret row: sealed secret, confirmed at, last used step.
 type SecretRow = (Vec<u8>, Option<i64>, Option<i64>);
 
+/// Refused inside a transaction, so it rolls back; told apart from database errors after.
+#[derive(Debug, thiserror::Error)]
+#[error("two-factor authentication is not enabled")]
+struct NotEnabled;
+
 /// The rules over the two-factor tables. Cheap to clone.
 #[derive(Clone)]
 pub struct TwoFactor {
-    pool: Pool,
     sealer: Arc<dyn Sealer>,
     issuer: Arc<str>,
     cfg: Config,
@@ -176,8 +190,8 @@ pub struct TwoFactor {
 
 impl TwoFactor {
     /// `sealer` seals secrets; `issuer` is the name authenticator apps show (the app's name).
-    pub fn new(pool: Pool, sealer: Arc<dyn Sealer>, issuer: &str) -> Self {
-        Self { pool, sealer, issuer: issuer.into(), cfg: Config::default(), legacy: None }
+    pub fn new(sealer: Arc<dyn Sealer>, issuer: &str) -> Self {
+        Self { sealer, issuer: issuer.into(), cfg: Config::default(), legacy: None }
     }
 
     /// Replace the defaults.
@@ -230,17 +244,17 @@ impl TwoFactor {
             None => {
                 let secret = random::<SECRET_BYTES>().to_vec();
                 let sealed = self.sealer.seal(&purpose(user), &secret)?;
-                run!(&self.pool, |p| {
-                    let mut tx = p.begin().await?;
-                    sqlx::query("DELETE FROM totp_secrets WHERE user_id = $1").bind(user).execute(&mut *tx).await?;
-                    sqlx::query("INSERT INTO totp_secrets (user_id, secret_encrypted, created_at) VALUES ($1, $2, $3)")
-                        .bind(user)
-                        .bind(&sealed)
-                        .bind(Stamp(Timestamp(now())))
-                        .execute(&mut *tx)
+                // Replaces an unconfirmed secret left by a concurrent setup, never a confirmed
+                // one: then the insert fails on the key instead of turning two-factor off.
+                db::transaction(async move |_| {
+                    TotpSecretRow::query()
+                        .filter(TotpSecretRow::user_id.eq(user) & TotpSecretRow::confirmed_at.is_null())
+                        .delete()
                         .await?;
-                    tx.commit().await
-                })?;
+                    TotpSecretRow::create().user_id(user).secret_encrypted(sealed).await?;
+                    Ok(())
+                })
+                .await?;
                 secret
             }
         };
@@ -270,22 +284,24 @@ impl TwoFactor {
             return Err(Error::AlreadyEnabled);
         }
         let step = self.matching_step(user, &sealed, code)?.ok_or(Error::InvalidCode)?;
-        let done = run!(&self.pool, |p| {
-            sqlx::query(
-                "UPDATE totp_secrets SET confirmed_at = $1, last_used_step = $2 \
-                 WHERE user_id = $3 AND confirmed_at IS NULL",
-            )
-            .bind(now())
-            .bind(step)
-            .bind(user)
-            .execute(p)
-            .await
-            .map(|r| r.rows_affected())
-        })?;
-        if done == 0 {
-            return Err(Error::AlreadyEnabled);
-        }
-        self.new_backup_codes(user).await
+        let (codes, hashes) = self.backup_code_set();
+        // Confirmed once (the update is conditional), and with its backup codes: both or
+        // neither.
+        let confirmed = db::transaction(async move |_| {
+            let done = TotpSecretRow::query()
+                .filter(TotpSecretRow::user_id.eq(user) & TotpSecretRow::confirmed_at.is_null())
+                .update()
+                .confirmed_at(Some(now()))
+                .last_used_step(Some(step))
+                .await?;
+            if done == 0 {
+                return Ok(false);
+            }
+            replace_backup_codes(user, hashes).await?;
+            Ok(true)
+        })
+        .await?;
+        if confirmed { Ok(codes) } else { Err(Error::AlreadyEnabled) }
     }
 
     /// Turn two-factor off: deletes the secret, backup codes and trusted browsers.
@@ -293,13 +309,16 @@ impl TwoFactor {
     /// # Errors
     /// The database.
     pub async fn disable(&self, user: i64) -> Result<(), Error> {
-        run!(&self.pool, |p| {
-            let mut tx = p.begin().await?;
-            sqlx::query("DELETE FROM trusted_devices WHERE user_id = $1").bind(user).execute(&mut *tx).await?;
-            sqlx::query("DELETE FROM backup_codes WHERE user_id = $1").bind(user).execute(&mut *tx).await?;
-            sqlx::query("DELETE FROM totp_secrets WHERE user_id = $1").bind(user).execute(&mut *tx).await?;
-            tx.commit().await
-        })?;
+        db::transaction_with_attempts(3, async move |tx| {
+            // The same lock as `regenerate_backup_codes`: codes aren't written for a user
+            // whose two-factor is being turned off.
+            store::write_lock(tx.driver() == Driver::Postgres).await?;
+            TrustedDeviceRow::query().filter(TrustedDeviceRow::user_id.eq(user)).delete().await?;
+            BackupCodeRow::query().filter(BackupCodeRow::user_id.eq(user)).delete().await?;
+            TotpSecretRow::query().filter(TotpSecretRow::user_id.eq(user)).delete().await?;
+            Ok(())
+        })
+        .await?;
         Ok(())
     }
 
@@ -308,10 +327,28 @@ impl TwoFactor {
     /// # Errors
     /// [`Error::NotEnabled`]; the database.
     pub async fn regenerate_backup_codes(&self, user: i64) -> Result<Vec<String>, Error> {
-        if !self.enabled(user).await? {
-            return Err(Error::NotEnabled);
+        let (codes, hashes) = self.backup_code_set();
+        // Check and replace in one transaction, behind the write lock `disable` takes too, so
+        // codes are never written for a user whose two-factor was just turned off. On SQLite
+        // (one writer, deferred transactions) a write that got in after the check fails the
+        // replace (`SQLITE_BUSY`), and the whole thing runs again.
+        let replaced = db::transaction_with_attempts(3, async move |tx| {
+            store::write_lock(tx.driver() == Driver::Postgres).await?;
+            let enabled = TotpSecretRow::query()
+                .filter(TotpSecretRow::user_id.eq(user) & TotpSecretRow::confirmed_at.is_not_null())
+                .exists()
+                .await?;
+            if !enabled {
+                return Err(laravel::Error::from(NotEnabled));
+            }
+            replace_backup_codes(user, hashes).await
+        })
+        .await;
+        match replaced {
+            Ok(()) => Ok(codes),
+            Err(e) if e.is::<NotEnabled>() => Err(Error::NotEnabled),
+            Err(e) => Err(e.into()),
         }
-        self.new_backup_codes(user).await
     }
 
     /// How many of `user`'s backup codes are unused.
@@ -319,12 +356,10 @@ impl TwoFactor {
     /// # Errors
     /// The database.
     pub async fn backup_codes_left(&self, user: i64) -> Result<usize, Error> {
-        let n: i64 = run!(&self.pool, |p| {
-            sqlx::query_scalar("SELECT COUNT(*) FROM backup_codes WHERE user_id = $1 AND used_at IS NULL")
-                .bind(user)
-                .fetch_one(p)
-                .await
-        })?;
+        let n = BackupCodeRow::query()
+            .filter(BackupCodeRow::user_id.eq(user) & BackupCodeRow::used_at.is_null())
+            .count()
+            .await?;
         Ok(usize::try_from(n).unwrap_or(0))
     }
 
@@ -398,22 +433,16 @@ impl TwoFactor {
         let created_at = now();
         let user_agent = user_agent.map(|ua| ua.chars().take(USER_AGENT_CHARS).collect::<String>());
         let ip = ip.map(|ip| ip.to_string());
-        run!(&self.pool, |p| {
-            sqlx::query(
-                "INSERT INTO trusted_devices (uuid, user_id, token_hash, user_agent, ip, expires_at, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
-            )
-            .bind(StoredUuid::new())
-            .bind(user)
-            .bind(hash_token(&token))
-            .bind(&user_agent)
-            .bind(&ip)
-            .bind(created_at.saturating_add(secs(self.cfg.trust_for)))
-            .bind(Stamp(Timestamp(created_at)))
-            .execute(p)
-            .await
-            .map(drop)
-        })?;
+        TrustedDeviceRow::create()
+            .uuid(Uuid::now_v7())
+            .user_id(user)
+            .token_hash(hash_token(&token))
+            .user_agent(user_agent)
+            .ip(ip)
+            .expires_at(created_at.saturating_add(secs(self.cfg.trust_for)))
+            // From the same clock as `expires_at`, so the device lasts exactly `trust_for`.
+            .created_at(Timestamp(created_at).to_laravel())
+            .await?;
         Ok(format!("{user}:{token}"))
     }
 
@@ -435,17 +464,15 @@ impl TwoFactor {
             return Ok(false);
         };
         let now = now();
-        let done = run!(&self.pool, |p| {
-            sqlx::query(
-                "UPDATE trusted_devices SET last_used_at = $1 WHERE token_hash = $2 AND user_id = $3 AND expires_at > $1",
+        let done = TrustedDeviceRow::query()
+            .filter(
+                TrustedDeviceRow::token_hash.eq(hash_token(&token))
+                    & TrustedDeviceRow::user_id.eq(user)
+                    & TrustedDeviceRow::expires_at.gt(now),
             )
-            .bind(now)
-            .bind(hash_token(&token))
-            .bind(user)
-            .execute(p)
-            .await
-            .map(|r| r.rows_affected())
-        })?;
+            .update()
+            .last_used_at(Some(now))
+            .await?;
         Ok(done > 0)
     }
 
@@ -454,25 +481,20 @@ impl TwoFactor {
     /// # Errors
     /// The database.
     pub async fn devices(&self, user: i64) -> Result<Vec<TrustedDevice>, Error> {
-        type Row = (StoredUuid, Option<String>, Option<String>, i64, Option<i64>, Stamp);
-        let rows: Vec<Row> = run!(&self.pool, |p| {
-            sqlx::query_as(
-                "SELECT uuid, user_agent, ip, expires_at, last_used_at, created_at FROM trusted_devices \
-                 WHERE user_id = $1 ORDER BY id DESC",
-            )
-            .bind(user)
-            .fetch_all(p)
-            .await
-        })?;
+        let rows = TrustedDeviceRow::query()
+            .filter(TrustedDeviceRow::user_id.eq(user))
+            .order_by(TrustedDeviceRow::id.desc())
+            .get()
+            .await?;
         Ok(rows
             .into_iter()
-            .map(|(uuid, user_agent, ip, expires_at, last_used_at, created_at)| TrustedDevice {
-                uuid: uuid.0,
-                user_agent,
-                ip,
-                expires_at,
-                last_used_at,
-                created_at: created_at.0.secs(),
+            .map(|d| TrustedDevice {
+                uuid: d.uuid,
+                user_agent: d.user_agent,
+                ip: d.ip,
+                expires_at: d.expires_at,
+                last_used_at: d.last_used_at,
+                created_at: Timestamp::from(d.created_at).secs(),
             })
             .collect())
     }
@@ -482,24 +504,16 @@ impl TwoFactor {
     /// # Errors
     /// The database.
     pub async fn revoke(&self, user: i64, device: Uuid) -> Result<bool, Error> {
-        let done = run!(&self.pool, |p| {
-            sqlx::query("DELETE FROM trusted_devices WHERE user_id = $1 AND uuid = $2")
-                .bind(user)
-                .bind(StoredUuid(device))
-                .execute(p)
-                .await
-                .map(|r| r.rows_affected())
-        })?;
+        let done = TrustedDeviceRow::query()
+            .filter(TrustedDeviceRow::user_id.eq(user) & TrustedDeviceRow::uuid.eq(device))
+            .delete()
+            .await?;
         Ok(done > 0)
     }
 
     async fn secret(&self, user: i64) -> Result<Option<SecretRow>, Error> {
-        Ok(run!(&self.pool, |p| {
-            sqlx::query_as("SELECT secret_encrypted, confirmed_at, last_used_step FROM totp_secrets WHERE user_id = $1")
-                .bind(user)
-                .fetch_optional(p)
-                .await
-        })?)
+        let row = TotpSecretRow::query().filter(TotpSecretRow::user_id.eq(user)).first().await?;
+        Ok(row.map(|r| (r.secret_encrypted, r.confirmed_at, r.last_used_step)))
     }
 
     fn open(&self, user: i64, sealed: &[u8]) -> Result<Vec<u8>, Error> {
@@ -527,51 +541,47 @@ impl TwoFactor {
     async fn check_totp(&self, user: i64, code: &str) -> Result<bool, Error> {
         let Some((sealed, Some(_), _)) = self.secret(user).await? else { return Ok(false) };
         let Some(step) = self.matching_step(user, &sealed, code)? else { return Ok(false) };
-        let done = run!(&self.pool, |p| {
-            sqlx::query(
-                "UPDATE totp_secrets SET last_used_step = $1 WHERE user_id = $2 AND confirmed_at IS NOT NULL \
-                 AND (last_used_step IS NULL OR last_used_step < $1)",
+        let done = TotpSecretRow::query()
+            .filter(
+                TotpSecretRow::user_id.eq(user)
+                    & TotpSecretRow::confirmed_at.is_not_null()
+                    & (TotpSecretRow::last_used_step.is_null() | TotpSecretRow::last_used_step.lt(step)),
             )
-            .bind(step)
-            .bind(user)
-            .execute(p)
-            .await
-            .map(|r| r.rows_affected())
-        })?;
+            .update()
+            .last_used_step(Some(step))
+            .await?;
         Ok(done > 0)
     }
 
     async fn use_backup_code(&self, user: i64, code: &str) -> Result<bool, Error> {
-        let done = run!(&self.pool, |p| {
-            sqlx::query(
-                "UPDATE backup_codes SET used_at = $1 WHERE user_id = $2 AND code_hash = $3 AND used_at IS NULL",
+        let done = BackupCodeRow::query()
+            .filter(
+                BackupCodeRow::user_id.eq(user)
+                    & BackupCodeRow::code_hash.eq(hash_code(code))
+                    & BackupCodeRow::used_at.is_null(),
             )
-            .bind(now())
-            .bind(user)
-            .bind(hash_code(code))
-            .execute(p)
-            .await
-            .map(|r| r.rows_affected())
-        })?;
+            .update()
+            .used_at(Some(now()))
+            .await?;
         Ok(done > 0)
     }
 
-    async fn new_backup_codes(&self, user: i64) -> Result<Vec<String>, Error> {
+    /// A fresh set of backup codes, and their hashes to store.
+    fn backup_code_set(&self) -> (Vec<String>, Vec<Vec<u8>>) {
         let codes: Vec<String> = (0..self.cfg.backup_codes).map(|_| backup_code()).collect();
-        run!(&self.pool, |p| {
-            let mut tx = p.begin().await?;
-            sqlx::query("DELETE FROM backup_codes WHERE user_id = $1").bind(user).execute(&mut *tx).await?;
-            for code in &codes {
-                sqlx::query("INSERT INTO backup_codes (user_id, code_hash) VALUES ($1, $2)")
-                    .bind(user)
-                    .bind(hash_code(code))
-                    .execute(&mut *tx)
-                    .await?;
-            }
-            tx.commit().await
-        })?;
-        Ok(codes)
+        let hashes = codes.iter().map(|c| hash_code(c)).collect();
+        (codes, hashes)
     }
+}
+
+/// Replace `user`'s backup codes with these hashes: one delete and one multi-row insert. Run it
+/// inside a transaction (the old codes must not go without the new ones).
+async fn replace_backup_codes(user: i64, hashes: Vec<Vec<u8>>) -> laravel::Result<()> {
+    BackupCodeRow::query().filter(BackupCodeRow::user_id.eq(user)).delete().await?;
+    let rows: Vec<db::Values> =
+        hashes.into_iter().map(|code_hash| db::values! { user_id: user, code_hash: code_hash }).collect();
+    db::table(BackupCodeRow::META.table).insert(rows).await?;
+    Ok(())
 }
 
 /// The sealing purpose of a user's secret: it only opens for its own row.

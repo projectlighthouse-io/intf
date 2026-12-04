@@ -52,8 +52,8 @@ impl App {
     pub fn new(cfg: Config, pool: Pool) -> Result<Self, AppError> {
         let limits = RateLimiter::new(&cfg.rate_limits)?;
         let sealer = Arc::new(crate::sealer::AppSealer::new(&cfg)?);
-        let two_factor = Arc::new(two_factor(&cfg, &pool, &sealer)?);
-        let passkeys = Arc::new(passkeys(&cfg, &pool)?);
+        let two_factor = Arc::new(two_factor(&cfg, &sealer)?);
+        let passkeys = Arc::new(passkeys(&cfg)?);
         let limiter =
             |f| limits.standalone(f).map(Arc::new).ok_or_else(|| AppError::Config(format!("rate_limits.{f}: missing")));
         let login_limiter = limiter(crate::rate_limit::Feature::Login)?;
@@ -89,16 +89,16 @@ impl App {
 
 /// TOTP secrets sealed with the app's sealer (keyed from `APP_KEY`); trusted-browser cookies
 /// the toolkit signed still pass.
-fn two_factor(cfg: &Config, pool: &Pool, sealer: &Arc<crate::sealer::AppSealer>) -> Result<TwoFactor, AppError> {
+fn two_factor(cfg: &Config, sealer: &Arc<crate::sealer::AppSealer>) -> Result<TwoFactor, AppError> {
     use configured::ExposeSecret;
     let keys = identity::legacy::Keys::parse(cfg.crypt.app_key.expose_secret())
         .ok_or_else(|| AppError::Config("crypt.app_key: not a list of base64 32-byte keys".into()))?;
     let sealer: Arc<dyn identity::Sealer> = sealer.clone();
-    Ok(identity::two_factor::TwoFactor::new(pool.clone(), sealer, &cfg.app.name).legacy_cookies(keys))
+    Ok(identity::two_factor::TwoFactor::new(sealer, &cfg.app.name).legacy_cookies(keys))
 }
 
 /// Passkeys are bound to the host of `app.url`: changing it later orphans every passkey.
-fn passkeys(cfg: &Config, pool: &Pool) -> Result<Passkeys, AppError> {
-    identity::passkeys::Passkeys::new(pool.clone(), &cfg.app.url, &cfg.app.name)
+fn passkeys(cfg: &Config) -> Result<Passkeys, AppError> {
+    identity::passkeys::Passkeys::new(&cfg.app.url, &cfg.app.name)
         .map_err(|e| AppError::Config(format!("app.url (passkeys): {e}")))
 }

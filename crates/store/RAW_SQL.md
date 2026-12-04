@@ -14,8 +14,6 @@ it runs through `db::query!` on Laravel's connection unless the row says raw `sq
 Not modelled at all (not table groups of a wave):
 - `sessions`: Laravel's session payload, read and written by `server::session_store`,
   `server::sessions`, `server::legacy_sign_in` and the `sessions:prune` command.
-- `crates/identity`'s tables (passkeys, TOTP, backup codes, trusted devices, teams): wave 3 was
-  skipped; `store::teams` reads `teams.mesh_range` and two `users` columns the same way.
 - Tooling: `server::database` (migration state and SQLite pragmas), `server::backup` (`VACUUM
   INTO`, `PRAGMA integrity_check`), `server::reencrypt` (a one-off rewrite of sealed columns
   across identity and alerts).

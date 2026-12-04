@@ -35,7 +35,10 @@ mod teams;
 use std::future::Future;
 
 use domain::store::StoreError;
-pub use models::write_lock;
+pub use models::{
+    teams::{MemberOf, TeamMemberRow, TeamRow, TeamUserRow, memberships},
+    write_lock,
+};
 use sqlx::{PgPool, SqlitePool};
 
 /// The database the stores use.
@@ -113,16 +116,6 @@ impl From<SqlitePool> for Pool {
 impl From<PgPool> for Pool {
     fn from(p: PgPool) -> Self {
         Self::Postgres(p)
-    }
-}
-
-/// Any sqlx error as a store error.
-fn db(e: sqlx::Error) -> StoreError {
-    match e {
-        sqlx::Error::RowNotFound => StoreError::NotFound,
-        sqlx::Error::ColumnDecode { index, source } => StoreError::Corrupt(format!("{index}: {source}")),
-        sqlx::Error::Decode(source) => StoreError::Corrupt(source.to_string()),
-        other => StoreError::Db(Box::new(other)),
     }
 }
 

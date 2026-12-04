@@ -121,7 +121,7 @@ async fn collect(
     let Some(app) = crate::framework::state().await else { return serde_json::json!({}) };
     let team = match (&user, session) {
         (Some(user), Some(session)) => {
-            identity::teams::current(&app.pool, &crate::web::WebSession(session), user.id).await.ok().flatten()
+            identity::teams::current(&crate::web::WebSession(session), user.id).await.ok().flatten()
         }
         _ => None,
     };

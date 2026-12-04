@@ -59,8 +59,8 @@ impl<S: Send + Sync> FromRequestParts<S> for MaybeTeam {
         if let Some(Found(current)) = parts.extensions.get::<Found>() {
             return Ok(Self(Some(current.membership.clone())));
         }
-        let (user, session, pool) = needs(parts, state).await.map_err(|r| *r)?;
-        teams::current(&pool, &WebSession(session), user.id).await.map(Self).map_err(|e| *failed(&e))
+        let (user, session) = needs(parts, state).await.map_err(|r| *r)?;
+        teams::current(&WebSession(session), user.id).await.map(Self).map_err(|e| *failed(&e))
     }
 }
 
@@ -84,27 +84,26 @@ impl Middleware for RequireCurrentTeam {
 /// A response that turns the request away (boxed: responses are large).
 type Rejected = Box<Response>;
 
-/// The signed-in user, the session and the pool; else the guard's answer.
-async fn needs<S: Send + Sync>(parts: &mut Parts, state: &S) -> Result<(AuthUser, Session, store::Pool), Rejected> {
+/// The signed-in user and the session; else the guard's answer (or a 503 while starting).
+async fn needs<S: Send + Sync>(parts: &mut Parts, state: &S) -> Result<(AuthUser, Session), Rejected> {
     let reject = |e: laravel::Error| Box::new(e.into_response());
     let Authenticated(user) = Authenticated::<AuthUser>::from_request_parts(parts, state).await.map_err(reject)?;
     let session = Session::from_request_parts(parts, state).await.map_err(reject)?;
-    let pool = crate::framework::state()
+    crate::framework::state()
         .await
-        .map(|app| app.pool)
         .ok_or_else(|| Box::new((StatusCode::SERVICE_UNAVAILABLE, "starting").into_response()))?;
-    Ok((user, session, pool))
+    Ok((user, session))
 }
 
 async fn decide<S: Send + Sync>(parts: &mut Parts, state: &S) -> Result<CurrentTeam, Rejected> {
-    let (user, session, pool) = needs(parts, state).await?;
+    let (user, session) = needs(parts, state).await?;
     let path_and_query = parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_owned();
     let visit = Visit {
         get: parts.method == laravel::axum::http::Method::GET,
         path_and_query: &path_and_query,
         json: crate::web::wants_json(&parts.headers),
     };
-    match teams::guard(&pool, &WebSession(session), user.id, visit).await.map_err(|e| failed(&e))? {
+    match teams::guard(&WebSession(session), user.id, visit).await.map_err(|e| failed(&e))? {
         Guard::Pass(membership) => Ok(CurrentTeam { user, membership }),
         Guard::TeamRequired => Err(Box::new((StatusCode::CONFLICT, Json(teams::team_required())).into_response())),
         Guard::Redirect(to) => Err(Box::new(crate::web::see_other(to))),

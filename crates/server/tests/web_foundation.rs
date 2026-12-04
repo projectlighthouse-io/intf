@@ -78,9 +78,8 @@ async fn maybe_team(MaybeTeam(team): MaybeTeam) -> Json<Value> {
 }
 
 async fn make_team(user: Authenticated<AuthUser>, session: Session, Valid(form): Valid<StoreTeam>) -> Response {
-    let app = server::framework::state().await.expect("mounted");
-    let team = identity::teams::create_team(&app.pool, user.id, form.name.trim()).await.expect("team");
-    identity::teams::switch(&app.pool, &WebSession(session), user.id, team.uuid).await.expect("switch");
+    let team = identity::teams::create_team(user.id, form.name.trim()).await.expect("team");
+    identity::teams::switch(&WebSession(session), user.id, team.uuid).await.expect("switch");
     server::web::see_other("/_t/team")
 }
 

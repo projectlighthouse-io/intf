@@ -7,11 +7,19 @@
 //! There is no fallback to another team: one the user lost access to is cleared from both.
 //!
 //! Internal ids (`i64`) are for queries only; what serializes carries uuids.
+//!
+//! The rows are `store`'s models (`store::TeamRow`, `TeamMemberRow`, `TeamUserRow`), which
+//! `store` reads too; calls need a Laravel context (see the crate docs). A role is read fresh
+//! on every check (one query, by team and user together), and a team is created with its
+//! owner in one transaction, so no team exists without one.
 
-use domain::ids::StoredUuid;
+use domain::ids::TeamUuid;
+use laravel::db;
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
+
+use store::{MemberOf, TeamMemberRow, TeamRow, TeamUserRow, memberships};
 
 use crate::{Error, SessionData};
 
@@ -110,65 +118,51 @@ pub struct TeamItem {
     pub current: bool,
 }
 
-type TeamRow = (i64, StoredUuid, String);
-type MemberRow = (i64, StoredUuid, String, String);
-
-fn from_row((id, uuid, name, key): MemberRow) -> Option<Membership> {
-    Some(Membership { team: Team { id, uuid: uuid.0, name }, role: Role::from_key(&key)? })
+impl From<TeamRow> for Team {
+    fn from(row: TeamRow) -> Self {
+        Self { id: row.id, uuid: row.uuid.0, name: row.name }
+    }
 }
 
-/// A new team owned by `owner`, standing alone (names may repeat).
+/// A membership from a joined row; `None` for a role intf doesn't define (it grants nothing).
+fn membership_of(MemberOf(team, member): MemberOf) -> Option<Membership> {
+    Some(Membership { role: Role::from_key(&member.role)?, team: team.into() })
+}
+
+/// A new team owned by `owner`, standing alone (names may repeat). The team and its owner's
+/// membership are written in one transaction: there is never a team without its owner.
 ///
 /// # Errors
 /// The database.
-pub async fn create_team(pool: &store::Pool, owner: i64, name: &str) -> Result<Team, Error> {
-    let uuid = Uuid::now_v7();
-    let id: i64 = store::run!(pool, |p| {
-        let mut tx = p.begin().await?;
-        let id: i64 = sqlx::query_scalar("INSERT INTO teams (uuid, name) VALUES ($1, $2) RETURNING id")
-            .bind(StoredUuid(uuid))
-            .bind(name)
-            .fetch_one(&mut *tx)
-            .await?;
-        sqlx::query("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)")
-            .bind(id)
-            .bind(owner)
-            .bind(Role::Owner.key())
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        Ok::<_, sqlx::Error>(id)
-    })?;
-    Ok(Team { id, uuid, name: name.to_owned() })
+pub async fn create_team(owner: i64, name: &str) -> Result<Team, Error> {
+    let name = name.to_owned();
+    let row = db::transaction(async move |_| {
+        let team = TeamRow::create().uuid(TeamUuid(Uuid::now_v7())).name(name).await?;
+        TeamMemberRow::create().team_id(team.id).user_id(owner).role(Role::Owner.key()).await?;
+        Ok(team)
+    })
+    .await?;
+    Ok(row.into())
 }
 
 /// The team with this public id.
 ///
 /// # Errors
 /// The database.
-pub async fn team_by_uuid(pool: &store::Pool, uuid: Uuid) -> Result<Option<Team>, Error> {
-    let row: Option<TeamRow> = store::run!(pool, |p| {
-        sqlx::query_as("SELECT id, uuid, name FROM teams WHERE uuid = $1")
-            .bind(StoredUuid(uuid))
-            .fetch_optional(p)
-            .await
-    })?;
-    Ok(row.map(|(id, uuid, name)| Team { id, uuid: uuid.0, name }))
+pub async fn team_by_uuid(uuid: Uuid) -> Result<Option<Team>, Error> {
+    Ok(TeamRow::query().filter(TeamRow::uuid.eq(TeamUuid(uuid))).first().await?.map(Into::into))
 }
 
 /// `user`'s role in `team`; `None` if not a member.
 ///
 /// # Errors
 /// The database.
-pub async fn role(pool: &store::Pool, team: i64, user: i64) -> Result<Option<Role>, Error> {
-    let key: Option<String> = store::run!(pool, |p| {
-        sqlx::query_scalar("SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2")
-            .bind(team)
-            .bind(user)
-            .fetch_optional(p)
-            .await
-    })?;
-    Ok(key.as_deref().and_then(Role::from_key))
+pub async fn role(team: i64, user: i64) -> Result<Option<Role>, Error> {
+    let member = TeamMemberRow::query()
+        .filter(TeamMemberRow::team_id.eq(team) & TeamMemberRow::user_id.eq(user))
+        .first()
+        .await?;
+    Ok(member.and_then(|m| Role::from_key(&m.role)))
 }
 
 /// `user`'s membership of the team with internal id `team`; `None` if not a member (or no
@@ -176,93 +170,57 @@ pub async fn role(pool: &store::Pool, team: i64, user: i64) -> Result<Option<Rol
 ///
 /// # Errors
 /// The database.
-pub async fn membership(pool: &store::Pool, team: i64, user: i64) -> Result<Option<Membership>, Error> {
-    let row: Option<MemberRow> = store::run!(pool, |p| {
-        sqlx::query_as(
-            "SELECT t.id, t.uuid, t.name, m.role FROM teams t JOIN team_members m ON m.team_id = t.id \
-             WHERE t.id = $1 AND m.user_id = $2",
-        )
-        .bind(team)
-        .bind(user)
-        .fetch_optional(p)
-        .await
-    })?;
-    Ok(row.and_then(from_row))
+pub async fn membership(team: i64, user: i64) -> Result<Option<Membership>, Error> {
+    let row = memberships().filter(TeamRow::id.eq(team) & TeamMemberRow::user_id.eq(user)).first::<MemberOf>().await?;
+    Ok(row.and_then(membership_of))
 }
 
 /// [`membership`] for the team with this public id: what a `{team}` path parameter opens.
 ///
 /// # Errors
 /// The database.
-pub async fn membership_by_uuid(pool: &store::Pool, team: Uuid, user: i64) -> Result<Option<Membership>, Error> {
-    let row: Option<MemberRow> = store::run!(pool, |p| {
-        sqlx::query_as(
-            "SELECT t.id, t.uuid, t.name, m.role FROM teams t JOIN team_members m ON m.team_id = t.id \
-             WHERE t.uuid = $1 AND m.user_id = $2",
-        )
-        .bind(StoredUuid(team))
-        .bind(user)
-        .fetch_optional(p)
-        .await
-    })?;
-    Ok(row.and_then(from_row))
+pub async fn membership_by_uuid(team: Uuid, user: i64) -> Result<Option<Membership>, Error> {
+    let row = memberships()
+        .filter(TeamRow::uuid.eq(TeamUuid(team)) & TeamMemberRow::user_id.eq(user))
+        .first::<MemberOf>()
+        .await?;
+    Ok(row.and_then(membership_of))
 }
 
 /// Every team `user` belongs to, by team id.
 ///
 /// # Errors
 /// The database.
-pub async fn teams_of(pool: &store::Pool, user: i64) -> Result<Vec<Membership>, Error> {
-    let rows: Vec<MemberRow> = store::run!(pool, |p| {
-        sqlx::query_as(
-            "SELECT t.id, t.uuid, t.name, m.role FROM teams t JOIN team_members m ON m.team_id = t.id \
-             WHERE m.user_id = $1 ORDER BY t.id",
-        )
-        .bind(user)
-        .fetch_all(p)
-        .await
-    })?;
-    Ok(rows.into_iter().filter_map(from_row).collect())
+pub async fn teams_of(user: i64) -> Result<Vec<Membership>, Error> {
+    let rows = memberships().filter(TeamMemberRow::user_id.eq(user)).order_by(TeamRow::id).get::<MemberOf>().await?;
+    Ok(rows.into_iter().filter_map(membership_of).collect())
 }
 
 /// A team's members, by user id.
 ///
 /// # Errors
 /// The database.
-pub async fn team_members(pool: &store::Pool, team: i64) -> Result<Vec<Member>, Error> {
-    let rows: Vec<(i64, String)> = store::run!(pool, |p| {
-        sqlx::query_as("SELECT user_id, role FROM team_members WHERE team_id = $1 ORDER BY user_id")
-            .bind(team)
-            .fetch_all(p)
-            .await
-    })?;
-    Ok(rows.into_iter().filter_map(|(user_id, key)| Some(Member { user_id, role: Role::from_key(&key)? })).collect())
+pub async fn team_members(team: i64) -> Result<Vec<Member>, Error> {
+    let rows =
+        TeamMemberRow::query().filter(TeamMemberRow::team_id.eq(team)).order_by(TeamMemberRow::user_id).get().await?;
+    Ok(rows.into_iter().filter_map(|m| Some(Member { user_id: m.user_id, role: Role::from_key(&m.role)? })).collect())
 }
 
 /// The team `user` picked last (`users.current_team_id`), unchecked: it may be stale.
 ///
 /// # Errors
 /// The database.
-pub async fn current_team_id(pool: &store::Pool, user: i64) -> Result<Option<i64>, Error> {
-    let id: Option<Option<i64>> = store::run!(pool, |p| {
-        sqlx::query_scalar("SELECT current_team_id FROM users WHERE id = $1").bind(user).fetch_optional(p).await
-    })?;
-    Ok(id.flatten())
+pub async fn current_team_id(user: i64) -> Result<Option<i64>, Error> {
+    let row = TeamUserRow::query().filter(TeamUserRow::id.eq(user)).first().await?;
+    Ok(row.and_then(|u| u.current_team_id))
 }
 
 /// Store `user`'s pick; `None` clears it.
 ///
 /// # Errors
 /// The database.
-pub async fn set_current_team_id(pool: &store::Pool, user: i64, team: Option<i64>) -> Result<(), Error> {
-    store::run!(pool, |p| {
-        sqlx::query("UPDATE users SET current_team_id = $1 WHERE id = $2")
-            .bind(team)
-            .bind(user)
-            .execute(p)
-            .await
-            .map(drop)
-    })?;
+pub async fn set_current_team_id(user: i64, team: Option<i64>) -> Result<(), Error> {
+    TeamUserRow::query().filter(TeamUserRow::id.eq(user)).update().current_team_id(team).await?;
     Ok(())
 }
 
@@ -272,12 +230,12 @@ pub async fn set_current_team_id(pool: &store::Pool, user: i64, team: Option<i64
 ///
 /// # Errors
 /// The database.
-pub async fn current(pool: &store::Pool, session: &dyn SessionData, user: i64) -> Result<Option<Membership>, Error> {
+pub async fn current(session: &dyn SessionData, user: i64) -> Result<Option<Membership>, Error> {
     let cached = session.get(CURRENT_TEAM).as_ref().and_then(Value::as_i64);
-    let saved = current_team_id(pool, user).await?;
+    let saved = current_team_id(user).await?;
     let mut found = None;
     for id in [cached, saved].into_iter().flatten() {
-        found = membership(pool, id, user).await?;
+        found = membership(id, user).await?;
         if found.is_some() {
             break;
         }
@@ -290,7 +248,7 @@ pub async fn current(pool: &store::Pool, session: &dyn SessionData, user: i64) -
                 session.take(CURRENT_TEAM);
             }
             if saved.is_some() {
-                set_current_team_id(pool, user, None).await?;
+                set_current_team_id(user, None).await?;
             }
         }
     }
@@ -302,13 +260,8 @@ pub async fn current(pool: &store::Pool, session: &dyn SessionData, user: i64) -
 ///
 /// # Errors
 /// The database.
-pub async fn set_current(
-    pool: &store::Pool,
-    session: &dyn SessionData,
-    user: i64,
-    membership: &Membership,
-) -> Result<(), Error> {
-    set_current_team_id(pool, user, Some(membership.team.id)).await?;
+pub async fn set_current(session: &dyn SessionData, user: i64, membership: &Membership) -> Result<(), Error> {
+    set_current_team_id(user, Some(membership.team.id)).await?;
     session.put(CURRENT_TEAM, membership.team.id.into());
     Ok(())
 }
@@ -317,8 +270,8 @@ pub async fn set_current(
 ///
 /// # Errors
 /// The database.
-pub async fn clear_current(pool: &store::Pool, session: &dyn SessionData, user: i64) -> Result<(), Error> {
-    set_current_team_id(pool, user, None).await?;
+pub async fn clear_current(session: &dyn SessionData, user: i64) -> Result<(), Error> {
+    set_current_team_id(user, None).await?;
     session.take(CURRENT_TEAM);
     Ok(())
 }
@@ -328,14 +281,9 @@ pub async fn clear_current(pool: &store::Pool, session: &dyn SessionData, user: 
 ///
 /// # Errors
 /// The database.
-pub async fn switch(
-    pool: &store::Pool,
-    session: &dyn SessionData,
-    user: i64,
-    team: Uuid,
-) -> Result<Option<Membership>, Error> {
-    let Some(m) = membership_by_uuid(pool, team, user).await? else { return Ok(None) };
-    set_current(pool, session, user, &m).await?;
+pub async fn switch(session: &dyn SessionData, user: i64, team: Uuid) -> Result<Option<Membership>, Error> {
+    let Some(m) = membership_by_uuid(team, user).await? else { return Ok(None) };
+    set_current(session, user, &m).await?;
     Ok(Some(m))
 }
 
@@ -343,9 +291,9 @@ pub async fn switch(
 ///
 /// # Errors
 /// The database.
-pub async fn picker(pool: &store::Pool, session: &dyn SessionData, user: i64) -> Result<Vec<TeamItem>, Error> {
-    let current = current(pool, session, user).await?.map(|m| m.team.id);
-    Ok(teams_of(pool, user)
+pub async fn picker(session: &dyn SessionData, user: i64) -> Result<Vec<TeamItem>, Error> {
+    let current = current(session, user).await?.map(|m| m.team.id);
+    Ok(teams_of(user)
         .await?
         .into_iter()
         .map(|m| TeamItem { current: current == Some(m.team.id), uuid: m.team.uuid, name: m.team.name, role: m.role })
@@ -392,8 +340,8 @@ pub enum Guard {
 ///
 /// # Errors
 /// The database.
-pub async fn guard(pool: &store::Pool, session: &dyn SessionData, user: i64, visit: Visit<'_>) -> Result<Guard, Error> {
-    if let Some(m) = current(pool, session, user).await? {
+pub async fn guard(session: &dyn SessionData, user: i64, visit: Visit<'_>) -> Result<Guard, Error> {
+    if let Some(m) = current(session, user).await? {
         return Ok(Guard::Pass(m));
     }
     if visit.json {
@@ -402,7 +350,7 @@ pub async fn guard(pool: &store::Pool, session: &dyn SessionData, user: i64, vis
     if visit.get {
         remember_intended(session, visit.path_and_query);
     }
-    let has_team = !teams_of(pool, user).await?.is_empty();
+    let has_team = !teams_of(user).await?.is_empty();
     Ok(Guard::Redirect(if has_team { SELECT_PATH } else { CREATE_PATH }))
 }
 

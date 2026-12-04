@@ -142,13 +142,31 @@ async fn pass(pool: &store::Pool, n: u32) -> Vec<(&'static str, usize)> {
     counts
 }
 
+/// Check out every connection the pool allows at once, so each is open (and has run its setup
+/// statements) before anything is counted.
+async fn open_every_connection(pool: &store::Pool) {
+    macro_rules! open {
+        ($p:expr) => {{
+            let mut held = Vec::new();
+            for _ in 0..$p.options().get_max_connections() {
+                held.push($p.acquire().await.expect("connection"));
+            }
+        }};
+    }
+    match pool {
+        store::Pool::Sqlite(p) => open!(p),
+        store::Pool::Postgres(p) => open!(p),
+    }
+}
+
 #[tokio::test]
 async fn statements_per_user_store_method() {
     install_counter();
     let t = TestApp::new().await;
     let pool = t.app.pool.clone();
-    // The first pass opens the pool's connections (Postgres has five), which logs statements
-    // of its own; the second counts only the methods.
+    // Opening a connection logs statements of its own: open them all first, and warm up with a
+    // first pass; the second counts only the methods.
+    open_every_connection(&pool).await;
     let counts = t.laravel.scope(async || (pass(&pool, 1).await, pass(&pool, 2).await).1).await;
     let postgres = pool.is_postgres();
     let mut over = Vec::new();

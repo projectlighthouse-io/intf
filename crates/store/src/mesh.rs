@@ -17,12 +17,9 @@ use crate::{
         self,
         machines::Machine,
         mesh::{self as m},
+        metrics as mm,
     },
 };
-
-/// Every column `MachineMetric` reads.
-const METRIC: &str = "machine_id, recorded_at, cpu_pct, load_1m, mem_used_bytes, disk_used_bytes, temp_c, swap_used_bytes, \
-     net_rx_bytes, net_tx_bytes";
 
 /// Every column `PingRun` reads.
 const PING: &str =
@@ -97,29 +94,36 @@ impl MeshLinkStore for SqliteStore {
 }
 
 impl MetricsStore for SqliteStore {
-    async fn record_metric(&self, m: MachineMetric) -> StoreResult<()> {
-        run!(&self.pool, |p| {
-            sqlx::query(sqlx::AssertSqlSafe(&*format!(
-                "INSERT INTO machine_metrics ({METRIC}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING"
-            )))
-            .bind(m.machine_id)
-            .bind(m.recorded_at)
-            .bind(m.cpu_pct)
-            .bind(m.load_1m)
-            .bind(m.mem_used_bytes)
-            .bind(m.disk_used_bytes)
-            .bind(m.temp_c)
-            .bind(m.swap_used_bytes)
-            .bind(m.net_rx_bytes)
-            .bind(m.net_tx_bytes)
-            .execute(p)
+    async fn record_metric(&self, s: MachineMetric) -> StoreResult<()> {
+        self.in_app(async move {
+            // The first sample for a (machine, second) wins: the conflict "updates" the key to
+            // itself, as `ON CONFLICT DO NOTHING` did (a model upsert needs an update column).
+            mm::MachineMetric::upsert(
+                [row!(mm::MachineMetric {
+                    machine_id: s.machine_id.0,
+                    recorded_at: s.recorded_at,
+                    cpu_pct: s.cpu_pct,
+                    load_1m: s.load_1m,
+                    mem_used_bytes: s.mem_used_bytes.map(|b| b.0),
+                    disk_used_bytes: s.disk_used_bytes.map(|b| b.0),
+                    temp_c: s.temp_c,
+                    swap_used_bytes: s.swap_used_bytes.map(|b| b.0),
+                    net_rx_bytes: s.net_rx_bytes.map(|b| b.0),
+                    net_tx_bytes: s.net_tx_bytes.map(|b| b.0),
+                })],
+                (mm::MachineMetric::machine_id, mm::MachineMetric::recorded_at),
+                (mm::MachineMetric::machine_id,),
+            )
             .await
-            .map_err(sqlx_db)?;
+            .map_err(models::db)?;
             Ok(())
         })
+        .await
     }
 
     async fn roll_up(&self, size: RollupSize, from: Timestamp, to: Timestamp) -> StoreResult<u64> {
+        // Raw (crates/store/RAW_SQL.md): one `INSERT … SELECT … GROUP BY … ON CONFLICT DO
+        // UPDATE`; the builder's `insert_using` has no conflict clause.
         // Both databases: integer division buckets, CAST keeps Postgres from returning NUMERIC.
         let sql = match size {
             RollupSize::Minute => {
@@ -158,56 +162,55 @@ impl MetricsStore for SqliteStore {
     }
 
     async fn rollups(&self, machine: MachineId, size: RollupSize, since: Timestamp) -> StoreResult<Vec<MetricRollup>> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(
-                "SELECT bucket_at, cpu_avg, cpu_max, mem_used_avg, disk_used_max, net_rx_bytes, net_tx_bytes \
-             FROM metric_rollups \
-             WHERE machine_id = $1 AND size = $2 AND bucket_at >= $3 \
-             ORDER BY bucket_at",
-            )
-            .bind(machine)
-            .bind(size)
-            .bind(since)
-            .fetch_all(p)
-            .await
-            .map_err(sqlx_db)
+        self.in_app(async move {
+            let rows = mm::MetricRollup::query()
+                .filter(
+                    mm::MetricRollup::machine_id.eq(machine.0)
+                        & mm::MetricRollup::size.eq(size)
+                        & mm::MetricRollup::bucket_at.ge(since),
+                )
+                .order_by(mm::MetricRollup::bucket_at)
+                .get()
+                .await
+                .map_err(models::db)?;
+            Ok(rows.into_iter().map(Into::into).collect())
         })
+        .await
     }
 
     async fn prune_rollups(&self, size: RollupSize, before: Timestamp) -> StoreResult<u64> {
-        run!(&self.pool, |p| {
-            let done = sqlx::query("DELETE FROM metric_rollups WHERE size = $1 AND bucket_at < $2")
-                .bind(size)
-                .bind(before)
-                .execute(p)
+        self.in_app(async move {
+            mm::MetricRollup::query()
+                .filter(mm::MetricRollup::size.eq(size) & mm::MetricRollup::bucket_at.lt(before))
+                .delete()
                 .await
-                .map_err(sqlx_db)?;
-            Ok(done.rows_affected())
+                .map_err(models::db)
         })
+        .await
     }
 
     async fn metrics(&self, machine: MachineId, since: Timestamp) -> StoreResult<Vec<MachineMetric>> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "SELECT {METRIC} FROM machine_metrics WHERE machine_id = $1 AND recorded_at >= $2 ORDER BY recorded_at"
-            )))
-            .bind(machine)
-            .bind(since)
-            .fetch_all(p)
-            .await
-            .map_err(sqlx_db)
+        self.in_app(async move {
+            let rows = mm::MachineMetric::query()
+                .filter(mm::MachineMetric::machine_id.eq(machine.0) & mm::MachineMetric::recorded_at.ge(since))
+                .order_by(mm::MachineMetric::recorded_at)
+                .get()
+                .await
+                .map_err(models::db)?;
+            Ok(rows.into_iter().map(Into::into).collect())
         })
+        .await
     }
 
     async fn prune_metrics(&self, before: Timestamp) -> StoreResult<u64> {
-        run!(&self.pool, |p| {
-            let done = sqlx::query("DELETE FROM machine_metrics WHERE recorded_at < $1")
-                .bind(before)
-                .execute(p)
+        self.in_app(async move {
+            mm::MachineMetric::query()
+                .filter(mm::MachineMetric::recorded_at.lt(before))
+                .delete()
                 .await
-                .map_err(sqlx_db)?;
-            Ok(done.rows_affected())
+                .map_err(models::db)
         })
+        .await
     }
 }
 

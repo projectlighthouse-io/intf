@@ -28,8 +28,10 @@
 //! - Errors become store errors through [`db`].
 
 mod known_devices;
+pub(crate) mod logs;
 pub(crate) mod machines;
 pub(crate) mod mesh;
+pub(crate) mod metrics;
 
 pub(crate) use known_devices::KnownDevice;
 

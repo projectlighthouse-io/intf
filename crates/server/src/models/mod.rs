@@ -13,5 +13,7 @@
 //! Model queries need an application context: every request, command and task has one.
 
 mod api_tokens;
+mod users;
 
 pub(crate) use api_tokens::ApiTokenRow;
+pub(crate) use users::{EmailVerificationRow, PasswordResetRow, SocialAccountRow, UserRow};

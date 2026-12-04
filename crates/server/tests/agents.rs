@@ -176,11 +176,11 @@ async fn quiet_machines_go_offline_and_stuck_joins_fail() {
     // The panel was down for 200 s; 30 s after it started, the hub's last beat is 230 s old.
     let started = Timestamp::now().plus(Duration::from_secs(200));
     let soon = started.plus(Duration::from_secs(30));
-    server::agents::watch::tick(&s.t.app, soon, started).await.expect("tick");
+    s.t.laravel.scope(async || server::agents::watch::tick(&s.t.app, soon, started).await).await.expect("tick");
     assert_eq!(s.machine("droplet").await.machine.status, MachineStatus::Online, "agents get time to reconnect");
 
     let later = started.plus(Duration::from_secs(300));
-    server::agents::watch::tick(&s.t.app, later, started).await.expect("tick");
+    s.t.laravel.scope(async || server::agents::watch::tick(&s.t.app, later, started).await).await.expect("tick");
     assert_eq!(s.machine("droplet").await.machine.status, MachineStatus::Offline);
     let pi = s.machine("pi").await;
     assert_eq!(pi.machine.status, MachineStatus::JoinFailed);
@@ -725,11 +725,19 @@ async fn maintenance_silences_alerts_and_actions_need_the_name() {
     drop(m._stops);
     m.s.t.app.store.record_presence(m.pi.id, update, long_ago).await.expect("presence");
     m.s.t.app.store.mark_stale_offline(Timestamp(Timestamp::now().0 - 60)).await.expect("offline");
-    server::alerts::evaluate::tick(&m.s.t.app, Timestamp::now()).await.expect("tick");
+    m.s.t
+        .laravel
+        .scope(async || server::alerts::evaluate::tick(&m.s.t.app, Timestamp::now()).await)
+        .await
+        .expect("tick");
     assert!(m.s.t.app.store.notifications(domain::ids::UserId(1), None, 10).await.expect("bell").is_empty());
     // Over: the alert fires.
     m.s.t.app.store.set_maintenance(m.pi.id, None, Timestamp::now()).await.expect("end");
-    server::alerts::evaluate::tick(&m.s.t.app, Timestamp::now()).await.expect("tick");
+    m.s.t
+        .laravel
+        .scope(async || server::alerts::evaluate::tick(&m.s.t.app, Timestamp::now()).await)
+        .await
+        .expect("tick");
     assert_eq!(
         m.s.t.app.store.notifications(domain::ids::UserId(1), None, 10).await.expect("bell")[0].title,
         "pi went offline"

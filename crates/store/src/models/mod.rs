@@ -27,9 +27,11 @@
 //!   mix the two in one transaction (on in-memory SQLite, with one connection, it hangs).
 //! - Errors become store errors through [`db`].
 
+mod access;
 mod activity;
 mod known_devices;
 
+pub(crate) use access::{AccessRule, FirewallState};
 pub(crate) use activity::{ActivityEvent, Notification};
 pub(crate) use known_devices::KnownDevice;
 

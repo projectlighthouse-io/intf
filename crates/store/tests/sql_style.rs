@@ -290,18 +290,14 @@ const RAW_SQL: &[(&str, usize)] = &[
     ("crates/server/src/reencrypt.rs", 4),
     ("crates/server/src/session_store.rs", 10),
     ("crates/server/src/sessions.rs", 3),
-    ("crates/store/src/lib.rs", 1),
     ("crates/store/src/teams.rs", 4),
     // One-statement atomic writes a model can't express (RAW_SQL.md table).
     ("crates/server/src/social.rs", 1),
     ("crates/server/src/users.rs", 1),
     ("crates/store/src/access.rs", 1),
     ("crates/store/src/alerts.rs", 1),
-    // Waves 5, 6, 10: set when they merge.
-    ("crates/store/src/connections.rs", 4),
-    ("crates/store/src/logs.rs", 8),
-    ("crates/store/src/machines.rs", 27),
-    ("crates/store/src/mesh.rs", 18),
+    ("crates/store/src/machines.rs", 1),
+    ("crates/store/src/mesh.rs", 2),
 ];
 
 #[test]

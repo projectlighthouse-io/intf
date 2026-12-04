@@ -32,6 +32,10 @@ mod activity;
 mod alerts;
 mod join;
 mod known_devices;
+pub(crate) mod logs;
+pub(crate) mod machines;
+pub(crate) mod mesh;
+pub(crate) mod metrics;
 mod pools;
 mod rollouts;
 

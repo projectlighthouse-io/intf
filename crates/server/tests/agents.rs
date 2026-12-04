@@ -48,7 +48,12 @@ impl Setup {
         t.sam_with_team().await;
         let uuid = t.create_pool(json!({ "name": "home" })).await;
         let server = t.listen().await;
-        let pool = t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await.expect("db").expect("pool");
+        let pool = t
+            .laravel
+            .scope(async || t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await)
+            .await
+            .expect("db")
+            .expect("pool");
         Self { t, server, pool }
     }
 
@@ -108,7 +113,12 @@ async fn hub_then_spoke_join_and_come_online() {
     let (wg, _) = fake();
     let err = agent::join(&s.opts(&token, "pi", vec![]), &wg).await.expect_err("no hub");
     assert!(matches!(&err, agent::Error::Refused { code, .. } if code == "no_hub"), "{err}");
-    let t = s.t.app.store.find_join_token(&server::secrets::hash(&token)).await.expect("db").expect("token");
+    let t =
+        s.t.laravel
+            .scope(async || s.t.app.store.find_join_token(&server::secrets::hash(&token)).await)
+            .await
+            .expect("db")
+            .expect("token");
     assert_eq!(t.use_count, 0, "refused before spending");
 
     // A public machine joins and becomes the hub.
@@ -119,7 +129,12 @@ async fn hub_then_spoke_join_and_come_online() {
     assert_eq!(first.address.to_string(), "10.80.0.1/24");
     let hub = s.machine("droplet").await;
     assert_eq!(
-        s.t.app.store.pool_by_id(s.pool.id).await.expect("db").expect("pool").hub_machine_id,
+        s.t.laravel
+            .scope(async || s.t.app.store.pool_by_id(s.pool.id).await)
+            .await
+            .expect("db")
+            .expect("pool")
+            .hub_machine_id,
         Some(hub.machine.id)
     );
 
@@ -143,7 +158,12 @@ async fn hub_then_spoke_join_and_come_online() {
     pi_fake.handshake(Timestamp::now().secs());
     eventually("pi online", async || s.machine("pi").await.machine.status == MachineStatus::Online).await;
 
-    let attempt = s.t.app.store.latest_attempt(pi.machine.id).await.expect("db").expect("attempt");
+    let attempt =
+        s.t.laravel
+            .scope(async || s.t.app.store.latest_attempt(pi.machine.id).await)
+            .await
+            .expect("db")
+            .expect("attempt");
     assert_eq!(attempt.status(), JoinAttemptStatus::Succeeded);
     let pi = s.machine("pi").await;
     assert!(pi.presence.behind_nat && pi.presence.last_seen_at.is_some());
@@ -176,17 +196,22 @@ async fn quiet_machines_go_offline_and_stuck_joins_fail() {
     // The panel was down for 200 s; 30 s after it started, the hub's last beat is 230 s old.
     let started = Timestamp::now().plus(Duration::from_secs(200));
     let soon = started.plus(Duration::from_secs(30));
-    server::agents::watch::tick(&s.t.app, soon, started).await.expect("tick");
+    s.t.laravel.scope(async || server::agents::watch::tick(&s.t.app, soon, started).await).await.expect("tick");
     assert_eq!(s.machine("droplet").await.machine.status, MachineStatus::Online, "agents get time to reconnect");
 
     let later = started.plus(Duration::from_secs(300));
-    server::agents::watch::tick(&s.t.app, later, started).await.expect("tick");
+    s.t.laravel.scope(async || server::agents::watch::tick(&s.t.app, later, started).await).await.expect("tick");
     assert_eq!(s.machine("droplet").await.machine.status, MachineStatus::Offline);
     let pi = s.machine("pi").await;
     assert_eq!(pi.machine.status, MachineStatus::JoinFailed);
     let ping = domain::store::PingStore::latest_ping(&s.t.app.store, pi.machine.id).await.expect("db").expect("run");
     assert_eq!(ping.replies.map(|r| r.0), Some(vec![None; 4]), "unanswered: every packet lost");
-    let attempt = s.t.app.store.latest_attempt(pi.machine.id).await.expect("db").expect("attempt");
+    let attempt =
+        s.t.laravel
+            .scope(async || s.t.app.store.latest_attempt(pi.machine.id).await)
+            .await
+            .expect("db")
+            .expect("attempt");
     assert_eq!(attempt.last_error.map(|e| e.0.kind.code()), Some(JoinErrorCode::HandshakeTimeout));
 
     let log = s.t.app.store.activity(s.pool.team_id, None, 50).await.expect("log");
@@ -289,7 +314,7 @@ async fn machine_page_shows_metrics_links_and_peers() {
     assert_eq!(hour["props"]["history"]["points"][0]["cpu"], 12.5);
     // After a watch pass the minute rollups feed the 24-hour chart.
     let now = Timestamp::now();
-    server::agents::watch::tick(&m.s.t.app, now, now).await.expect("tick");
+    m.s.t.laravel.scope(async || server::agents::watch::tick(&m.s.t.app, now, now).await).await.expect("tick");
     let day = m.s.t.visit(&m.path(&m.pi)).await.json();
     assert_eq!(day["props"]["history"]["points"][0]["cpu"], 12.5);
     assert_eq!(props["peers"][0]["name"], "droplet");
@@ -471,7 +496,12 @@ async fn add_machine_page_runs_a_join_live() {
     })
     .await;
     // The page moves on to the result; after that, Add machine starts over.
-    let a = s.t.app.store.latest_attempt(s.machine("droplet").await.machine.id).await.expect("db").expect("attempt");
+    let a =
+        s.t.laravel
+            .scope(async || s.t.app.store.latest_attempt(s.machine("droplet").await.machine.id).await)
+            .await
+            .expect("db")
+            .expect("attempt");
     let joined = s.t.visit(&format!("/pools/{}/join-attempts/{}", s.pool.uuid, a.uuid)).await.json();
     assert_eq!(joined["component"], "machines/joined");
     assert_eq!(joined["props"]["attempt"]["machine_name"], "droplet");
@@ -561,7 +591,7 @@ async fn access_rules_reach_the_agents_firewalls_and_fail_closed() {
     };
     let by = domain::ids::UserId(1);
     s.t.app.store.create_access_rule(s.pool.id, spec.clone(), by, Timestamp::now()).await.expect("rule");
-    server::agents::push_pool(&s.t.app, s.pool.id).await;
+    s.t.laravel.scope(async || server::agents::push_pool(&s.t.app, s.pool.id).await).await;
     eventually("rules applied", async || pi_fw.lock().expect("lock").rules.is_some()).await;
     let rules = pi_fw.lock().expect("lock").rules.clone().expect("rules");
     assert_eq!(rules.allow.len(), 1);
@@ -607,7 +637,7 @@ async fn access_rules_reach_the_agents_firewalls_and_fail_closed() {
         )
         .await
         .expect("rule");
-    server::agents::push_pool(&s.t.app, s.pool.id).await;
+    s.t.laravel.scope(async || server::agents::push_pool(&s.t.app, s.pool.id).await).await;
     eventually("failed closed", async || {
         let states = s.t.app.store.firewall_states(s.pool.id).await.expect("states");
         !pi_wg.is_up()
@@ -671,7 +701,12 @@ async fn a_chatty_machine_is_held_to_its_log_budget() {
     t.sam_with_team().await;
     let uuid = t.create_pool(json!({ "name": "home" })).await;
     let server = t.listen().await;
-    let pool = t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await.expect("db").expect("pool");
+    let pool = t
+        .laravel
+        .scope(async || t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await)
+        .await
+        .expect("db")
+        .expect("pool");
     let s = Setup { t, server, pool };
     let token = s.token(5).await;
     let (hub_host, hub_wg) = fake();
@@ -725,11 +760,19 @@ async fn maintenance_silences_alerts_and_actions_need_the_name() {
     drop(m._stops);
     m.s.t.app.store.record_presence(m.pi.id, update, long_ago).await.expect("presence");
     m.s.t.app.store.mark_stale_offline(Timestamp(Timestamp::now().0 - 60)).await.expect("offline");
-    server::alerts::evaluate::tick(&m.s.t.app, Timestamp::now()).await.expect("tick");
+    m.s.t
+        .laravel
+        .scope(async || server::alerts::evaluate::tick(&m.s.t.app, Timestamp::now()).await)
+        .await
+        .expect("tick");
     assert!(m.s.t.app.store.notifications(domain::ids::UserId(1), None, 10).await.expect("bell").is_empty());
     // Over: the alert fires.
     m.s.t.app.store.set_maintenance(m.pi.id, None, Timestamp::now()).await.expect("end");
-    server::alerts::evaluate::tick(&m.s.t.app, Timestamp::now()).await.expect("tick");
+    m.s.t
+        .laravel
+        .scope(async || server::alerts::evaluate::tick(&m.s.t.app, Timestamp::now()).await)
+        .await
+        .expect("tick");
     assert_eq!(
         m.s.t.app.store.notifications(domain::ids::UserId(1), None, 10).await.expect("bell")[0].title,
         "pi went offline"

@@ -37,8 +37,12 @@ async fn make_use_and_revoke_tokens() {
 
     // The secret works exactly once, through the store an agent's join will use.
     let hash = server::secrets::hash(&secret);
-    assert!(t.app.store.use_join_token(&hash, Timestamp::now()).await.expect("db").is_ok());
-    assert!(t.app.store.use_join_token(&hash, Timestamp::now()).await.expect("db").is_err());
+    assert!(
+        t.laravel.scope(async || t.app.store.use_join_token(&hash, Timestamp::now()).await).await.expect("db").is_ok()
+    );
+    assert!(
+        t.laravel.scope(async || t.app.store.use_join_token(&hash, Timestamp::now()).await).await.expect("db").is_err()
+    );
     assert_eq!(t.visit(&format!("{base}/settings/tokens")).await.json()["props"]["tokens"][0]["state"], "used");
 
     t.post(&format!("{base}/tokens"), json!({ "name": "bulk", "max_uses": "5", "expires_in_s": 86400 })).await;
@@ -51,8 +55,13 @@ async fn make_use_and_revoke_tokens() {
     let res = t.request("DELETE", &format!("{base}/tokens/{}", uuid::Uuid::now_v7()), None).await;
     assert_eq!(res.status, StatusCode::NOT_FOUND);
 
-    let pool = t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await.expect("db").expect("pool");
-    assert_eq!(t.app.store.join_tokens(pool.id).await.expect("tokens").len(), 2);
+    let pool = t
+        .laravel
+        .scope(async || t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await)
+        .await
+        .expect("db")
+        .expect("pool");
+    assert_eq!(t.laravel.scope(async || t.app.store.join_tokens(pool.id).await).await.expect("tokens").len(), 2);
 }
 
 #[tokio::test]

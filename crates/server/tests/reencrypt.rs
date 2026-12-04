@@ -21,7 +21,12 @@ async fn toolkit_sealed_channels_are_rewritten_once() {
     let t = TestApp::new().await;
     t.sam_with_team().await;
     let uuid = t.create_pool(json!({ "name": "home" })).await;
-    let pool = t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await.expect("db").expect("pool");
+    let pool = t
+        .laravel
+        .scope(async || t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await)
+        .await
+        .expect("db")
+        .expect("pool");
 
     // Sealed the way the app did before: the toolkit's crypt, with the same APP_KEY.
     use configured::ExposeSecret;

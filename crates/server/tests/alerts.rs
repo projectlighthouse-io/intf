@@ -77,7 +77,12 @@ async fn offline_alert_opens_once_sends_signed_and_closes() {
     let t = TestApp::new().await;
     t.sam_with_team().await;
     let uuid = t.create_pool(json!({ "name": "home" })).await;
-    let pool = t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await.expect("db").expect("pool");
+    let pool = t
+        .laravel
+        .scope(async || t.app.store.find_pool(uuid.parse::<PoolUuid>().expect("uuid")).await)
+        .await
+        .expect("db")
+        .expect("pool");
     let new = NewMachine {
         pool_id: pool.id,
         name: "pi".parse().expect("name"),
@@ -114,8 +119,8 @@ async fn offline_alert_opens_once_sends_signed_and_closes() {
     t.app.store.record_presence(m.id, update.clone(), long_ago).await.expect("presence");
     t.app.store.mark_stale_offline(Timestamp(now.0 - 60)).await.expect("offline");
 
-    evaluate::tick(&t.app, now).await.expect("tick");
-    evaluate::tick(&t.app, Timestamp(now.0 + 5)).await.expect("tick again");
+    t.laravel.scope(async || evaluate::tick(&t.app, now).await).await.expect("tick");
+    t.laravel.scope(async || evaluate::tick(&t.app, Timestamp(now.0 + 5)).await).await.expect("tick again");
     assert_eq!(deliver::pass(&t.app, Timestamp::now()).await.expect("pass"), 1, "opened once, sent once");
     let got = rx.bodies();
     assert_eq!((got[0]["event"].as_str(), got[0]["title"].as_str()), (Some("opened"), Some("pi went offline")));
@@ -137,8 +142,8 @@ async fn offline_alert_opens_once_sends_signed_and_closes() {
 
     // Back online: closes once, through the "back online" rule.
     t.app.store.set_status(m.id, MachineStatus::Online, now).await.expect("online");
-    evaluate::tick(&t.app, Timestamp(now.0 + 10)).await.expect("tick");
-    evaluate::tick(&t.app, Timestamp(now.0 + 15)).await.expect("tick again");
+    t.laravel.scope(async || evaluate::tick(&t.app, Timestamp(now.0 + 10)).await).await.expect("tick");
+    t.laravel.scope(async || evaluate::tick(&t.app, Timestamp(now.0 + 15)).await).await.expect("tick again");
     // The receiver fails this one: it's kept for a retry, not lost.
     *rx.status.lock().expect("lock") = 500;
     assert_eq!(deliver::pass(&t.app, Timestamp::now()).await.expect("pass"), 1);

@@ -27,9 +27,13 @@
 //!   mix the two in one transaction (on in-memory SQLite, with one connection, it hangs).
 //! - Errors become store errors through [`db`].
 
+mod join;
 mod known_devices;
+mod pools;
 
+pub(crate) use join::{JoinAttemptRow, JoinTokenRow};
 pub(crate) use known_devices::KnownDevice;
+pub(crate) use pools::PoolRow;
 
 use domain::{store::StoreError, time::Timestamp};
 use laravel::{
@@ -38,14 +42,12 @@ use laravel::{
 };
 
 /// A model whose table soft-deletes rows by setting `deleted_at`.
-#[expect(dead_code, reason = "first implemented by pools (wave 4) and alert_channels (wave 8)")]
 pub(crate) trait SoftDeletes: Model {
     /// The `deleted_at` column.
     const DELETED_AT: Column<Self, Option<Timestamp>>;
 }
 
 /// Only rows that aren't soft-deleted: `Pool::query().scope(alive)`.
-#[expect(dead_code, reason = "first used by pools (wave 4)")]
 pub(crate) fn alive<M: SoftDeletes>(query: db::Builder<M>) -> db::Builder<M> {
     query.filter(M::DELETED_AT.is_null())
 }
@@ -70,6 +72,26 @@ pub(crate) fn db(e: laravel::Error) -> StoreError {
         _ if e.is::<laravel::model::ModelNotFound>() => StoreError::NotFound,
         _ => StoreError::Db(Box::new(Laravel(e))),
     }
+}
+
+/// A Laravel database error as a store error, with a unique-constraint failure as
+/// [`StoreError::Taken`]: `fields` pairs a column (SQLite's message) or constraint name
+/// (Postgres's) with the field reported, as [`crate::unique`] does for raw SQL.
+pub(crate) fn unique(e: laravel::Error, fields: &[(&str, &'static str)]) -> StoreError {
+    if let Some(d) =
+        e.downcast_ref::<sqlx::Error>().and_then(sqlx::Error::as_database_error).filter(|d| d.is_unique_violation())
+    {
+        let msg = format!("{} {}", d.message(), d.constraint().unwrap_or_default());
+        if let Some((_, field)) = fields.iter().find(|(column, _)| msg.contains(column)) {
+            return StoreError::Taken(field);
+        }
+    }
+    db(e)
+}
+
+/// A column value that failed its domain check on the way out of a row.
+pub(crate) fn corrupt<E: std::fmt::Display>(column: &'static str) -> impl FnOnce(E) -> StoreError {
+    move |e| StoreError::Corrupt(format!("{column}: {e}"))
 }
 
 /// A Laravel error as a `std::error::Error`, for [`StoreError::Db`].

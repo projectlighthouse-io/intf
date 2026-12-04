@@ -3,8 +3,14 @@
 
 use std::time::Duration;
 
-use domain::{ids::UserUuid, time::Stamp};
+use domain::{ids::UserUuid, time::Timestamp};
+use laravel::{
+    db,
+    model::{create, row, update},
+};
 use serde::Serialize;
+
+use crate::models::{EmailVerificationRow, PasswordResetRow, UserRow};
 
 /// Every column `User` reads.
 const USER: &str = "id, uuid, name, email, password_hash, remember_token, email_verified_at, password_changed_at";
@@ -78,60 +84,64 @@ impl UserStore {
     }
 
     /// The user with this address, ignoring case.
-    pub async fn by_email(&self, email: &str) -> Result<Option<User>, sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!("SELECT {USER} FROM users WHERE LOWER(email) = LOWER($1)")))
-                .bind(email)
-                .fetch_optional(p)
-                .await
-        })
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn by_email(&self, email: &str) -> laravel::Result<Option<User>> {
+        let row = UserRow::query().filter(db::raw!("LOWER(email) = LOWER({email})")).first().await?;
+        Ok(row.map(User::from))
     }
 
     /// The user with this internal id.
-    pub async fn by_id(&self, id: i64) -> Result<Option<User>, sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!("SELECT {USER} FROM users WHERE id = $1")))
-                .bind(id)
-                .fetch_optional(p)
-                .await
-        })
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn by_id(&self, id: i64) -> laravel::Result<Option<User>> {
+        Ok(UserRow::query().find(id).await?.map(User::from))
     }
 
     /// Store a new password hash (a rehash, or a changed password).
-    pub async fn store_password_hash(&self, id: i64, hash: &str) -> Result<(), sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2").bind(hash).bind(id).execute(p).await?;
-            Ok(())
-        })
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn store_password_hash(&self, id: i64, hash: &str) -> laravel::Result<()> {
+        update!(UserRow::query().filter(UserRow::id.eq(id)) { password_hash: Some(hash) }).await?;
+        Ok(())
     }
 
     /// Store a new "remember me" token.
-    pub async fn store_remember_token(&self, id: i64, token: &str) -> Result<(), sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query("UPDATE users SET remember_token = $1 WHERE id = $2").bind(token).bind(id).execute(p).await?;
-            Ok(())
-        })
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn store_remember_token(&self, id: i64, token: &str) -> laravel::Result<()> {
+        update!(UserRow::query().filter(UserRow::id.eq(id)) { remember_token: Some(token) }).await?;
+        Ok(())
     }
 
     /// Whether any account exists. Before the first one, sign-up is open.
-    pub async fn any(&self) -> Result<bool, sqlx::Error> {
-        store::run!(&self.pool, |p| { sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users)").fetch_one(p).await })
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn any(&self) -> laravel::Result<bool> {
+        UserRow::query().exists().await
     }
 
     /// Change the display name.
-    pub async fn set_name(&self, id: i64, name: &str) -> Result<(), sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query("UPDATE users SET name = $1 WHERE id = $2").bind(name).bind(id).execute(p).await?;
-            Ok(())
-        })
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn set_name(&self, id: i64, name: &str) -> laravel::Result<()> {
+        update!(UserRow::query().filter(UserRow::id.eq(id)) { name: Some(name) }).await?;
+        Ok(())
     }
 
     /// Record that the password just changed.
-    pub async fn password_changed(&self, id: i64, at: i64) -> Result<(), sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query("UPDATE users SET password_changed_at = $1 WHERE id = $2").bind(at).bind(id).execute(p).await?;
-            Ok(())
-        })
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn password_changed(&self, id: i64, at: i64) -> laravel::Result<()> {
+        update!(UserRow::query().filter(UserRow::id.eq(id)) { password_changed_at: Some(at) }).await?;
+        Ok(())
     }
 }
 
@@ -186,8 +196,8 @@ pub enum ResetError {
     Other(String),
 }
 
-impl From<sqlx::Error> for ResetError {
-    fn from(e: sqlx::Error) -> Self {
+impl From<laravel::Error> for ResetError {
+    fn from(e: laravel::Error) -> Self {
         Self::Other(e.to_string())
     }
 }
@@ -209,16 +219,13 @@ pub enum VerifyError {
     InvalidToken,
     /// The database.
     #[error("email verification failed: {0}")]
-    Other(#[from] sqlx::Error),
+    Other(laravel::Error),
 }
 
-/// A stored verification link.
-struct Verification {
-    id: i64,
-    user: i64,
-    email: String,
-    expires_at: i64,
-    verified_at: Option<i64>,
+impl From<laravel::Error> for VerifyError {
+    fn from(e: laravel::Error) -> Self {
+        Self::Other(e)
+    }
 }
 
 /// "Forgot password" (one hashed token per user, `password_resets`) and email verification
@@ -239,29 +246,23 @@ impl UserStore {
             return Err(ResetError::Throttled);
         }
         let token = random_token();
-        let hash = hash_token(&token);
-        store::run!(&self.pool, |p| {
-            let mut tx = p.begin().await?;
-            sqlx::query("DELETE FROM password_resets WHERE user_id = $1").bind(user.id).execute(&mut *tx).await?;
-            sqlx::query("INSERT INTO password_resets (user_id, token_hash, created_at) VALUES ($1, $2, $3)")
-                .bind(user.id)
-                .bind(&hash)
-                .bind(Stamp(domain::time::Timestamp(now)))
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await
-        })?;
+        // One row per user (its key): a new token replaces the old one in one statement.
+        PasswordResetRow::upsert(
+            row!([PasswordResetRow {
+                user_id: user.id,
+                token_hash: hash_token(&token),
+                created_at: Timestamp(now).to_laravel(),
+            }]),
+            [PasswordResetRow::user_id],
+            (PasswordResetRow::token_hash, PasswordResetRow::created_at),
+        )
+        .await?;
         Ok((user, token))
     }
 
-    async fn find_reset(&self, id: i64) -> Result<Option<(String, i64)>, sqlx::Error> {
-        let row: Option<(String, Stamp)> = store::run!(&self.pool, |p| {
-            sqlx::query_as("SELECT token_hash, created_at FROM password_resets WHERE user_id = $1")
-                .bind(id)
-                .fetch_optional(p)
-                .await
-        })?;
-        Ok(row.map(|(hash, created)| (hash, created.0.secs())))
+    async fn find_reset(&self, id: i64) -> laravel::Result<Option<(String, i64)>> {
+        let row = PasswordResetRow::query().find(id).await?;
+        Ok(row.map(|r| (r.token_hash, Timestamp::from(r.created_at).secs())))
     }
 
     /// Set `hash` (made from the new password) as the password of the account with `email` if
@@ -279,28 +280,28 @@ impl UserStore {
             return Err(ResetError::InvalidToken);
         }
         self.store_password_hash(user.id, hash).await?;
-        store::run!(&self.pool, |p| {
-            sqlx::query("DELETE FROM password_resets WHERE user_id = $1").bind(user.id).execute(p).await.map(drop)
-        })?;
+        PasswordResetRow::query().filter(PasswordResetRow::user_id.eq(user.id)).delete().await?;
         Ok(user)
     }
 
     /// Clear the "remember me" token: every remember cookie stops working.
-    pub async fn forget_remember_token(&self, id: i64) -> Result<(), sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            sqlx::query("UPDATE users SET remember_token = NULL WHERE id = $1").bind(id).execute(p).await.map(drop)
-        })
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn forget_remember_token(&self, id: i64) -> laravel::Result<()> {
+        forget_remember_token(id).await
     }
 
     /// When the user's newest verification link was made (unix seconds).
-    pub async fn last_verification_at(&self, id: i64) -> Result<Option<i64>, sqlx::Error> {
-        let last: Option<Stamp> = store::run!(&self.pool, |p| {
-            sqlx::query_scalar("SELECT MAX(created_at) FROM email_verifications WHERE user_id = $1")
-                .bind(id)
-                .fetch_one(p)
-                .await
-        })?;
-        Ok(last.map(|at| at.0.secs()))
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn last_verification_at(&self, id: i64) -> laravel::Result<Option<i64>> {
+        let last: Option<laravel::time::Timestamp> = EmailVerificationRow::query()
+            .filter(EmailVerificationRow::user_id.eq(id))
+            .max(EmailVerificationRow::created_at)
+            .await?;
+        Ok(last.map(|at| Timestamp::from(at).secs()))
     }
 
     /// A verification link token for `user`: for their current address, or with `new_email`
@@ -331,26 +332,24 @@ impl UserStore {
         }
         let token = random_token();
         let hash = verification_hash(&token);
-        store::run!(&self.pool, |p| {
-            let mut tx = p.begin().await?;
+        let user = user.id;
+        db::transaction(async move |_| {
             // One open link per user: a new one replaces any older one.
-            sqlx::query("DELETE FROM email_verifications WHERE user_id = $1 AND verified_at IS NULL")
-                .bind(user.id)
-                .execute(&mut *tx)
+            EmailVerificationRow::query()
+                .filter(EmailVerificationRow::user_id.eq(user) & EmailVerificationRow::verified_at.is_null())
+                .delete()
                 .await?;
-            sqlx::query(
-                "INSERT INTO email_verifications (user_id, email, token_hash, expires_at, created_at) \
-                 VALUES ($1, $2, $3, $4, $5)",
-            )
-            .bind(user.id)
-            .bind(&email)
-            .bind(&hash)
-            .bind(now + secs(VERIFY_EXPIRES))
-            .bind(Stamp(domain::time::Timestamp(now)))
-            .execute(&mut *tx)
+            create!(EmailVerificationRow {
+                user_id: user,
+                email: &email,
+                token_hash: hash,
+                expires_at: now + secs(VERIFY_EXPIRES),
+                created_at: Timestamp(now).to_laravel(),
+            })
             .await?;
-            tx.commit().await
-        })?;
+            Ok(())
+        })
+        .await?;
         Ok(token)
     }
 
@@ -363,30 +362,15 @@ impl UserStore {
     /// the database.
     pub async fn verify_email(&self, token: &str) -> Result<User, VerifyError> {
         let hash = verification_hash(token);
-        let row: Option<(i64, i64, String, i64, Option<i64>)> = store::run!(&self.pool, |p| {
-            sqlx::query_as(
-                "SELECT id, user_id, email, expires_at, verified_at FROM email_verifications WHERE token_hash = $1",
-            )
-            .bind(&hash)
-            .fetch_optional(p)
-            .await
-        })?;
-        let link = row.map(|(id, user, email, expires_at, verified_at)| Verification {
-            id,
-            user,
-            email,
-            expires_at,
-            verified_at,
-        });
+        let link = EmailVerificationRow::query().filter(EmailVerificationRow::token_hash.eq(hash)).first().await?;
         let Some(link) = link.filter(|l| l.verified_at.is_none() && l.expires_at > now()) else {
             return Err(VerifyError::InvalidToken);
         };
-        let user = self.by_id(link.user).await?.ok_or(VerifyError::InvalidToken)?;
+        let user = self.by_id(link.user_id).await?.ok_or(VerifyError::InvalidToken)?;
         if self.by_email(&link.email).await?.is_some_and(|other| other.id != user.id) {
             return Err(VerifyError::EmailTaken);
         }
-        let now = now();
-        let used = self.complete_verification(link.id, user.id, &link.email, now).await?;
+        let used = complete_verification(link.id, user.id, link.email, now()).await?;
         if !used {
             return Err(VerifyError::InvalidToken);
         }
@@ -394,31 +378,29 @@ impl UserStore {
     }
 }
 
-impl UserStore {
-    /// In one transaction: mark the link used (only if unused), set the user's email and
-    /// `email_verified_at`. `false` if the link was already used.
-    async fn complete_verification(&self, link: i64, user: i64, email: &str, now: i64) -> Result<bool, sqlx::Error> {
-        store::run!(&self.pool, |p| {
-            let mut tx = p.begin().await?;
-            let used =
-                sqlx::query("UPDATE email_verifications SET verified_at = $1 WHERE id = $2 AND verified_at IS NULL")
-                    .bind(now)
-                    .bind(link)
-                    .execute(&mut *tx)
-                    .await?;
-            if used.rows_affected() == 0 {
-                return Ok(false);
-            }
-            sqlx::query("UPDATE users SET email = $1, email_verified_at = $2 WHERE id = $3")
-                .bind(email)
-                .bind(now)
-                .bind(user)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            Ok(true)
-        })
-    }
+/// Clear `user`'s "remember me" token.
+pub(crate) async fn forget_remember_token(user: i64) -> laravel::Result<()> {
+    update!(UserRow::query().filter(UserRow::id.eq(user)) { remember_token: None::<&str> }).await?;
+    Ok(())
+}
+
+/// In one transaction: mark the link used (only if unused), set the user's email and
+/// `email_verified_at`. `false` if the link was already used.
+async fn complete_verification(link: i64, user: i64, email: String, now: i64) -> laravel::Result<bool> {
+    db::transaction(async move |_| {
+        let used = update!(
+            EmailVerificationRow::query()
+                .filter(EmailVerificationRow::id.eq(link) & EmailVerificationRow::verified_at.is_null())
+            { verified_at: Some(now) }
+        )
+        .await?;
+        if used == 0 {
+            return Ok(false);
+        }
+        update!(UserRow::query().filter(UserRow::id.eq(user)) { email: &email, email_verified_at: Some(now) }).await?;
+        Ok(true)
+    })
+    .await
 }
 
 /// SHA-256 of a verification token, as stored (raw bytes).

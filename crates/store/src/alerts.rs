@@ -1,122 +1,99 @@
 use domain::{
-    alerts::{AlertChannel, AlertKind, AlertRule, ChannelKind, Delivery, NewDelivery, RuleDefaults, RuleSettings},
+    alerts::{
+        AlertChannel, AlertKind, AlertRule, ChannelKind, Delivery, DeliveryStatus, NewDelivery, RuleDefaults,
+        RuleSettings,
+    },
     ids::{
         ActivityEventId, AlertChannelId, AlertChannelUuid, AlertDeliveryId, AlertDeliveryUuid, AlertRuleId, MachineId,
         PoolId,
     },
-    store::{AlertStore, NewChannel, StoreResult},
-    time::{Stamp, Timestamp},
+    store::{AlertStore, NewChannel, StoreError, StoreResult},
+    time::Timestamp,
 };
+use laravel::{db, model::Model};
 
-use crate::{BeginWrite, Pool, SqliteStore, db, one_row};
-
-/// Every column `AlertChannel` reads.
-const CHANNEL: &str = "id, uuid, pool_id, kind, name, config, last_sent_at, last_failed_at, last_error, created_at";
+use crate::{
+    Pool, SqliteStore,
+    models::{self, AlertChannelRow, AlertDeliveryRow, AlertRuleChannelRow, AlertRuleRow, AlertStateRow, alive},
+};
 
 /// Every column `Delivery` reads.
 const DELIVERY: &str = "id, uuid, alert_channel_id, machine_id, event, title, body, link, status, attempts, \
                         last_error, created_at, sent_at";
 
-/// An `alert_rules` row, before its channels are added.
-#[derive(sqlx::FromRow)]
-struct RuleRow {
-    id: AlertRuleId,
-    pool_id: PoolId,
-    kind: AlertKind,
-    enabled: bool,
-    threshold_pct: Option<f64>,
-    for_secs: i64,
+/// The channel a delivery goes to, as a subquery.
+fn channel_of(delivery: AlertDeliveryId) -> db::Builder {
+    AlertDeliveryRow::query()
+        .filter(AlertDeliveryRow::id.eq(delivery.0))
+        .select_column(AlertDeliveryRow::alert_channel_id)
 }
 
 impl AlertStore for SqliteStore {
     async fn alert_channel_by_id(&self, channel: AlertChannelId) -> StoreResult<Option<(AlertChannel, bool)>> {
-        #[derive(sqlx::FromRow)]
-        struct Row {
-            #[sqlx(flatten)]
-            channel: AlertChannel,
-            deleted: bool,
-        }
-        let row: Option<Row> = run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "SELECT {CHANNEL}, deleted_at IS NOT NULL AS deleted \
-             FROM alert_channels \
-             WHERE id = $1"
-            )))
-            .bind(channel)
-            .fetch_optional(p)
-            .await
-            .map_err(db)
-        })?;
-        Ok(row.map(|r| (r.channel, r.deleted)))
+        // Deleted channels too: a queued delivery still names its channel.
+        let row =
+            AlertChannelRow::query().filter(AlertChannelRow::id.eq(channel.0)).first().await.map_err(models::db)?;
+        Ok(row.map(|r| {
+            let deleted = r.deleted_at.is_some();
+            (r.into(), deleted)
+        }))
     }
 
     async fn alert_channels(&self, pool: PoolId) -> StoreResult<Vec<AlertChannel>> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "SELECT {CHANNEL} \
-             FROM alert_channels \
-             WHERE pool_id = $1 AND deleted_at IS NULL \
-             ORDER BY id"
-            )))
-            .bind(pool)
-            .fetch_all(p)
+        let rows = AlertChannelRow::query()
+            .scope(alive)
+            .filter(AlertChannelRow::pool_id.eq(pool))
+            .order_by(AlertChannelRow::id)
+            .get()
             .await
-            .map_err(db)
-        })
+            .map_err(models::db)?;
+        Ok(rows.into_iter().map(Into::into).collect())
     }
 
     async fn alert_channel(&self, pool: PoolId, uuid: AlertChannelUuid) -> StoreResult<AlertChannel> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "SELECT {CHANNEL} \
-             FROM alert_channels \
-             WHERE uuid = $1 AND pool_id = $2 AND deleted_at IS NULL"
-            )))
-            .bind(uuid)
-            .bind(pool)
-            .fetch_one(p)
+        AlertChannelRow::query()
+            .scope(alive)
+            .filter(AlertChannelRow::uuid.eq(uuid))
+            .filter(AlertChannelRow::pool_id.eq(pool))
+            .first_or_fail()
             .await
-            .map_err(db)
-        })
+            .map(Into::into)
+            .map_err(models::db)
     }
 
     async fn create_alert_channel(&self, new: NewChannel, now: Timestamp) -> StoreResult<AlertChannel> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
-                "INSERT INTO alert_channels (uuid, pool_id, kind, name, config, created_by, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7) \
-             RETURNING {CHANNEL}"
-            )))
-            .bind(AlertChannelUuid::new())
-            .bind(new.pool_id)
-            .bind(new.kind)
-            .bind(&new.name)
-            .bind(&new.config)
-            .bind(new.created_by)
-            .bind(Stamp(now))
-            .fetch_one(p)
+        AlertChannelRow::create()
+            .uuid(AlertChannelUuid::new())
+            .pool_id(new.pool_id)
+            .kind(new.kind)
+            .name(new.name)
+            .config(new.config)
+            .created_by(new.created_by)
+            .created_at(now.to_laravel())
             .await
-            .map_err(db)
-        })
+            .map(Into::into)
+            .map_err(models::db)
     }
 
     async fn delete_alert_channel(&self, channel: AlertChannelId, now: Timestamp) -> StoreResult<()> {
-        run!(&self.pool, |p| {
-            let mut tx = p.begin_write().await?;
-            let done = sqlx::query("UPDATE alert_channels SET deleted_at = $1 WHERE id = $2 AND deleted_at IS NULL")
-                .bind(now)
-                .bind(channel)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-            one_row(done.rows_affected())?;
-            sqlx::query("DELETE FROM alert_rule_channels WHERE alert_channel_id = $1")
-                .bind(channel)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-            tx.commit().await.map_err(db)
+        let postgres = self.pool.is_postgres();
+        let deleted = db::transaction(async move |_| {
+            models::write_lock(postgres).await?;
+            let deleted = AlertChannelRow::query()
+                .scope(alive)
+                .filter(AlertChannelRow::id.eq(channel.0))
+                .update()
+                .deleted_at(now)
+                .await?;
+            if deleted == 0 {
+                return Ok(false);
+            }
+            AlertRuleChannelRow::query().filter(AlertRuleChannelRow::alert_channel_id.eq(channel)).delete().await?;
+            Ok(true)
         })
+        .await
+        .map_err(models::db)?;
+        if deleted { Ok(()) } else { Err(StoreError::NotFound) }
     }
 
     async fn alert_rules(
@@ -125,56 +102,42 @@ impl AlertStore for SqliteStore {
         defaults: fn(AlertKind) -> RuleDefaults,
         now: Timestamp,
     ) -> StoreResult<Vec<AlertRule>> {
-        let (rows, links): (Vec<RuleRow>, Vec<(AlertRuleId, AlertChannelId)>) = run!(&self.pool, |p| {
-            for kind in AlertKind::ALL {
+        // A row for every kind the pool has none for yet, in one statement. Only (pool_id, kind)
+        // can conflict: the defaults pass the table's checks (SQLite's INSERT OR IGNORE would
+        // also skip a row that failed one).
+        let missing: Vec<db::Values> = AlertKind::ALL
+            .into_iter()
+            .map(|kind| {
                 let d = defaults(kind);
-                sqlx::query(
-                    "INSERT INTO alert_rules (pool_id, kind, enabled, threshold_pct, for_secs, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6) \
-                 ON CONFLICT (pool_id, kind) DO NOTHING",
-                )
-                .bind(pool)
-                .bind(kind)
-                .bind(d.enabled)
-                .bind(d.threshold_pct)
-                .bind(d.for_secs)
-                .bind(Stamp(now))
-                .execute(p)
-                .await
-                .map_err(db)?;
-            }
-            let rows = sqlx::query_as(
-                "SELECT id, pool_id, kind, enabled, threshold_pct, for_secs \
-             FROM alert_rules \
-             WHERE pool_id = $1",
-            )
-            .bind(pool)
-            .fetch_all(p)
+                db::values! {
+                    pool_id: pool,
+                    kind: kind,
+                    enabled: d.enabled,
+                    threshold_pct: d.threshold_pct,
+                    for_secs: d.for_secs,
+                    updated_at: now.to_laravel(),
+                }
+            })
+            .collect();
+        db::table(AlertRuleRow::META.table).insert_or_ignore(missing).await.map_err(models::db)?;
+        let rows = AlertRuleRow::query().filter(AlertRuleRow::pool_id.eq(pool)).get().await.map_err(models::db)?;
+        let pool_rules = AlertRuleRow::query().filter(AlertRuleRow::pool_id.eq(pool)).select_column(AlertRuleRow::id);
+        let links = AlertRuleChannelRow::query()
+            .filter(AlertRuleChannelRow::alert_rule_id.is_in(pool_rules))
+            .order_by(AlertRuleChannelRow::alert_channel_id)
+            .get()
             .await
-            .map_err(db)?;
-            let links = sqlx::query_as(
-                "SELECT rc.alert_rule_id, rc.alert_channel_id \
-             FROM alert_rule_channels rc \
-             JOIN alert_rules r ON r.id = rc.alert_rule_id \
-             WHERE r.pool_id = $1 \
-             ORDER BY rc.alert_channel_id",
-            )
-            .bind(pool)
-            .fetch_all(p)
-            .await
-            .map_err(db)?;
-            Ok::<_, domain::store::StoreError>((rows, links))
-        })?;
+            .map_err(models::db)?;
         let mut rules: Vec<AlertRule> = rows
             .into_iter()
             .map(|r| AlertRule {
-                id: r.id,
+                id: AlertRuleId(r.id),
                 pool_id: r.pool_id,
                 kind: r.kind,
                 enabled: r.enabled,
                 threshold_pct: r.threshold_pct,
                 for_secs: r.for_secs,
-                channels: links.iter().filter(|(rule, _)| *rule == r.id).map(|(_, c)| *c).collect(),
+                channels: links.iter().filter(|l| l.alert_rule_id == r.id).map(|l| l.alert_channel_id).collect(),
             })
             .collect();
         rules.sort_by_key(|r| AlertKind::ALL.iter().position(|k| *k == r.kind));
@@ -182,113 +145,90 @@ impl AlertStore for SqliteStore {
     }
 
     async fn save_alert_rule(&self, rule: AlertRuleId, s: RuleSettings, now: Timestamp) -> StoreResult<()> {
-        run!(&self.pool, |p| {
-            let mut tx = p.begin_write().await?;
-            let done = sqlx::query(
-                "UPDATE alert_rules \
-             SET enabled = $1, threshold_pct = $2, for_secs = $3, updated_at = $4 \
-             WHERE id = $5",
-            )
-            .bind(s.enabled)
-            .bind(s.threshold_pct)
-            .bind(s.for_secs)
-            .bind(Stamp(now))
-            .bind(rule)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
-            one_row(done.rows_affected())?;
-            sqlx::query("DELETE FROM alert_rule_channels WHERE alert_rule_id = $1")
-                .bind(rule)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-            for channel in &s.channels {
-                sqlx::query("INSERT INTO alert_rule_channels (alert_rule_id, alert_channel_id) VALUES ($1, $2)")
-                    .bind(rule)
-                    .bind(channel)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(db)?;
+        let postgres = self.pool.is_postgres();
+        // The rule and its channels change together: one transaction. Its channels are replaced
+        // (delete, then one insert), which is fewer statements than Laravel's `sync`.
+        let saved = db::transaction(async move |_| {
+            models::write_lock(postgres).await?;
+            let saved = AlertRuleRow::query()
+                .filter(AlertRuleRow::id.eq(rule.0))
+                .update()
+                .enabled(s.enabled)
+                .threshold_pct(s.threshold_pct)
+                .for_secs(s.for_secs)
+                .updated_at(now.to_laravel())
+                .await?;
+            if saved == 0 {
+                return Ok(false);
             }
-            tx.commit().await.map_err(db)
+            AlertRuleChannelRow::query().filter(AlertRuleChannelRow::alert_rule_id.eq(rule.0)).delete().await?;
+            let links: Vec<db::Values> = s
+                .channels
+                .iter()
+                .map(|channel| db::values! { alert_rule_id: rule.0, alert_channel_id: *channel })
+                .collect();
+            db::table(AlertRuleChannelRow::META.table).insert(links).await?;
+            Ok(true)
         })
+        .await
+        .map_err(models::db)?;
+        if saved { Ok(()) } else { Err(StoreError::NotFound) }
     }
 
     async fn open_alert(&self, rule: AlertRuleId, machine: MachineId, now: Timestamp) -> StoreResult<bool> {
-        run!(&self.pool, |p| {
-            let done = sqlx::query(
-                "INSERT INTO alert_states (alert_rule_id, machine_id, opened_at) \
-             VALUES ($1, $2, $3) \
-             ON CONFLICT (alert_rule_id, machine_id) WHERE closed_at IS NULL DO NOTHING",
-            )
-            .bind(rule)
-            .bind(machine)
-            .bind(now)
-            .execute(p)
+        // Only the unique keys can fail here (the open-alert index, or the same firing twice).
+        let opened = db::table(AlertStateRow::META.table)
+            .insert_or_ignore(db::values! { alert_rule_id: rule.0, machine_id: machine, opened_at: now })
             .await
-            .map_err(db)?;
-            Ok(done.rows_affected() == 1)
-        })
+            .map_err(models::db)?;
+        Ok(opened == 1)
     }
 
     async fn close_alert(&self, rule: AlertRuleId, machine: MachineId, now: Timestamp) -> StoreResult<bool> {
-        run!(&self.pool, |p| {
-            let done = sqlx::query(
-                "UPDATE alert_states \
-             SET closed_at = $1 \
-             WHERE alert_rule_id = $2 AND machine_id = $3 AND closed_at IS NULL",
-            )
-            .bind(now)
-            .bind(rule)
-            .bind(machine)
-            .execute(p)
+        let closed = AlertStateRow::query()
+            .filter(AlertStateRow::alert_rule_id.eq(rule.0))
+            .filter(AlertStateRow::machine_id.eq(machine))
+            .filter(AlertStateRow::closed_at.is_null())
+            .update()
+            .closed_at(now)
             .await
-            .map_err(db)?;
-            Ok(done.rows_affected() == 1)
-        })
+            .map_err(models::db)?;
+        Ok(closed == 1)
     }
 
     async fn open_alerts(&self, pool: PoolId) -> StoreResult<Vec<(AlertRuleId, MachineId, Timestamp)>> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(
-                "SELECT s.alert_rule_id, s.machine_id, s.opened_at \
-             FROM alert_states s \
-             JOIN alert_rules r ON r.id = s.alert_rule_id \
-             WHERE r.pool_id = $1 AND s.closed_at IS NULL",
-            )
-            .bind(pool)
-            .fetch_all(p)
+        let pool_rules = AlertRuleRow::query().filter(AlertRuleRow::pool_id.eq(pool)).select_column(AlertRuleRow::id);
+        let rows = AlertStateRow::query()
+            .filter(AlertStateRow::alert_rule_id.is_in(pool_rules))
+            .filter(AlertStateRow::closed_at.is_null())
+            .get()
             .await
-            .map_err(db)
-        })
+            .map_err(models::db)?;
+        Ok(rows.into_iter().map(Into::into).collect())
     }
 
     async fn enqueue_delivery(&self, new: NewDelivery, now: Timestamp) -> StoreResult<()> {
-        run!(&self.pool, |p| {
-            sqlx::query(
-                "INSERT INTO alert_deliveries (uuid, alert_channel_id, machine_id, activity_event_id, event, title, \
-                 body, link, next_attempt_at, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-            )
-            .bind(AlertDeliveryUuid::new())
-            .bind(new.channel_id)
-            .bind(new.machine_id)
-            .bind(new.activity_event_id)
-            .bind(new.event)
-            .bind(&new.title)
-            .bind(&new.body)
-            .bind(&new.link)
-            .bind(now)
-            .bind(Stamp(now))
-            .execute(p)
+        db::table(AlertDeliveryRow::META.table)
+            .insert(db::values! {
+                uuid: AlertDeliveryUuid::new(),
+                alert_channel_id: new.channel_id,
+                machine_id: new.machine_id,
+                activity_event_id: new.activity_event_id,
+                event: new.event,
+                title: new.title,
+                body: new.body,
+                link: new.link,
+                next_attempt_at: now,
+                created_at: now.to_laravel(),
+            })
             .await
             .map(drop)
-            .map_err(db)
-        })
+            .map_err(models::db)
     }
 
     async fn claim_deliveries(&self, now: Timestamp, hold: i64, limit: i64) -> StoreResult<Vec<Delivery>> {
+        // Raw SQL (crates/store/RAW_SQL.md): one statement that claims and returns the rows, with
+        // `FOR UPDATE SKIP LOCKED` on Postgres, which Laravel's builder can't write.
         // Postgres: rows another sender is claiming right now are skipped, not waited for.
         // SQLite: one writer at a time, so the statement alone is enough.
         let lock = if matches!(self.pool, Pool::Postgres(_)) { " FOR UPDATE SKIP LOCKED" } else { "" };
@@ -310,35 +250,31 @@ impl AlertStore for SqliteStore {
                 .bind(limit)
                 .fetch_all(p)
                 .await
-                .map_err(db)
+                .map_err(crate::db)
         })
     }
 
     async fn delivery_sent(&self, delivery: AlertDeliveryId, now: Timestamp) -> StoreResult<()> {
-        run!(&self.pool, |p| {
-            let mut tx = p.begin_write().await?;
-            sqlx::query(
-                "UPDATE alert_deliveries \
-             SET status = 'sent', sent_at = $1, claimed_until = NULL, last_error = NULL \
-             WHERE id = $2",
-            )
-            .bind(now)
-            .bind(delivery)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
-            sqlx::query(
-                "UPDATE alert_channels \
-             SET last_sent_at = $1 \
-             WHERE id = (SELECT alert_channel_id FROM alert_deliveries WHERE id = $2)",
-            )
-            .bind(now)
-            .bind(delivery)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
-            tx.commit().await.map_err(db)
+        let postgres = self.pool.is_postgres();
+        db::transaction(async move |_| {
+            models::write_lock(postgres).await?;
+            AlertDeliveryRow::query()
+                .filter(AlertDeliveryRow::id.eq(delivery.0))
+                .update()
+                .status(DeliveryStatus::Sent)
+                .sent_at(now)
+                .claimed_until(None::<Timestamp>)
+                .last_error(None::<String>)
+                .await?;
+            AlertChannelRow::query()
+                .filter(AlertChannelRow::id.is_in(channel_of(delivery)))
+                .update()
+                .last_sent_at(now)
+                .await?;
+            Ok(())
         })
+        .await
+        .map_err(models::db)
     }
 
     async fn delivery_failed(
@@ -348,70 +284,62 @@ impl AlertStore for SqliteStore {
         retry_at: Option<Timestamp>,
         now: Timestamp,
     ) -> StoreResult<()> {
-        run!(&self.pool, |p| {
-            let mut tx = p.begin_write().await?;
-            let status = if retry_at.is_some() { "pending" } else { "failed" };
-            sqlx::query(
-                "UPDATE alert_deliveries \
-             SET status = $1, last_error = $2, next_attempt_at = COALESCE($3, next_attempt_at), claimed_until = NULL \
-             WHERE id = $4",
-            )
-            .bind(status)
-            .bind(error)
-            .bind(retry_at)
-            .bind(delivery)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
-            if retry_at.is_none() {
-                sqlx::query(
-                    "UPDATE alert_channels \
-                 SET last_failed_at = $1, last_error = $2 \
-                 WHERE id = (SELECT alert_channel_id FROM alert_deliveries WHERE id = $3)",
-                )
-                .bind(now)
-                .bind(error)
-                .bind(delivery)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
+        let postgres = self.pool.is_postgres();
+        let error = error.to_owned();
+        db::transaction(async move |_| {
+            models::write_lock(postgres).await?;
+            let status = if retry_at.is_some() { DeliveryStatus::Pending } else { DeliveryStatus::Failed };
+            let mut update = AlertDeliveryRow::query()
+                .filter(AlertDeliveryRow::id.eq(delivery.0))
+                .update()
+                .status(status)
+                .last_error(error.clone())
+                .claimed_until(None::<Timestamp>);
+            if let Some(retry_at) = retry_at {
+                update = update.next_attempt_at(retry_at);
             }
-            tx.commit().await.map_err(db)
+            update.await?;
+            if retry_at.is_none() {
+                AlertChannelRow::query()
+                    .filter(AlertChannelRow::id.is_in(channel_of(delivery)))
+                    .update()
+                    .last_failed_at(now)
+                    .last_error(error)
+                    .await?;
+            }
+            Ok(())
         })
+        .await
+        .map_err(models::db)
     }
 
     async fn delivered_to(&self, event: ActivityEventId) -> StoreResult<Vec<ChannelKind>> {
-        run!(&self.pool, |p| {
-            sqlx::query_scalar(
-                "SELECT DISTINCT c.kind \
-             FROM alert_deliveries d \
-             JOIN alert_channels c ON c.id = d.alert_channel_id \
-             WHERE d.activity_event_id = $1 AND d.status <> 'failed' \
-             ORDER BY c.kind",
-            )
-            .bind(event)
-            .fetch_all(p)
+        // Deleted channels too: what was sent stays sent.
+        let channels = AlertDeliveryRow::query()
+            .filter(AlertDeliveryRow::activity_event_id.eq(event))
+            .filter(AlertDeliveryRow::status.ne(DeliveryStatus::Failed))
+            .select_column(AlertDeliveryRow::alert_channel_id);
+        AlertChannelRow::query()
+            .filter(AlertChannelRow::id.is_in(channels))
+            .distinct()
+            .order_by(AlertChannelRow::kind)
+            .pluck(AlertChannelRow::kind)
             .await
-            .map_err(db)
-        })
+            .map_err(models::db)
     }
 
     async fn failed_deliveries(&self, pool: PoolId, limit: i64) -> StoreResult<Vec<Delivery>> {
-        run!(&self.pool, |p| {
-            sqlx::query_as(
-                "SELECT d.id, d.uuid, d.alert_channel_id, d.machine_id, d.event, d.title, d.body, d.link, d.status, \
-                 d.attempts, d.last_error, d.created_at, d.sent_at \
-             FROM alert_deliveries d \
-             JOIN alert_channels c ON c.id = d.alert_channel_id \
-             WHERE c.pool_id = $1 AND d.status = 'failed' \
-             ORDER BY d.id DESC \
-             LIMIT $2",
-            )
-            .bind(pool)
-            .bind(limit)
-            .fetch_all(p)
+        // Deleted channels too: their failures stay listed.
+        let pool_channels =
+            AlertChannelRow::query().filter(AlertChannelRow::pool_id.eq(pool)).select_column(AlertChannelRow::id);
+        let rows = AlertDeliveryRow::query()
+            .filter(AlertDeliveryRow::alert_channel_id.is_in(pool_channels))
+            .filter(AlertDeliveryRow::status.eq(DeliveryStatus::Failed))
+            .order_by(AlertDeliveryRow::id.desc())
+            .limit(u64::try_from(limit).unwrap_or(0))
+            .get()
             .await
-            .map_err(db)
-        })
+            .map_err(models::db)?;
+        Ok(rows.into_iter().map(Into::into).collect())
     }
 }

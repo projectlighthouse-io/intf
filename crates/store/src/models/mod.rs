@@ -29,11 +29,13 @@
 
 mod access;
 mod activity;
+mod alerts;
 mod known_devices;
 mod rollouts;
 
 pub(crate) use access::{AccessRule, FirewallState};
 pub(crate) use activity::{ActivityEvent, Notification};
+pub(crate) use alerts::{AlertChannelRow, AlertDeliveryRow, AlertRuleChannelRow, AlertRuleRow, AlertStateRow};
 pub(crate) use known_devices::KnownDevice;
 pub(crate) use rollouts::AgentRollout;
 
@@ -44,14 +46,12 @@ use laravel::{
 };
 
 /// A model whose table soft-deletes rows by setting `deleted_at`.
-#[expect(dead_code, reason = "first implemented by pools (wave 4) and alert_channels (wave 8)")]
 pub(crate) trait SoftDeletes: Model {
     /// The `deleted_at` column.
     const DELETED_AT: Column<Self, Option<Timestamp>>;
 }
 
 /// Only rows that aren't soft-deleted: `Pool::query().scope(alive)`.
-#[expect(dead_code, reason = "first used by pools (wave 4)")]
 pub(crate) fn alive<M: SoftDeletes>(query: db::Builder<M>) -> db::Builder<M> {
     query.filter(M::DELETED_AT.is_null())
 }

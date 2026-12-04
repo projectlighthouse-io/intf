@@ -38,6 +38,26 @@ fn at(secs: i64) -> i64 {
     NOW.0 + secs
 }
 
+/// The fixture inserts rows with explicit ids, which Postgres sequences don't see; a real
+/// v0.2.0 database got its ids from the sequences. Move each `id` sequence past its table's
+/// largest id, so rows added after the upgrade don't collide. SQLite needs nothing.
+async fn advance_sequences(pool: &Pool) {
+    let Pool::Postgres(pg) = pool else { return };
+    sqlx::query(
+        "DO $$ DECLARE t TEXT; s TEXT; BEGIN \
+         FOR t IN SELECT table_name FROM information_schema.columns \
+                  WHERE table_schema = 'public' AND column_name = 'id' LOOP \
+           s := pg_get_serial_sequence(t, 'id'); \
+           IF s IS NOT NULL THEN \
+             EXECUTE FORMAT('SELECT SETVAL(%L, COALESCE((SELECT MAX(id) FROM %I), 0) + 1, FALSE)', s, t); \
+           END IF; \
+         END LOOP; END $$",
+    )
+    .execute(pg)
+    .await
+    .expect("advance sequences");
+}
+
 /// Rows in every table with a uuid or a Laravel-managed time, as v0.2.0 wrote them.
 async fn fill(pool: &Pool, u: &Uuids) {
     exec!(pool, "INSERT INTO users (id, uuid, name, email) VALUES (1, $1, 'Sam', 'sam@example.com')", u.user);
@@ -196,6 +216,7 @@ async fn v0_2_0_rows_read_back_after_the_upgrade() {
         log_source: Uuid::now_v7(),
     };
     fill(&pool, &u).await;
+    advance_sequences(&pool).await;
     migrate(&pool).await;
     let s = SqlStore::new(pool.clone());
     let t = |secs| Timestamp(at(secs));

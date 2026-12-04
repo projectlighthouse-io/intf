@@ -79,6 +79,18 @@ pub struct TestApp {
     pub laravel: laravel::Application,
     pub web: laravel::axum::Router,
     cookies: Mutex<HashMap<String, String>>,
+    /// The SQLite file this app made, removed on drop.
+    db_file: Option<std::path::PathBuf>,
+}
+
+impl Drop for TestApp {
+    fn drop(&mut self) {
+        if let Some(f) = &self.db_file {
+            for suffix in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{suffix}", f.display()));
+            }
+        }
+    }
 }
 
 /// A response with its body read.
@@ -210,9 +222,18 @@ impl TestApp {
     ) -> Self {
         let mut cfg = config();
         change(&mut cfg);
+        let mut db_file = None;
         if let Some(url) = postgres_database().await {
             cfg.database.url = url;
             cfg.database.pool.max_connections = 5;
+        } else if cfg.database.url == "sqlite::memory:" {
+            // A file with several connections, not one in-memory connection: Laravel keeps a
+            // connection checked out for a moment after each model query, and with a single one
+            // the next raw query would wait for it.
+            let file = std::env::temp_dir().join(format!("intf-server-{}.db", uuid::Uuid::now_v7().simple()));
+            cfg.database.url = format!("sqlite://{}", file.display());
+            cfg.database.pool.max_connections = 4;
+            db_file = Some(file);
         }
         let laravel = server::framework::configure(&cfg)
             .expect("configure")
@@ -236,7 +257,7 @@ impl TestApp {
         let mail = (*laravel.resolve::<server::mailer::Outbox>().await).clone();
         laravel.boot().await.expect("boot");
         let web = laravel.clone().into_router();
-        Self { version, app, mail, laravel, web, cookies: Mutex::new(HashMap::new()) }
+        Self { version, app, mail, laravel, web, cookies: Mutex::new(HashMap::new()), db_file }
     }
 
     /// Serve the app on a local port, as `intf serve` would. Returns `http://127.0.0.1:port`.

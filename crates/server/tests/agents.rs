@@ -694,7 +694,7 @@ async fn a_chatty_machine_is_held_to_its_log_budget() {
 async fn maintenance_silences_alerts_and_actions_need_the_name() {
     use domain::{
         machines::PresenceUpdate,
-        store::{MaintenanceStore, NotificationStore},
+        store::{AgentConnectionStore, MaintenanceStore, NotificationStore},
     };
     let m = mesh().await;
     let path = m.path(&m.pi);
@@ -723,6 +723,9 @@ async fn maintenance_silences_alerts_and_actions_need_the_name() {
     let long_ago = Timestamp(Timestamp::now().0 - 600);
     let update = PresenceUpdate { wg_endpoint: None, public_ip: None, behind_nat: true, last_handshake_at: None };
     drop(m._stops);
+    // The server records the disconnect only after handling the agent's last message, so no
+    // late heartbeat can bring pi back online after the presence below.
+    eventually("pi disconnected", async || !m.s.t.app.store.is_connected(m.pi.id).await.expect("connected")).await;
     m.s.t.app.store.record_presence(m.pi.id, update, long_ago).await.expect("presence");
     m.s.t.app.store.mark_stale_offline(Timestamp(Timestamp::now().0 - 60)).await.expect("offline");
     m.s.t

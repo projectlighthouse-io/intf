@@ -84,12 +84,11 @@ pub(crate) struct MachineFacts {
     pub reported_at: Timestamp,
 }
 
-/// One label on a machine. The table's key is `(machine_id, label)`; `label` stands in for
-/// it, so never find, update or delete a `MachineLabel` by key.
+/// One label on a machine. `(machine_id, label)` is unique.
 #[model(table = "machine_labels")]
 pub(crate) struct MachineLabel {
+    pub id: i64,
     pub machine_id: i64,
-    #[key]
     pub label: String,
 }
 
@@ -230,12 +229,4 @@ pub(crate) fn store_error(e: laravel::Error) -> StoreError {
         Some(StoreError::Corrupt(why)) => StoreError::Corrupt(why.clone()),
         _ => super::db(e),
     }
-}
-
-/// On SQLite, take the write lock now with a write that changes nothing, so a transaction
-/// that must read before it writes still reads what every earlier writer committed (Laravel
-/// begins deferred transactions; see `models::write_lock`).
-pub(crate) async fn lock_machines() -> laravel::Result<()> {
-    db::query!("UPDATE machines SET id = id WHERE id = 0").update().await?;
-    Ok(())
 }

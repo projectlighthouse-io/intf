@@ -88,7 +88,6 @@ impl ActivityStore for SqliteStore {
             let postgres = self.pool.is_postgres();
             db::transaction(async move |_| {
                 models::write_lock(postgres).await?;
-                // Write first: a SQLite transaction that reads before it writes can be refused.
                 // Only (user_id, device) can conflict here; its CHECK and foreign key can't fail
                 // for a signed-in user's described browser.
                 let new = db::table(KnownDevice::META.table)

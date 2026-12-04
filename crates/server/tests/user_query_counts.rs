@@ -16,10 +16,10 @@ use server::{api_tokens::Scope, social::SocialUser, users::UserStore};
 
 /// `(method, SQLite, Postgres)`: the counts before the models (v0.2.0's raw SQL), except where a
 /// model version sends more for a reason: `create_if` (and so a new social account) checks for an
-/// account and creates one in a write-locked transaction (Postgres adds the lock and a transaction
-/// statement).
+/// account and creates one in a write-locked transaction (the lock is one statement on both
+/// drivers, and Postgres adds a transaction statement).
 const EXPECTED: &[(&str, usize, usize)] = &[
-    ("create_if", 2, 4),
+    ("create_if", 3, 4),
     ("any", 1, 1),
     ("by_email", 1, 1),
     ("by_id", 1, 1),
@@ -42,7 +42,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ("social_providers", 1, 1),
     ("unlink_social", 2, 2),
     ("find_or_create_social (verified email)", 3, 3),
-    ("find_or_create_social (new account)", 5, 7),
+    ("find_or_create_social (new account)", 6, 7),
     ("sessions::end_others", 2, 2),
 ];
 

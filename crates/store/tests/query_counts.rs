@@ -43,9 +43,10 @@ labels, presence and facts, several tokens, rules, channels, deliveries, log lin
 fails when a method sends more statements than recorded here.
 
 A statement is one `sqlx::query` log event: every query, plus transaction statements where
-sqlx logs them. On SQLite it logs neither `BEGIN IMMEDIATE` nor `COMMIT`; on Postgres a
-write transaction adds two (its `PG_ADVISORY_XACT_LOCK` and one logged transaction
-statement), which is most of the difference between the columns.
+sqlx logs them. A write-locked transaction (`models::write_lock`) adds its lock on both
+drivers: a no-op `UPDATE` on SQLite, `PG_ADVISORY_XACT_LOCK` on Postgres. On SQLite sqlx logs
+neither `BEGIN` nor `COMMIT`; on Postgres it logs one transaction statement, which is most of
+the difference between the columns.
 
 Regenerate a column after a change that is meant to alter it:
 

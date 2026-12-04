@@ -6,9 +6,10 @@ labels, presence and facts, several tokens, rules, channels, deliveries, log lin
 fails when a method sends more statements than recorded here.
 
 A statement is one `sqlx::query` log event: every query, plus transaction statements where
-sqlx logs them. On SQLite it logs neither `BEGIN IMMEDIATE` nor `COMMIT`; on Postgres a
-write transaction adds two (its `PG_ADVISORY_XACT_LOCK` and one logged transaction
-statement), which is most of the difference between the columns.
+sqlx logs them. A write-locked transaction (`models::write_lock`) adds its lock on both
+drivers: a no-op `UPDATE` on SQLite, `PG_ADVISORY_XACT_LOCK` on Postgres. On SQLite sqlx logs
+neither `BEGIN` nor `COMMIT`; on Postgres it logs one transaction statement, which is most of
+the difference between the columns.
 
 Regenerate a column after a change that is meant to alter it:
 
@@ -24,26 +25,26 @@ INTF_WRITE_COUNTS=1 TEST_DATABASE_URL=postgres://intf@127.0.0.1:5432/intf_test \
 | `TeamStore::current_team` | 1 | 1 |
 | `TeamStore::display_name` | 1 | 1 |
 | `TeamStore::ping` | 1 | 1 |
-| `PoolStore::create_pool` | 3 | 5 |
+| `PoolStore::create_pool` | 4 | 5 |
 | `PoolStore::pool` | 1 | 1 |
 | `PoolStore::find_pool` | 1 | 1 |
 | `PoolStore::pool_by_id` | 1 | 1 |
 | `PoolStore::live_pools` | 1 | 1 |
 | `PoolStore::pools` | 1 | 1 |
 | `PoolStore::update_pool` | 1 | 1 |
-| `PoolStore::delete_pool` | 2 | 4 |
+| `PoolStore::delete_pool` | 3 | 4 |
 | `PoolStore::set_hub` | 1 | 1 |
 | `MachineStore::add_machine` | 6 | 7 |
 | `MachineStore::machine` | 1 | 1 |
 | `MachineStore::machines` | 1 | 1 |
 | `MachineStore::mesh_ips` | 1 | 1 |
 | `MachineStore::set_status` | 1 | 1 |
-| `MachineStore::remove_machine` | 2 | 4 |
+| `MachineStore::remove_machine` | 3 | 4 |
 | `MachineStore::record_presence` | 1 | 1 |
-| `MachineStore::mark_stale_offline` | 3 | 5 |
+| `MachineStore::mark_stale_offline` | 4 | 5 |
 | `MachineStore::save_facts` | 1 | 1 |
 | `MachineStore::find_machine` | 1 | 1 |
-| `MachineStore::edit_machine` | 3 | 5 |
+| `MachineStore::edit_machine` | 4 | 5 |
 | `MachineStore::labels` | 1 | 1 |
 | `MachineStore::set_agent_secret` | 1 | 1 |
 | `MachineStore::machine_by_agent_secret` | 1 | 1 |
@@ -90,7 +91,7 @@ INTF_WRITE_COUNTS=1 TEST_DATABASE_URL=postgres://intf@127.0.0.1:5432/intf_test \
 | `ActivityStore::record` | 1 | 1 |
 | `ActivityStore::pool_activity` | 1 | 1 |
 | `ActivityStore::activity_event` | 1 | 1 |
-| `ActivityStore::remember_device` | 2 | 4 |
+| `ActivityStore::remember_device` | 3 | 4 |
 | `ActivityStore::latest_machine_event` | 1 | 1 |
 | `ActivityStore::activity` | 1 | 1 |
 | `AccessStore::set_access_mode` | 1 | 1 |
@@ -105,16 +106,16 @@ INTF_WRITE_COUNTS=1 TEST_DATABASE_URL=postgres://intf@127.0.0.1:5432/intf_test \
 | `AlertStore::alert_channels` | 1 | 1 |
 | `AlertStore::alert_channel` | 1 | 1 |
 | `AlertStore::create_alert_channel` | 1 | 1 |
-| `AlertStore::delete_alert_channel` | 2 | 4 |
+| `AlertStore::delete_alert_channel` | 3 | 4 |
 | `AlertStore::alert_rules` | 3 | 3 |
-| `AlertStore::save_alert_rule` | 3 | 5 |
+| `AlertStore::save_alert_rule` | 4 | 5 |
 | `AlertStore::open_alert` | 1 | 1 |
 | `AlertStore::close_alert` | 1 | 1 |
 | `AlertStore::open_alerts` | 1 | 1 |
 | `AlertStore::enqueue_delivery` | 1 | 1 |
-| `AlertStore::claim_deliveries` | 2 | 4 |
-| `AlertStore::delivery_sent` | 2 | 4 |
-| `AlertStore::delivery_failed` | 2 | 4 |
+| `AlertStore::claim_deliveries` | 3 | 4 |
+| `AlertStore::delivery_sent` | 3 | 4 |
+| `AlertStore::delivery_failed` | 3 | 4 |
 | `AlertStore::delivered_to` | 1 | 1 |
 | `AlertStore::failed_deliveries` | 1 | 1 |
 | `NotificationStore::notify` | 1 | 1 |
@@ -123,8 +124,8 @@ INTF_WRITE_COUNTS=1 TEST_DATABASE_URL=postgres://intf@127.0.0.1:5432/intf_test \
 | `NotificationStore::mark_read` | 1 | 1 |
 | `LogStore::log_sources` | 1 | 1 |
 | `LogStore::create_log_source` | 1 | 1 |
-| `LogStore::delete_log_source` | 2 | 4 |
-| `LogStore::append_logs` | 2 | 4 |
+| `LogStore::delete_log_source` | 3 | 4 |
+| `LogStore::append_logs` | 3 | 4 |
 | `LogStore::logs` | 1 | 1 |
 | `LogStore::prune_logs` | 1 | 1 |
 | `MaintenanceStore::set_maintenance` | 1 | 1 |

@@ -377,9 +377,9 @@ pub(crate) async fn forget_remember_token(user: i64) -> laravel::Result<()> {
 
 /// Run `create` (one new account) only if sign-up is `open` or no account exists yet; `None`
 /// when refused. Check and create are one transaction behind the store's write lock, so two
-/// people racing for the first account can't both get one: on Postgres the second waits for
-/// the first to commit and then sees its account; on SQLite the second one's write fails
-/// (`SQLITE_BUSY`) and the transaction starts again, this time seeing it.
+/// people racing for the first account can't both get one: on both drivers the second waits
+/// for the first to commit and then sees its account (on SQLite, if it waited past the busy
+/// timeout, the transaction starts again).
 pub(crate) async fn first_account_rule<F>(postgres: bool, open: bool, create: F) -> laravel::Result<Option<User>>
 where
     F: AsyncFnOnce() -> laravel::Result<UserRow> + Clone,

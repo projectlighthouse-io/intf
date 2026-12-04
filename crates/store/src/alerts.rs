@@ -10,11 +10,14 @@ use domain::{
     store::{AlertStore, NewChannel, StoreError, StoreResult},
     time::Timestamp,
 };
-use laravel::{db, model::Model};
+use laravel::{
+    db::{self, col},
+    model::Model,
+};
 
 use crate::{
     SqliteStore,
-    models::{self, AlertChannelRow, AlertDeliveryRow, AlertRuleChannelRow, AlertRuleRow, AlertStateRow, alive},
+    models::{self, ALERT_RULE_CHANNELS, AlertChannelRow, AlertDeliveryRow, AlertRuleRow, AlertStateRow, alive},
 };
 
 /// The channel a delivery goes to, as a subquery.
@@ -84,7 +87,7 @@ impl AlertStore for SqliteStore {
             if deleted == 0 {
                 return Ok(false);
             }
-            AlertRuleChannelRow::query().filter(AlertRuleChannelRow::alert_channel_id.eq(channel)).delete().await?;
+            db::table(ALERT_RULE_CHANNELS).filter(col("alert_channel_id").eq(channel)).delete().await?;
             Ok(true)
         })
         .await
@@ -118,9 +121,10 @@ impl AlertStore for SqliteStore {
         db::table(AlertRuleRow::META.table).insert_or_ignore(missing).await.map_err(models::db)?;
         let rows = AlertRuleRow::query().filter(AlertRuleRow::pool_id.eq(pool)).get().await.map_err(models::db)?;
         let pool_rules = AlertRuleRow::query().filter(AlertRuleRow::pool_id.eq(pool)).select_column(AlertRuleRow::id);
-        let links = AlertRuleChannelRow::query()
-            .filter(AlertRuleChannelRow::alert_rule_id.is_in(pool_rules))
-            .order_by(AlertRuleChannelRow::alert_channel_id)
+        let links: Vec<(i64, AlertChannelId)> = db::table(ALERT_RULE_CHANNELS)
+            .select(["alert_rule_id", "alert_channel_id"])
+            .filter(col("alert_rule_id").is_in(pool_rules))
+            .order_by(col("alert_channel_id"))
             .get()
             .await
             .map_err(models::db)?;
@@ -133,7 +137,7 @@ impl AlertStore for SqliteStore {
                 enabled: r.enabled,
                 threshold_pct: r.threshold_pct,
                 for_secs: r.for_secs,
-                channels: links.iter().filter(|l| l.alert_rule_id == r.id).map(|l| l.alert_channel_id).collect(),
+                channels: links.iter().filter(|(rule, _)| *rule == r.id).map(|(_, channel)| *channel).collect(),
             })
             .collect();
         rules.sort_by_key(|r| AlertKind::ALL.iter().position(|k| *k == r.kind));
@@ -157,13 +161,13 @@ impl AlertStore for SqliteStore {
             if saved == 0 {
                 return Ok(false);
             }
-            AlertRuleChannelRow::query().filter(AlertRuleChannelRow::alert_rule_id.eq(rule.0)).delete().await?;
+            db::table(ALERT_RULE_CHANNELS).filter(col("alert_rule_id").eq(rule.0)).delete().await?;
             let links: Vec<db::Values> = s
                 .channels
                 .iter()
                 .map(|channel| db::values! { alert_rule_id: rule.0, alert_channel_id: *channel })
                 .collect();
-            db::table(AlertRuleChannelRow::META.table).insert(links).await?;
+            db::table(ALERT_RULE_CHANNELS).insert(links).await?;
             Ok(true)
         })
         .await
@@ -229,8 +233,8 @@ impl AlertStore for SqliteStore {
         // Two senders must never claim the same delivery. The claim is one transaction behind the
         // write lock that selects the due rows `FOR UPDATE SKIP LOCKED` (Postgres; SQLite has one
         // writer at a time) and marks them `sending`. The rows stay locked until the commit, so
-        // what was read is what was claimed. On SQLite, a sender that read before another one's
-        // claim committed fails its write (`SQLITE_BUSY`) and starts again, reading the claim.
+        // what was read is what was claimed. On SQLite the write lock queues the senders, so
+        // each reads after the previous claim committed.
         self.in_app(async move {
             db::transaction_with_attempts(3, async move |_| {
                 models::write_lock(postgres).await?;

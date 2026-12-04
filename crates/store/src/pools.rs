@@ -35,8 +35,8 @@ fn machines_of(pool: PoolId) -> db::Builder {
 impl PoolStore for SqliteStore {
     async fn create_pool(&self, new: NewPool, now: Timestamp) -> StoreResult<Pool> {
         let postgres = self.pool.is_postgres();
-        // Reads the taken slices, then writes: SQLite's deferred transaction can lose the
-        // write lock to another writer in between, so retry from the start when it does.
+        // Reads the taken slices, then writes, behind the write lock. Retried from the start if
+        // SQLite's lock wait runs past the busy timeout.
         let row = db::transaction_with_attempts(3, async move |_| {
             models::write_lock(postgres).await?;
             let Some(range) =

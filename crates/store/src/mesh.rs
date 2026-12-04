@@ -91,8 +91,9 @@ impl MeshLinkStore for SqliteStore {
 impl MetricsStore for SqliteStore {
     async fn record_metric(&self, s: MachineMetric) -> StoreResult<()> {
         self.in_app(async move {
-            // The first sample for a (machine, second) wins: the conflict "updates" the key to
-            // itself, as `ON CONFLICT DO NOTHING` did (a model upsert needs an update column).
+            // The first sample for a (machine, second) wins: the conflict on that unique pair
+            // "updates" `machine_id` to itself, as `ON CONFLICT DO NOTHING` did (a model upsert
+            // needs an update column).
             mm::MachineMetric::upsert(
                 [row!(mm::MachineMetric {
                     machine_id: s.machine_id.0,

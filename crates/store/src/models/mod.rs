@@ -30,10 +30,12 @@
 mod access;
 mod activity;
 mod known_devices;
+mod rollouts;
 
 pub(crate) use access::{AccessRule, FirewallState};
 pub(crate) use activity::{ActivityEvent, Notification};
 pub(crate) use known_devices::KnownDevice;
+pub(crate) use rollouts::AgentRollout;
 
 use domain::{store::StoreError, time::Timestamp};
 use laravel::{

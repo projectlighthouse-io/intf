@@ -25,9 +25,9 @@ use serde::{Deserialize, Serialize};
 /// `known_devices` as a model: typed ids and timestamps through `laravel::Newtype`.
 #[model(table = "known_devices")]
 struct Device {
+    id: i64,
     #[serde(skip)]
     user_id: UserId,
-    #[key]
     device: String,
     first_seen_at: Timestamp,
 }

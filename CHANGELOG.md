@@ -28,6 +28,32 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     (`"1month"`, `"1y"`) are refused, since they have no fixed length.
   - Only TOML config files are read: a `config/<APP_ENV>.yaml` or `.json` stops startup with a
     message to convert it.
+- Six tables keyed by a pair of columns get an `id` key (migration `20261204000200`, with a
+  down migration): `known_devices`, `machine_labels`, `alert_states`, `agent_rollouts`,
+  `machine_metrics`, `metric_rollups`. Their old key stays as a unique rule, so the same
+  duplicates are refused; rows are kept and numbered in their old order.
+
+### Changed
+
+- The data layer runs on Laravel for Rust models instead of hand-written SQL: users and
+  sign-in records, teams, two-factor, passkeys, pools, join tokens, machines, connections and
+  mesh, metrics and logs, activity and notifications, alerts, access rules and agent
+  rollouts. Hand-written SQL is left only where Laravel can't express a statement
+  (`crates/store/RAW_SQL.md`) and in tooling (backup, migration checks, `secrets:reencrypt`).
+  `crates/store/tests/sql_style.rs` fails if raw SQL appears anywhere else.
+- Rate limits use Laravel's limiter. The limits in `rate_limits.*` mean the same, but sign-in,
+  password confirmation, two-factor and passkey attempts come back one at a time: after the
+  allowed tries are used up, one more is allowed per window instead of the whole allowance at
+  once, and a burst across a window boundary can no longer double the count.
+- intf no longer depends on the toolkit at runtime; its crates remain only in the tests that
+  read data the toolkit wrote.
+
+### Fixed
+
+- Turning on two-factor saves the secret and the backup codes together, so it can't end up on
+  without backup codes.
+- A second two-factor setup started while one is confirmed no longer replaces the confirmed
+  secret.
 
 ## [0.2.0] - 2026-12-03
 

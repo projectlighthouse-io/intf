@@ -36,7 +36,7 @@ use std::future::Future;
 
 use domain::store::StoreError;
 pub use models::{
-    teams::{MemberOf, TeamMemberRow, TeamRow, TeamUserRow, memberships},
+    teams::{MemberOf, TEAM_MEMBERS, TeamMember, TeamRow, TeamUserRow, memberships},
     write_lock,
 };
 use sqlx::{PgPool, SqlitePool};

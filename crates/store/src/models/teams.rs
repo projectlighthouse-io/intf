@@ -25,20 +25,28 @@ pub struct TeamRow {
     pub mesh_range: String,
 }
 
-/// A user's place in a team: `role` is `owner`, `admin` or `member` (a key the app doesn't
-/// know grants nothing, so it stays text here).
-///
-/// The table's key is `(team_id, user_id)`, and a model has one key: `user_id` stands in for
-/// it. Never find, update or delete a `TeamMemberRow` by key; filter by both columns.
-#[model(table = "team_members")]
-pub struct TeamMemberRow {
+/// `team_members`: a user's place in a team, `role` being `owner`, `admin` or `member` (a key
+/// the app doesn't know grants nothing, so it stays text). Its key is `(team_id, user_id)`, so
+/// it is a pivot rather than a model (a model has one key, and Laravel uses it to find, save
+/// and delete): read and write it through `db::table(TEAM_MEMBERS)`, reading rows as
+/// [`TeamMember`].
+pub const TEAM_MEMBERS: &str = "team_members";
+
+/// One `team_members` row.
+#[derive(Clone, Debug)]
+pub struct TeamMember {
     /// `teams.id`.
     pub team_id: i64,
     /// `users.id`.
-    #[key]
     pub user_id: i64,
     /// The role's stored key.
     pub role: String,
+}
+
+impl FromRow for TeamMember {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(Self { team_id: row.try_get("team_id")?, user_id: row.try_get("user_id")?, role: row.try_get("role")? })
+    }
 }
 
 /// A user as teams see them: the team they picked last, and what to call them. Only these
@@ -57,18 +65,18 @@ pub struct TeamUserRow {
 
 /// A team with one member's row: `teams` joined with `team_members` (from [`memberships`]).
 #[derive(Clone, Debug)]
-pub struct MemberOf(pub TeamRow, pub TeamMemberRow);
+pub struct MemberOf(pub TeamRow, pub TeamMember);
 
 impl FromRow for MemberOf {
     fn from_row(row: &AnyRow) -> laravel::Result<Self> {
-        Ok(Self(TeamRow::from_row(row)?, TeamMemberRow::from_row(row)?))
+        Ok(Self(TeamRow::from_row(row)?, TeamMember::from_row(row)?))
     }
 }
 
 /// `teams` joined with `team_members`, selecting both rows' columns (no column name is in
-/// both tables). Filter by the member's `user_id`; read the rows as [`MemberOf`].
+/// both tables). Filter by `team_members.user_id`; read the rows as [`MemberOf`].
 pub fn memberships() -> db::Builder {
     db::table(TeamRow::META.table)
-        .join(TeamMemberRow::META.table, TeamMemberRow::team_id.eq(TeamRow::id))
+        .join(TEAM_MEMBERS, db::col("team_members.team_id").eq(TeamRow::id))
         .select([db::col("teams.*"), db::col("team_members.*")])
 }

@@ -8,7 +8,7 @@
 //!
 //! Internal ids (`i64`) are for queries only; what serializes carries uuids.
 //!
-//! The rows are `store`'s models (`store::TeamRow`, `TeamMemberRow`, `TeamUserRow`), which
+//! The rows are `store`'s models (`store::TeamRow`, `TeamUserRow`, and the `TEAM_MEMBERS` pivot), which
 //! `store` reads too; calls need a Laravel context (see the crate docs). A role is read fresh
 //! on every check (one query, by team and user together), and a team is created with its
 //! owner in one transaction, so no team exists without one.
@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use store::{MemberOf, TeamMemberRow, TeamRow, TeamUserRow, memberships};
+use store::{MemberOf, TEAM_MEMBERS, TeamMember, TeamRow, TeamUserRow, memberships};
 
 use crate::{Error, SessionData};
 
@@ -138,7 +138,9 @@ pub async fn create_team(owner: i64, name: &str) -> Result<Team, Error> {
     let name = name.to_owned();
     let row = db::transaction(async move |_| {
         let team = TeamRow::create().uuid(TeamUuid(Uuid::now_v7())).name(name).await?;
-        TeamMemberRow::create().team_id(team.id).user_id(owner).role(Role::Owner.key()).await?;
+        db::table(TEAM_MEMBERS)
+            .insert(db::values! { team_id: team.id, user_id: owner, role: Role::Owner.key() })
+            .await?;
         Ok(team)
     })
     .await?;
@@ -158,9 +160,9 @@ pub async fn team_by_uuid(uuid: Uuid) -> Result<Option<Team>, Error> {
 /// # Errors
 /// The database.
 pub async fn role(team: i64, user: i64) -> Result<Option<Role>, Error> {
-    let member = TeamMemberRow::query()
-        .filter(TeamMemberRow::team_id.eq(team) & TeamMemberRow::user_id.eq(user))
-        .first()
+    let member = db::table(TEAM_MEMBERS)
+        .filter(db::col("team_id").eq(team) & db::col("user_id").eq(user))
+        .first::<TeamMember>()
         .await?;
     Ok(member.and_then(|m| Role::from_key(&m.role)))
 }
@@ -171,7 +173,10 @@ pub async fn role(team: i64, user: i64) -> Result<Option<Role>, Error> {
 /// # Errors
 /// The database.
 pub async fn membership(team: i64, user: i64) -> Result<Option<Membership>, Error> {
-    let row = memberships().filter(TeamRow::id.eq(team) & TeamMemberRow::user_id.eq(user)).first::<MemberOf>().await?;
+    let row = memberships()
+        .filter(TeamRow::id.eq(team) & db::col("team_members.user_id").eq(user))
+        .first::<MemberOf>()
+        .await?;
     Ok(row.and_then(membership_of))
 }
 
@@ -181,7 +186,7 @@ pub async fn membership(team: i64, user: i64) -> Result<Option<Membership>, Erro
 /// The database.
 pub async fn membership_by_uuid(team: Uuid, user: i64) -> Result<Option<Membership>, Error> {
     let row = memberships()
-        .filter(TeamRow::uuid.eq(TeamUuid(team)) & TeamMemberRow::user_id.eq(user))
+        .filter(TeamRow::uuid.eq(TeamUuid(team)) & db::col("team_members.user_id").eq(user))
         .first::<MemberOf>()
         .await?;
     Ok(row.and_then(membership_of))
@@ -192,7 +197,8 @@ pub async fn membership_by_uuid(team: Uuid, user: i64) -> Result<Option<Membersh
 /// # Errors
 /// The database.
 pub async fn teams_of(user: i64) -> Result<Vec<Membership>, Error> {
-    let rows = memberships().filter(TeamMemberRow::user_id.eq(user)).order_by(TeamRow::id).get::<MemberOf>().await?;
+    let rows =
+        memberships().filter(db::col("team_members.user_id").eq(user)).order_by(TeamRow::id).get::<MemberOf>().await?;
     Ok(rows.into_iter().filter_map(membership_of).collect())
 }
 
@@ -201,8 +207,8 @@ pub async fn teams_of(user: i64) -> Result<Vec<Membership>, Error> {
 /// # Errors
 /// The database.
 pub async fn team_members(team: i64) -> Result<Vec<Member>, Error> {
-    let rows =
-        TeamMemberRow::query().filter(TeamMemberRow::team_id.eq(team)).order_by(TeamMemberRow::user_id).get().await?;
+    let rows: Vec<TeamMember> =
+        db::table(TEAM_MEMBERS).filter(db::col("team_id").eq(team)).order_by(db::col("user_id")).get().await?;
     Ok(rows.into_iter().filter_map(|m| Some(Member { user_id: m.user_id, role: Role::from_key(&m.role)? })).collect())
 }
 

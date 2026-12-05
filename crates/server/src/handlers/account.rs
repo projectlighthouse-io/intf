@@ -255,13 +255,7 @@ async fn password_matches(
     hash: &str,
 ) -> Result<bool> {
     let key = format!("confirm:{user}|{}", ip.0);
-    let check = cx.login_limiter.check(&key).await.map_err(server_error)?;
-    if !check.allowed {
-        return Err(invalid(
-            field,
-            format!("Too many attempts. Try again in {} seconds.", check.retry_after.as_secs().max(1)),
-        ));
-    }
+    cx.login_limiter.check(&key).await.map_err(|e| super::limited(field, e))?;
     let ok = matches!(crate::passwords::check(password, hash).await, crate::passwords::Check::Match { .. });
     if ok {
         cx.login_limiter.clear(&key).await.map_err(server_error)?;

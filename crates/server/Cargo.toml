@@ -27,7 +27,6 @@ domain = { path = "../domain" }
 store = { path = "../store" }
 proto = { path = "../proto" }
 lettre = { version = "0.11.24", default-features = false, features = ["builder", "smtp-transport", "hostname", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
-throttle = { workspace = true }
 tower-http = { version = "0.6", features = ["fs"] }
 
 clap = { workspace = true }

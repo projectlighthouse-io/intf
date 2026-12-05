@@ -4,7 +4,11 @@ use std::sync::Arc;
 
 use store::Pool;
 
-use crate::{config::Config, error::AppError, rate_limit::RateLimiter};
+use crate::{
+    config::Config,
+    error::AppError,
+    rate_limit::{Failures, Feature, RateLimiter},
+};
 
 /// Everything a handler or command needs. Cheap to clone.
 #[derive(Clone)]
@@ -29,9 +33,9 @@ pub struct App {
     /// Passkey sign-in and management.
     pub passkeys: Arc<Passkeys>,
     /// Failed sign-ins (password and passkey), from `[rate_limits] login`.
-    pub login_limiter: Arc<Limiter>,
+    pub login_limiter: Failures,
     /// Wrong two-factor codes, from `[rate_limits] two_factor`.
-    pub two_factor_limiter: Arc<Limiter>,
+    pub two_factor_limiter: Failures,
     /// Flips to true once when the process starts draining (SIGTERM): `/health/ready` turns
     /// 503 and agent sockets close so agents reconnect to the next instance.
     pub draining: Arc<tokio::sync::watch::Sender<bool>>,
@@ -43,10 +47,6 @@ pub type Passkeys = identity::passkeys::Passkeys;
 /// The app's two-factor service.
 pub type TwoFactor = identity::two_factor::TwoFactor;
 
-/// A limiter for failures that intf keys itself (login: email and IP; two-factor and
-/// passkeys: user and IP), from one feature's window and max.
-pub type Limiter = throttle::Limiter<throttle::SlidingWindow, throttle::MemoryStore>;
-
 impl App {
     /// Wrap the config and database, and build the rate limiters from the config.
     pub fn new(cfg: Config, pool: Pool) -> Result<Self, AppError> {
@@ -54,10 +54,9 @@ impl App {
         let sealer = Arc::new(crate::sealer::AppSealer::new(&cfg)?);
         let two_factor = Arc::new(two_factor(&cfg, &sealer)?);
         let passkeys = Arc::new(passkeys(&cfg)?);
-        let limiter =
-            |f| limits.standalone(f).map(Arc::new).ok_or_else(|| AppError::Config(format!("rate_limits.{f}: missing")));
-        let login_limiter = limiter(crate::rate_limit::Feature::Login)?;
-        let two_factor_limiter = limiter(crate::rate_limit::Feature::TwoFactor)?;
+        let limiter = |f| limits.failures(f).ok_or_else(|| AppError::Config(format!("rate_limits.{f}: missing")));
+        let login_limiter = limiter(Feature::Login)?;
+        let two_factor_limiter = limiter(Feature::TwoFactor)?;
         let store = store::SqlStore::new(pool.clone());
         let agents = crate::agents::Agents::new(crate::bus::LocalBus::default(), store.clone());
         Ok(Self {

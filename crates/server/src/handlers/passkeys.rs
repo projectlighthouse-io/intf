@@ -61,18 +61,12 @@ async fn limited<T>(
     finish: impl Future<Output = std::result::Result<T, PasskeyError>>,
 ) -> Result<T> {
     let limiter = &cx.login_limiter;
-    let check = limiter.check(&key).await.map_err(server_error)?;
-    if !check.allowed {
-        return Err(invalid(
-            "passkey",
-            format!("Too many attempts. Try again in {} seconds.", check.retry_after.as_secs().max(1)),
-        ));
-    }
+    limiter.check(&key).await.map_err(|e| super::limited("passkey", e))?;
     let result = finish.await;
     match &result {
         Ok(_) => limiter.clear(&key).await.map_err(server_error)?,
         Err(PasskeyError::Database(_) | PasskeyError::State(_) | PasskeyError::Start(_) | PasskeyError::Config(_)) => {}
-        Err(_) => drop(limiter.hit(&key).await.map_err(server_error)?),
+        Err(_) => limiter.hit(&key).await.map_err(server_error)?,
     }
     result.map_err(failed)
 }

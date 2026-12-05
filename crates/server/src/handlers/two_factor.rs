@@ -15,7 +15,7 @@ use laravel::{
 };
 use serde::Serialize;
 
-use super::{Result, invalid, server_error, to};
+use super::{Result, invalid, limited, server_error, to};
 use crate::{
     client_ip::{ClientIp, Visitor},
     edge::Intf,
@@ -107,13 +107,7 @@ pub async fn login(
 ) -> Result<Redirect> {
     let key = format!("login:{}|{}", input.email.trim().to_lowercase(), who.ip.0);
     let limiter = &cx.login_limiter;
-    let check = limiter.check(&key).await.map_err(server_error)?;
-    if !check.allowed {
-        return Err(invalid(
-            "email",
-            format!("Too many attempts. Try again in {} seconds.", check.retry_after.as_secs().max(1)),
-        ));
-    }
+    limiter.check(&key).await.map_err(|e| limited("email", e))?;
     let Some(user) = crate::guard::validate(&input.email, &input.password).await? else {
         limiter.hit(&key).await.map_err(server_error)?;
         return Err(invalid("email", "These credentials don't match an account."));
@@ -163,13 +157,7 @@ pub async fn challenge(
     let field = if input.backup_code.is_some() { "backup_code" } else { "code" };
     let key = format!("two-factor:{}|{}", pending.user_id, who.ip.0);
     let limiter = &cx.two_factor_limiter;
-    let check = limiter.check(&key).await.map_err(server_error)?;
-    if !check.allowed {
-        return Err(invalid(
-            field,
-            format!("Too many attempts. Try again in {} seconds.", check.retry_after.as_secs().max(1)),
-        ));
-    }
+    limiter.check(&key).await.map_err(|e| limited(field, e))?;
     let passed = match tf.challenge(&web, code).await {
         Ok(passed) => passed,
         Err(identity::two_factor::Error::NoPending) => return Ok(to("/login").into_response()),

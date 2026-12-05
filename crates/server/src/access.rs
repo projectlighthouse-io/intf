@@ -51,7 +51,7 @@ impl<S: Send + Sync> FromRequestParts<S> for PoolAccess {
         let uuid: domain::ids::PoolUuid = parsed(parts, "pool")?;
         let pool = app.store.find_pool(uuid).await.map_err(crate::handlers::server_error)?;
         let pool = pool.ok_or_else(crate::handlers::not_found)?;
-        match identity::teams::role(&app.pool, pool.team_id.0, user.id).await.map_err(|e| failed(&e))? {
+        match identity::teams::role(pool.team_id.0, user.id).await.map_err(|e| failed(&e))? {
             Some(role) => Ok(Self { pool, role, user: user.user }),
             None => Err(crate::handlers::not_found()),
         }

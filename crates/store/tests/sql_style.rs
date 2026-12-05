@@ -279,14 +279,10 @@ fn the_checker_catches_and_spares() {
 /// models. Each entry's reason is in `crates/store/RAW_SQL.md`. Lower a count when a query moves
 /// to a model; never raise one without a RAW_SQL.md entry.
 const RAW_SQL: &[(&str, usize)] = &[
-    // Not table groups of a wave: identity's tables, and tooling.
-    ("crates/identity/src/passkeys.rs", 7),
-    ("crates/identity/src/teams.rs", 10),
-    ("crates/identity/src/two_factor.rs", 16),
+    // Not table groups of a wave: tooling.
     ("crates/server/src/backup.rs", 2),
     ("crates/server/src/database.rs", 3),
     ("crates/server/src/reencrypt.rs", 4),
-    ("crates/store/src/teams.rs", 4),
 ];
 
 #[test]

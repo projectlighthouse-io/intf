@@ -1,13 +1,14 @@
 //! Passkeys: real ceremonies against webauthn-rs' software authenticator (`SoftPasskey`),
-//! on the migrated `passkeys` table. SQLite in memory; Postgres too when `TEST_DATABASE_URL`
-//! is set (a fresh database per test). The `toolkit` tests enroll passkeys through the
+//! on the migrated `passkeys` table, inside a Laravel application (`common`): SQLite, or
+//! Postgres when `TEST_DATABASE_URL` is set (a fresh database per test). The `toolkit` tests enroll passkeys through the
 //! toolkit's `passkeys` crate on the same database and sign in with them here, and back.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 // `.into()` for credential ids and user handles: their types depend on webauthn-rs features.
 #![allow(clippy::useless_conversion)]
 
-use std::str::FromStr;
+mod common;
 
+use common::{Db, migrate, undo_to};
 use identity::{
     MemorySession, SessionData,
     passkeys::{
@@ -16,10 +17,7 @@ use identity::{
     },
 };
 use serde_json::Value;
-use sqlx::{
-    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
-    types::Json,
-};
+use sqlx::types::Json;
 use store::{Pool, run};
 use uuid::Uuid;
 use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
@@ -31,54 +29,9 @@ fn origin() -> Url {
     Url::parse(ORIGIN).unwrap()
 }
 
-/// A migrated database: Postgres when `TEST_DATABASE_URL` is set, else SQLite in memory.
-async fn database() -> Pool {
-    let pool = database_at(TOOLKIT_SCHEMA).await;
-    migrate(&pool).await;
-    pool
-}
-
 /// The last migration the toolkit's tables match: the next one (`20261203000001`) stores uuids
 /// as text (SQLite) and `created_at` as Laravel timestamps, which the toolkit can't use.
 const TOOLKIT_SCHEMA: i64 = 20261130000030;
-
-/// Every migration not run yet.
-async fn migrate(pool: &Pool) {
-    match pool {
-        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").run(p).await.expect("migrate"),
-        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").run(p).await.expect("migrate"),
-    }
-}
-
-/// Undo the migrations after `version`, as a rollback to older code would.
-async fn undo_to(pool: &Pool, version: i64) {
-    match pool {
-        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").undo(p, version).await.expect("undo"),
-        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").undo(p, version).await.expect("undo"),
-    }
-}
-
-/// [`database`], migrated only up to `version`.
-async fn database_at(version: i64) -> Pool {
-    if let Some(url) = std::env::var("TEST_DATABASE_URL").ok().filter(|u| u.starts_with("postgres")) {
-        let admin = sqlx::PgPool::connect(&url).await.expect("admin connect");
-        let name = format!("intf_t_{}", Uuid::now_v7().simple());
-        sqlx::query(sqlx::AssertSqlSafe(&*format!("CREATE DATABASE {name}")))
-            .execute(&admin)
-            .await
-            .expect("a fresh database");
-        admin.close().await;
-        let base = url.rsplit_once('/').map_or(url.as_str(), |(b, _)| b);
-        let pool = sqlx::PgPool::connect(&format!("{base}/{name}")).await.expect("connect");
-        sqlx::migrate!("../../migrations-pg").run_to(version, &pool).await.expect("migrate");
-        return Pool::Postgres(pool);
-    }
-    // One connection: each in-memory connection is its own database.
-    let opts = SqliteConnectOptions::from_str("sqlite::memory:").unwrap().foreign_keys(true);
-    let pool = SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.expect("connect");
-    sqlx::migrate!("../../migrations").run_to(version, &pool).await.expect("migrate");
-    Pool::Sqlite(pool)
-}
 
 /// A new user's id.
 async fn user(pool: &Pool) -> i64 {
@@ -106,10 +59,8 @@ async fn toolkit_user(pool: &Pool) -> i64 {
     .unwrap()
 }
 
-async fn setup() -> (Pool, Passkeys) {
-    let pool = database().await;
-    let pk = Passkeys::new(pool.clone(), ORIGIN, "Acme").unwrap();
-    (pool, pk)
+async fn setup() -> (Db, Passkeys) {
+    (common::database().await, Passkeys::new(ORIGIN, "Acme").unwrap())
 }
 
 /// A registered software passkey.
@@ -170,10 +121,10 @@ fn counter(credential: &Value) -> u64 {
     credential["cred"]["counter"].as_u64().expect("a counter")
 }
 
-#[tokio::test]
+#[laravel::test(app = common::app)]
 async fn registration_is_single_use_and_per_user() {
-    let (pool, pk) = setup().await;
-    let (ada, bob) = (user(&pool).await, user(&pool).await);
+    let (db, pk) = setup().await;
+    let (ada, bob) = (user(&db.pool).await, user(&db.pool).await);
     let mut key = register(&pk, ada, "  MacBook  ").await;
     assert_eq!((key.passkey.name.as_str(), key.passkey.last_used_at), ("MacBook", None), "trimmed, unused");
     assert_eq!(key.passkey.public_id.get_version_num(), 7);
@@ -206,10 +157,10 @@ async fn registration_is_single_use_and_per_user() {
     assert_eq!(pk.list(ada).await.unwrap()[1], key.passkey);
 }
 
-#[tokio::test]
+#[laravel::test(app = common::app)]
 async fn a_credential_registers_once() {
-    let (pool, pk) = setup().await;
-    let ada = user(&pool).await;
+    let (db, pk) = setup().await;
+    let ada = user(&db.pool).await;
     let session = MemorySession::default();
     let options = pk.start_registration(&session, ada, "ada@acme.test", "Ada").await.unwrap();
     let answer = SoftPasskey::new(true).do_registration(origin(), options).unwrap();
@@ -224,10 +175,10 @@ async fn a_credential_registers_once() {
     assert_eq!(pk.list(ada).await.unwrap().len(), 1);
 }
 
-#[tokio::test]
+#[laravel::test(app = common::app)]
 async fn ceremonies_expire() {
-    let (pool, pk) = setup().await;
-    let ada = user(&pool).await;
+    let (db, pk) = setup().await;
+    let ada = user(&db.pool).await;
     let mut key = register(&pk, ada, "Key").await;
     let session = MemorySession::default();
     let options = pk.start_login(&session).unwrap();
@@ -241,10 +192,10 @@ async fn ceremonies_expire() {
     assert!(session.get(LOGIN).is_none(), "removed on read");
 }
 
-#[tokio::test]
+#[laravel::test(app = common::app)]
 async fn second_factor() {
-    let (pool, pk) = setup().await;
-    let (ada, bob) = (user(&pool).await, user(&pool).await);
+    let (db, pk) = setup().await;
+    let (ada, bob) = (user(&db.pool).await, user(&db.pool).await);
     let mut key = register(&pk, ada, "Key").await;
 
     assert!(matches!(pk.start_authentication(&MemorySession::default(), bob).await, Err(PasskeyError::NoPasskeys)));
@@ -291,10 +242,10 @@ async fn second_factor() {
     assert_eq!(pk.finish_authentication(&session, bob, &answer).await.unwrap().user_id, bob);
 }
 
-#[tokio::test]
+#[laravel::test(app = common::app)]
 async fn passwordless_login() {
-    let (pool, pk) = setup().await;
-    let ada = user(&pool).await;
+    let (db, pk) = setup().await;
+    let ada = user(&db.pool).await;
     let mut key = register(&pk, ada, "Key").await;
     let handle = key.user_handle.clone();
 
@@ -321,32 +272,32 @@ async fn passwordless_login() {
     assert!(matches!(pk.finish_login(&session, &answer).await, Err(PasskeyError::UnknownCredential)));
 }
 
-#[tokio::test]
+#[laravel::test(app = common::app)]
 async fn each_use_updates_the_credential_in_place() {
-    let (pool, pk) = setup().await;
-    let ada = user(&pool).await;
+    let (db, pk) = setup().await;
+    let ada = user(&db.pool).await;
     let mut key = register(&pk, ada, "Key").await;
     let handle = key.user_handle.clone();
-    let (id, credential, last_used_at) = row(&pool, &key.credential_id).await;
+    let (id, credential, last_used_at) = row(&db.pool, &key.credential_id).await;
     assert_eq!((counter(&credential), last_used_at), (0, None));
 
     let session = MemorySession::default();
     let answer = key.soft.do_authentication(origin(), pk.start_authentication(&session, ada).await.unwrap()).unwrap();
     pk.finish_authentication(&session, ada, &answer).await.unwrap();
-    let (after, credential, last_used_at) = row(&pool, &key.credential_id).await;
+    let (after, credential, last_used_at) = row(&db.pool, &key.credential_id).await;
     assert_eq!((after, counter(&credential)), (id, 1), "the sign count is stored");
     assert!(last_used_at.is_some());
 
     let options = pk.start_login(&session).unwrap();
     pk.finish_login(&session, &login_answer(&mut key, options, &handle)).await.unwrap();
-    let (_, credential, _) = row(&pool, &key.credential_id).await;
+    let (_, credential, _) = row(&db.pool, &key.credential_id).await;
     assert_eq!(counter(&credential), 2);
 }
 
-#[tokio::test]
+#[laravel::test(app = common::app)]
 async fn rename_and_remove_are_per_user() {
-    let (pool, pk) = setup().await;
-    let (ada, bob) = (user(&pool).await, user(&pool).await);
+    let (db, pk) = setup().await;
+    let (ada, bob) = (user(&db.pool).await, user(&db.pool).await);
     let key = register(&pk, ada, "Key").await;
     let id = key.passkey.public_id;
     assert!(!pk.rename(bob, id, "Mine").await.unwrap());
@@ -359,10 +310,10 @@ async fn rename_and_remove_are_per_user() {
     assert!(pk.list(ada).await.unwrap().is_empty());
 }
 
-#[tokio::test]
+#[laravel::test(app = common::app)]
 async fn delete_all_is_per_user() {
-    let (pool, pk) = setup().await;
-    let (ada, bob) = (user(&pool).await, user(&pool).await);
+    let (db, pk) = setup().await;
+    let (ada, bob) = (user(&db.pool).await, user(&db.pool).await);
     register(&pk, ada, "One").await;
     register(&pk, ada, "Two").await;
     register(&pk, bob, "Bob's").await;
@@ -371,11 +322,10 @@ async fn delete_all_is_per_user() {
     assert_eq!(pk.list(bob).await.unwrap().len(), 1, "other users keep theirs");
 }
 
-#[tokio::test]
-async fn the_app_url_needs_a_host() {
-    let pool = Pool::Sqlite(sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap());
-    assert!(matches!(Passkeys::new(pool.clone(), "not a url", "Acme"), Err(PasskeyError::Config(_))));
-    assert!(Passkeys::new(pool, "http://localhost:3000", "Acme").is_ok());
+#[test]
+fn the_app_url_needs_a_host() {
+    assert!(matches!(Passkeys::new("not a url", "Acme"), Err(PasskeyError::Config(_))));
+    assert!(Passkeys::new("http://localhost:3000", "Acme").is_ok());
 }
 
 /// Passkeys the toolkit enrolled, on the same database.
@@ -438,10 +388,11 @@ mod toolkit {
         assert_eq!(tk.passkeys(ada).await.unwrap()[0].name, "Phone");
     }
 
-    #[tokio::test]
+    #[laravel::test(app = common::app)]
     async fn toolkit_passkeys_sign_in_here() {
-        let pool = database_at(TOOLKIT_SCHEMA).await;
-        let pk = Passkeys::new(pool.clone(), ORIGIN, "Acme").unwrap();
+        let db = common::database_at(Some(TOOLKIT_SCHEMA)).await;
+        let pool = db.pool.clone();
+        let pk = Passkeys::new(ORIGIN, "Acme").unwrap();
         match &pool {
             Pool::Sqlite(p) => {
                 let tk = passkeys::Passkeys::new(passkeys::SqliteStore::new(p.clone()), ORIGIN, "Acme").unwrap();

@@ -42,6 +42,7 @@ pub(crate) mod mesh;
 pub(crate) mod metrics;
 mod pools;
 mod rollouts;
+pub(crate) mod teams;
 
 pub(crate) use access::{AccessRule, FirewallState};
 pub(crate) use activity::{ActivityEvent, Notification};

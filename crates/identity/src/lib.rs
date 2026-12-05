@@ -3,8 +3,11 @@
 //! byte for byte. [`legacy`] reads what the toolkit wrote (encrypted secrets, signed and
 //! encrypted cookies), so nothing stored has to be migrated.
 //!
-//! The modules take what they need from the app as traits, so they run (and are tested)
-//! without a Laravel context: [`Sealer`] for encryption, [`SessionData`] for the session.
+//! The tables are Laravel models (`models` for two-factor and passkeys; `store`'s for teams,
+//! which `store` reads too), so every call that touches the database runs in a Laravel
+//! application context, on its default connection: a request, command or task in the app, a
+//! scoped application in tests. What else they need from the app comes as traits:
+//! [`Sealer`] for encryption, [`SessionData`] for the session.
 
 use std::{
     collections::HashMap,
@@ -12,6 +15,7 @@ use std::{
 };
 
 pub mod legacy;
+mod models;
 pub mod passkeys;
 pub mod teams;
 pub mod two_factor;
@@ -63,10 +67,16 @@ impl SessionData for MemorySession {
 /// What went wrong below the HTTP layer.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The database.
-    #[error("database: {0}")]
-    Database(#[from] sqlx::Error),
+    /// The database. (`laravel::Error` isn't a `std::error::Error`, so it isn't the source.)
+    #[error("database: {0:#}")]
+    Database(laravel::Error),
     /// Encryption.
     #[error("encryption failed")]
     Crypto,
+}
+
+impl From<laravel::Error> for Error {
+    fn from(e: laravel::Error) -> Self {
+        Self::Database(e)
+    }
 }

@@ -7,6 +7,8 @@
 //! use `laravel::task::spawn` to stay inside it.
 #![allow(dead_code)] // each test file uses a different part
 
+mod stale_databases;
+
 use std::{
     future::Future,
     path::PathBuf,
@@ -174,6 +176,7 @@ async fn create() -> (Pool, Option<PathBuf>) {
     let file = match &target {
         Target::Postgres { admin, name } => {
             let admin = sqlx::PgPool::connect(admin).await.expect("admin connect");
+            stale_databases::drop_stale(&admin).await;
             sqlx::query(sqlx::AssertSqlSafe(&*format!("CREATE DATABASE {name}")))
                 .execute(&admin)
                 .await

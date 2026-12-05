@@ -2,6 +2,9 @@
 //! that keeps cookies and echoes the CSRF token like the Inertia client does.
 #![allow(dead_code)] // each test file uses a different part
 
+#[path = "../../../store/tests/common/stale_databases.rs"]
+mod stale_databases;
+
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
 use http_body_util::BodyExt;
@@ -57,6 +60,7 @@ pub fn config() -> Config {
 async fn postgres_database() -> Option<String> {
     let url = std::env::var("TEST_DATABASE_URL").ok().filter(|u| u.starts_with("postgres"))?;
     let admin = sqlx::PgPool::connect(&url).await.expect("admin connect");
+    stale_databases::drop_stale(&admin).await;
     let name = format!("intf_t_{}", uuid::Uuid::now_v7().simple());
     sqlx::query(sqlx::AssertSqlSafe(&*format!("CREATE DATABASE {name}")))
         .execute(&admin)

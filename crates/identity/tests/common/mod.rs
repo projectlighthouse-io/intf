@@ -9,6 +9,9 @@
 //! out for a moment after each model query, and the tests' own raw SQL would wait for it.
 #![allow(dead_code)] // each test file uses a different part
 
+#[path = "../../../store/tests/common/stale_databases.rs"]
+mod stale_databases;
+
 use std::{path::PathBuf, str::FromStr, time::Duration};
 
 use laravel::{
@@ -112,6 +115,7 @@ pub async fn database_at(version: Option<i64>) -> Db {
     let (pool, file) = match target {
         Target::Postgres { admin, name } => {
             let admin = sqlx::PgPool::connect(&admin).await.expect("admin connect");
+            stale_databases::drop_stale(&admin).await;
             sqlx::query(sqlx::AssertSqlSafe(&*format!("CREATE DATABASE {name}")))
                 .execute(&admin)
                 .await

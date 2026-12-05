@@ -14,7 +14,7 @@ fn laravel_env_maps_every_key_from_our_config() {
     let mut cfg = common::config();
     cfg.app.name = "lab".into();
     cfg.app.url = "https://intf.example".into();
-    cfg.logging.filter = "info,server=debug".into();
+    cfg.logging.filter = "info,intf=debug".into();
     let (new, old) = ("bmV3bmV3bmV3bmV3bmV3bmV3bmV3bmV3bmV3bmV3bmU=", "b2xkb2xkb2xkb2xkb2xkb2xkb2xkb2xkb2xkb2xkb2w=");
     cfg.crypt.app_key = format!("{new}, base64:{old}").into();
 
@@ -25,7 +25,7 @@ fn laravel_env_maps_every_key_from_our_config() {
     // Newest first is ours; Laravel takes one key, the rest as previous keys, each `base64:`.
     assert_eq!(get(&env, "APP_KEY"), Some(format!("base64:{new}")));
     assert_eq!(get(&env, "APP_PREVIOUS_KEYS"), Some(format!("base64:{old}")));
-    assert_eq!(get(&env, "RUST_LOG").as_deref(), Some("info,server=debug"));
+    assert_eq!(get(&env, "RUST_LOG").as_deref(), Some("info,intf=debug"));
     assert_eq!(get(&env, "LOG_FORMAT").as_deref(), Some("text"), "our `pretty` is Laravel's `text`");
 
     cfg.logging.format = LogFormat::Json;

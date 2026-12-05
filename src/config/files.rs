@@ -74,6 +74,17 @@ struct Entry {
 }
 
 impl Listing {
+    /// Show `path` as `shown`: for a value set in code after loading (Laravel's env names).
+    pub fn set(&mut self, path: &str, shown: String) {
+        match self.0.iter_mut().find(|e| e.path == path) {
+            Some(e) => e.shown = shown,
+            None => {
+                let at = self.0.partition_point(|e| e.path.as_str() < path);
+                self.0.insert(at, Entry { path: path.to_owned(), shown });
+            }
+        }
+    }
+
     /// One `key  value` line per key, sorted, secrets as `<redacted>`.
     pub fn show(&self) -> String {
         let width = self.0.iter().map(|e| e.path.len()).max().unwrap_or(0);

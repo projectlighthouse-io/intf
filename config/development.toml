@@ -2,12 +2,12 @@
 
 [server]
 # Local HTTP: browsers drop Secure cookies on plain http://localhost.
-secure_cookies = false
+secure_cookies = "env(SESSION_SECURE_COOKIE, false)"
 # `make fe-dev`: pages load their JS and CSS from the Vite dev server.
 dev_origin = "http://localhost:5173"
 
 [logging]
-filter = "env(RUST_LOG, info,server=debug,store=debug)"
+filter = "env(RUST_LOG, info,intf=debug,store=debug)"
 
 # Locally every request comes from 127.0.0.1, so production limits would lock you out
 # after a few tries. Limits stay on (the code path still runs), just out of the way.

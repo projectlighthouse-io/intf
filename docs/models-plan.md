@@ -359,3 +359,30 @@ The repository root is laid out the way Laravel for Rust 0.1.2 states it (its do
   `sql_style` scans (now `src/`, `tests/`, `crates/`), and `make types`/`release`/`test-pg`
   (`-p intf`). ts-rs still writes to `resources/js/types` (`.cargo/config.toml`, relative to
   the root); `make types` gives no diff.
+
+### `.env.example` and Laravel's env names
+
+intf hands Laravel its environment (`config::laravel_env`, `replace_env`): Laravel never reads
+the process env itself, so "the env vars Laravel reads" are the ones intf reads and maps. The
+framework's names (laravel-rust-core 0.1.2 `config/*.rs`) that mean something for intf are
+listed first in `.env.example`, in Laravel's `.env.example` order (app, server, log, database,
+session, mail); intf's own follow (`MAIL_URL`, `TRUSTED_PROXY`, backups, `BACKUP_S3_*`,
+`GITHUB_*`/`GOOGLE_*`).
+
+- **Already Laravel's:** `APP_NAME`, `APP_ENV`, `APP_KEY`, `APP_URL`, `DATABASE_URL` (Laravel
+  for Rust reads `DATABASE_URL`, not `DB_DATABASE`; `DB_CONNECTION` stays unread: the URL's
+  scheme picks the driver), `RUST_LOG`, `LOG_FORMAT`.
+- **Laravel's name now read, old one kept as fallback** (`Config::apply_laravel_env`; the
+  Laravel name wins when both are set): `SERVER_HOST`/`SERVER_PORT` over `INTF_ADDR` (each
+  replaces its half; `PORT` still applies when none is set), `MAIL_FROM_ADDRESS`/`MAIL_FROM_NAME`
+  over `MAIL_FROM` (name defaults to `APP_NAME`, as in Laravel), `APP_PREVIOUS_KEYS` appended
+  to `APP_KEY` (a comma list in `APP_KEY` still works), `LOG_LEVEL` when `RUST_LOG` is unset,
+  `LOG_FORMAT=text` as an alias of `pretty`.
+- **Newly read, Laravel's meaning:** `SESSION_LIFETIME` (minutes), `SESSION_COOKIE`,
+  `SESSION_SAME_SITE`, `SESSION_SECURE_COOKIE` (into `server.secure_cookies`),
+  `DB_MAX_CONNECTIONS`.
+- **Left out:** `APP_DEBUG` (intf always hands Laravel `false`; its error pages are its own),
+  `CACHE_STORE`, `QUEUE_CONNECTION`, `SESSION_DRIVER`, `MAIL_MAILER`, `LOG_CHANNEL`: intf fixes
+  these (no queue worker, the `database` session driver, `MAIL_URL` picks the mailer, stdout
+  logging), so listing them would suggest a knob that does nothing.
+- `config:show` shows the values these set. The log target is `intf` now (was `server`).

@@ -28,7 +28,8 @@ APP_ENV=production
 APP_URL=https://$DOMAIN
 APP_KEY=$(head -c 32 /dev/urandom | base64)
 DATABASE_URL=sqlite:///var/lib/intf/intf.db
-INTF_ADDR=127.0.0.1:3000
+SERVER_HOST=127.0.0.1
+SERVER_PORT=3000
 INTF_BACKUP_DIR=/var/lib/intf/backups
 ENV
   echo "Wrote /etc/intf/env (keep a copy of APP_KEY: backups are useless without it)."

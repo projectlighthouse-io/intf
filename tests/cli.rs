@@ -7,7 +7,28 @@ fn intf(args: &[&str], env: &[(&str, &str)]) -> Output {
     // `config/` lives at the root, beside this package.
     cmd.current_dir(env!("CARGO_MANIFEST_DIR")).args(args);
     // Start from a clean slate so a developer's .env or shell does not leak in.
-    for var in ["APP_ENV", "APP_KEY", "DATABASE_URL", "MAIL_URL", "RUST_LOG", "LOG_FORMAT", "INTF_ADDR"] {
+    for var in [
+        "APP_ENV",
+        "APP_KEY",
+        "APP_PREVIOUS_KEYS",
+        "DATABASE_URL",
+        "MAIL_URL",
+        "MAIL_FROM",
+        "MAIL_FROM_ADDRESS",
+        "MAIL_FROM_NAME",
+        "RUST_LOG",
+        "LOG_LEVEL",
+        "LOG_FORMAT",
+        "INTF_ADDR",
+        "SERVER_HOST",
+        "SERVER_PORT",
+        "PORT",
+        "SESSION_LIFETIME",
+        "SESSION_COOKIE",
+        "SESSION_SAME_SITE",
+        "SESSION_SECURE_COOKIE",
+        "DB_MAX_CONNECTIONS",
+    ] {
         cmd.env_remove(var);
     }
     cmd.env("DATABASE_URL", "sqlite::memory:").envs(env.iter().copied());

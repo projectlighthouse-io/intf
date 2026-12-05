@@ -82,15 +82,18 @@ The hub needs a public IP and its WireGuard UDP port (51820 by default) open in 
 ## Configuration
 
 Settings live in `config/default.toml`, and `config/<APP_ENV>.toml` overrides them. Each setting
-is documented in place. `intf config:show` prints the merged result with secrets hidden. The
+is documented in place. `.env.example` lists the env vars: Laravel for Rust's names first, in
+Laravel's order, then intf's own. `intf config:show` prints the merged result with secrets hidden. The
 values you are most likely to change:
 
 | Setting                    | Env           | Why                                                        |
 | -------------------------- | ------------- | ---------------------------------------------------------- |
 | `app.url`                  | `APP_URL`     | Where people reach the panel. Passkeys are bound to its host. |
-| `server.addr`              | `INTF_ADDR`   | The address the panel listens on.                         |
-| `crypt.app_key`            | `APP_KEY`     | Required. Comma-separate keys, newest first, to rotate.   |
+| `server.addr`              | `SERVER_HOST`, `SERVER_PORT` | The address the panel listens on (`INTF_ADDR` still works). |
+| `crypt.app_key`            | `APP_KEY`, `APP_PREVIOUS_KEYS` | Required. Older keys go in `APP_PREVIOUS_KEYS` (or after a comma in `APP_KEY`) to rotate. |
+| `database.url`             | `DATABASE_URL` | `sqlite://…` or `postgres://…`.                          |
 | `mail.url`                 | `MAIL_URL`    | SMTP URL. `log` writes mail to the log instead.           |
+| `mail.from`                | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | The sender (`MAIL_FROM` still works).  |
 | `server.trusted_proxies`   |               | Set this when a reverse proxy sits in front, so client IPs are right. |
 | `server.hsts`              |               | Turn on once the panel is served over HTTPS.              |
 | `rate_limits.*`            |               | One limit per feature: login, join, ping, terminal and others. |

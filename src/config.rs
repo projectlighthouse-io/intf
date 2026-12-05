@@ -260,8 +260,51 @@ pub struct ServerConfig {
     pub drain_grace: Duration,
 }
 
+/// `SERVER_HOST` and `SERVER_PORT` (Laravel's names) replace the host and the port of the
+/// configured address (`INTF_ADDR`, or the default).
+fn server_addr(configured: SocketAddr, host: Option<&str>, port: Option<&str>) -> Result<SocketAddr, AppError> {
+    let ip = match host {
+        Some("localhost") => std::net::IpAddr::from([127, 0, 0, 1]),
+        Some(h) => h
+            .trim_matches(['[', ']'])
+            .parse()
+            .map_err(|_| AppError::Config(format!("SERVER_HOST: `{h}` isn't an IP address")))?,
+        None => configured.ip(),
+    };
+    let port = match port {
+        Some(p) => p.parse().map_err(|_| AppError::Config(format!("SERVER_PORT: `{p}` isn't a port")))?,
+        None => configured.port(),
+    };
+    Ok(SocketAddr::new(ip, port))
+}
+
+/// The sender from `MAIL_FROM_ADDRESS` and `MAIL_FROM_NAME` (Laravel's names), each replacing
+/// its half of `configured` (`MAIL_FROM`). A new address without a name is sent as `app_name`,
+/// as Laravel does.
+fn mail_from(configured: &str, address: Option<&str>, name: Option<&str>, app_name: &str) -> Result<String, AppError> {
+    use lettre::message::Mailbox;
+    let old: Option<Mailbox> = configured.trim().parse().ok();
+    let email = match address {
+        Some(a) => a
+            .trim()
+            .parse()
+            .map_err(|_| AppError::Config(format!("MAIL_FROM_ADDRESS: `{a}` isn't an email address")))?,
+        None => old
+            .as_ref()
+            .map(|m| m.email.clone())
+            .ok_or_else(|| AppError::Config(format!("mail.from: `{configured}` isn't an email address")))?,
+    };
+    let name = match (name, address) {
+        (Some(n), _) => Some(n.to_owned()),
+        (None, Some(_)) => Some(app_name.to_owned()),
+        (None, None) => old.and_then(|m| m.name),
+    };
+    Ok(Mailbox::new(name, email).to_string())
+}
+
 /// Platforms (App Platform and the like) say where to listen with `PORT`: then listen on
-/// every interface at that port. An explicit `INTF_ADDR` always wins.
+/// every interface at that port. An explicit `SERVER_HOST`, `SERVER_PORT` or `INTF_ADDR`
+/// always wins.
 fn listen_addr(configured: SocketAddr, port: Option<&str>, explicit: bool) -> Result<SocketAddr, AppError> {
     match port {
         Some(port) if !explicit => {
@@ -398,7 +441,7 @@ pub mod duration_or_never {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LoggingConfig {
-    /// `tracing` env-filter directives, e.g. `info,server=debug`.
+    /// `tracing` env-filter directives, e.g. `info,intf=debug`.
     pub filter: String,
     /// Output format.
     pub format: LogFormat,
@@ -408,7 +451,8 @@ pub struct LoggingConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LogFormat {
-    /// Human-readable, for a terminal.
+    /// Human-readable, for a terminal. `text` is Laravel's name for it.
+    #[serde(alias = "text")]
     Pretty,
     /// One JSON object per line, for log shippers.
     Json,
@@ -431,11 +475,66 @@ impl Config {
         // its own copy and needs nothing beside it. Env vars (and `.env`) override either way.
         let env = laravel::config::Env::from_process();
         let mut loaded = files::load::<Self>(dir.as_ref(), crate::embedded::CONFIG, &env)?;
-        let port = env.get::<String>("PORT");
-        let explicit = env.get::<String>("INTF_ADDR").is_some();
-        loaded.value.server.addr = listen_addr(loaded.value.server.addr, port.as_deref(), explicit)?;
+        let cfg = &mut loaded.value;
+        let before = (cfg.server.addr, cfg.mail.from.clone(), cfg.logging.filter.clone(), cfg.session.lifetime);
+        cfg.apply_laravel_env(&|var| env.get::<String>(var))?;
+        let after = (cfg.server.addr, cfg.mail.from.clone(), cfg.logging.filter.clone(), cfg.session.lifetime);
+        if before.0 != after.0 {
+            loaded.listing.set("server.addr", after.0.to_string());
+        }
+        if before.1 != after.1 {
+            loaded.listing.set("mail.from", after.1);
+        }
+        if before.2 != after.2 {
+            loaded.listing.set("logging.filter", after.2);
+        }
+        if before.3 != after.3 {
+            loaded.listing.set("session.lifetime", format!("{}m", after.3.as_secs() / 60));
+        }
         loaded.value.check()?;
         Ok(loaded)
+    }
+
+    /// Laravel's names for settings intf first read under its own: each one, when set, wins
+    /// over intf's older name, which keeps working for existing installs.
+    ///
+    /// - `SERVER_HOST`, `SERVER_PORT` over `INTF_ADDR` (each replaces its half of the address);
+    ///   with none of the three, a platform's `PORT` listens on every interface.
+    /// - `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` over `MAIL_FROM` (the name defaults to `APP_NAME`).
+    /// - `APP_PREVIOUS_KEYS` (comma-separated) after `APP_KEY`; a comma list in `APP_KEY` still
+    ///   works.
+    /// - `LOG_LEVEL` when `RUST_LOG` is unset, as Laravel reads them.
+    /// - `SESSION_LIFETIME`, in minutes as Laravel reads it, over `[session] lifetime`.
+    fn apply_laravel_env(&mut self, env: &dyn Fn(&str) -> Option<String>) -> Result<(), AppError> {
+        let (host, port) = (env("SERVER_HOST"), env("SERVER_PORT"));
+        let explicit = host.is_some() || port.is_some() || env("INTF_ADDR").is_some();
+        self.server.addr = server_addr(self.server.addr, host.as_deref(), port.as_deref())?;
+        self.server.addr = listen_addr(self.server.addr, env("PORT").as_deref(), explicit)?;
+
+        let (address, name) = (env("MAIL_FROM_ADDRESS"), env("MAIL_FROM_NAME"));
+        if address.is_some() || name.is_some() {
+            self.mail.from = mail_from(&self.mail.from, address.as_deref(), name.as_deref(), &self.app.name)?;
+        }
+
+        if let Some(previous) = env("APP_PREVIOUS_KEYS").filter(|p| !p.trim().is_empty()) {
+            let keys = format!("{},{}", self.crypt.app_key.expose_secret(), previous.trim().trim_matches(','));
+            self.crypt.app_key = keys.into();
+        }
+
+        if env("RUST_LOG").is_none()
+            && let Some(level) = env("LOG_LEVEL")
+        {
+            self.logging.filter = level;
+        }
+
+        if let Some(minutes) = env("SESSION_LIFETIME") {
+            let minutes: u64 = minutes
+                .trim()
+                .parse()
+                .map_err(|_| AppError::Config(format!("SESSION_LIFETIME: `{minutes}` isn't a number of minutes")))?;
+            self.session.lifetime = Duration::from_secs(minutes.saturating_mul(60));
+        }
+        Ok(())
     }
 
     fn check(&self) -> Result<(), AppError> {
@@ -540,5 +639,24 @@ mod tests {
         assert_eq!(listen_addr(conf, Some("8080"), false).expect("ok").to_string(), "0.0.0.0:8080");
         assert_eq!(listen_addr(conf, Some("8080"), true).expect("ok"), conf, "INTF_ADDR wins");
         assert!(listen_addr(conf, Some("http"), false).is_err());
+    }
+
+    #[test]
+    fn laravels_server_host_and_port_replace_each_half() {
+        let conf: SocketAddr = "127.0.0.1:3000".parse().expect("addr");
+        assert_eq!(server_addr(conf, None, None).expect("ok"), conf);
+        assert_eq!(server_addr(conf, Some("0.0.0.0"), None).expect("ok").to_string(), "0.0.0.0:3000");
+        assert_eq!(server_addr(conf, None, Some("8000")).expect("ok").to_string(), "127.0.0.1:8000");
+        assert_eq!(server_addr(conf, Some("::"), Some("80")).expect("ok").to_string(), "[::]:80");
+        assert!(server_addr(conf, Some("example.com"), None).is_err());
+    }
+
+    #[test]
+    fn laravels_mail_from_replaces_each_half() {
+        let conf = "intf <noreply@intf.localhost>";
+        assert_eq!(mail_from(conf, None, Some("Ops"), "intf").expect("ok"), "Ops <noreply@intf.localhost>");
+        assert_eq!(mail_from(conf, Some("a@b.test"), None, "Panel").expect("ok"), "Panel <a@b.test>");
+        assert_eq!(mail_from(conf, Some("a@b.test"), Some("Ops"), "x").expect("ok"), "Ops <a@b.test>");
+        assert!(mail_from(conf, Some("nope"), None, "x").is_err());
     }
 }

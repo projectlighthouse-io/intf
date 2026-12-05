@@ -15,7 +15,7 @@ hsts = false
 # Leave empty when clients connect directly: otherwise anyone could pick their own IP.
 trusted_proxies = []
 # Cookies only over HTTPS. Keep true anywhere but local development.
-secure_cookies = true
+secure_cookies = "env(SESSION_SECURE_COOKIE, true)"
 
 [accounts]
 # Off: only the first account (the owner) can sign up. Anyone who reaches a public panel
@@ -68,9 +68,10 @@ access_key = "env(BACKUP_S3_ACCESS_KEY)"
 secret_key = "secret_env(BACKUP_S3_SECRET_KEY)"
 
 [session]
-cookie_name = "intf_session"
+cookie_name = "env(SESSION_COOKIE, intf_session)"
+# SESSION_LIFETIME (minutes, as Laravel reads it) overrides this.
 lifetime = "14d"
-same_site = "lax"
+same_site = "env(SESSION_SAME_SITE, lax)"
 
 [database]
 url = "env(DATABASE_URL, sqlite://storage/intf.db)"
@@ -78,10 +79,10 @@ url = "env(DATABASE_URL, sqlite://storage/intf.db)"
 busy_timeout = "5s"
 
 [database.pool]
-max_connections = 8
+max_connections = "env(DB_MAX_CONNECTIONS, 8)"
 
 [logging]
-# `tracing` env-filter syntax, e.g. `info,server=debug`.
+# `tracing` env-filter syntax, e.g. `info,intf=debug`.
 filter = "env(RUST_LOG, info)"
 # `pretty` for humans, `json` for log shippers.
 format = "env(LOG_FORMAT, pretty)"

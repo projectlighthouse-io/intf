@@ -31,11 +31,14 @@ deploy).
 | `APP_KEY` | `openssl rand -base64 32` | Encrypts secrets at rest and signs cookies. **Back it up** (see below). |
 | `DATABASE_URL` | `sqlite:///var/lib/intf/intf.db` or `postgres://…` | Picks the database |
 | `PORT` | `8080` | Set by platforms: listen on `0.0.0.0:$PORT` |
-| `INTF_ADDR` | `127.0.0.1:3000` | Listen address when there's no `PORT` (wins over `PORT`) |
+| `SERVER_HOST`, `SERVER_PORT` | `127.0.0.1`, `3000` | Listen address (win over `PORT`). The older `INTF_ADDR=127.0.0.1:3000` still works; these win over it. |
 | `TRUSTED_PROXY` | `127.0.0.1/32` | The proxy whose `X-Forwarded-For` is believed (production config) |
-| `LOG_FORMAT` | `json` | `pretty` for a terminal |
-| `RUST_LOG` | `info,server=debug` | Log filter |
-| `MAIL_URL`, `MAIL_FROM` | `smtps://user:pass@smtp.example.com` | Defaults to logging mail |
+| `LOG_FORMAT` | `json` | `text` (or `pretty`) for a terminal |
+| `RUST_LOG` or `LOG_LEVEL` | `info,intf=debug` | Log filter (`RUST_LOG` wins) |
+| `MAIL_URL` | `smtps://user:pass@smtp.example.com` | Defaults to logging mail |
+| `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | `noreply@example.com`, `intf` | The sender. The older `MAIL_FROM="intf <noreply@example.com>"` still works; these win. |
+| `SESSION_LIFETIME`, `SESSION_COOKIE`, `SESSION_SAME_SITE`, `SESSION_SECURE_COOKIE` | `20160`, `intf_session`, `lax`, `true` | Session cookie (lifetime in minutes) |
+| `DB_MAX_CONNECTIONS` | `8` | Database pool size |
 | `INTF_BACKUP_DIR`, `INTF_BACKUP_AT` | `/var/lib/intf/backups`, `03:00` | SQLite backups (UTC; empty `AT` turns them off) |
 | `BACKUP_S3_*` | see below | Optional upload of each backup |
 
@@ -43,11 +46,12 @@ deploy).
 
 ### Rotating `APP_KEY`
 
-`APP_KEY` is a comma-separated list, newest first. New data is written with the first key;
-data written with an older one still opens while that key stays in the list.
+`APP_KEY` is the newest key and `APP_PREVIOUS_KEYS` the older ones, comma-separated (as
+Laravel names them; a comma list in `APP_KEY`, newest first, still works). New data is written
+with `APP_KEY`; data written with an older one still opens while that key stays listed.
 
 1. Generate a key: `openssl rand -base64 32`.
-2. Put it first: `APP_KEY=<new>,<old>`, and restart.
+2. Make it `APP_KEY` and move the old one to `APP_PREVIOUS_KEYS`, and restart.
 3. Keep the old key in the list: two-factor secrets sealed with it are only re-sealed when
    their owner sets two-factor up again. Remove it once nobody depends on it (or accept that
    those people set two-factor up again).

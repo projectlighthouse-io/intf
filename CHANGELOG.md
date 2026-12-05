@@ -31,6 +31,15 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     (`"1month"`, `"1y"`) are refused, since they have no fixed length.
   - Only TOML config files are read: a `config/<APP_ENV>.yaml` or `.json` stops startup with a
     message to convert it.
+- Env vars take Laravel for Rust's names where intf had its own; the old names keep working,
+  and the Laravel name wins when both are set: `SERVER_HOST` + `SERVER_PORT` (was
+  `INTF_ADDR`), `MAIL_FROM_ADDRESS` + `MAIL_FROM_NAME` (was `MAIL_FROM`), `APP_PREVIOUS_KEYS`
+  (was a comma list in `APP_KEY`), `LOG_LEVEL` (when `RUST_LOG` is unset), and `LOG_FORMAT=text`
+  (same as `pretty`). New, also Laravel's: `SESSION_LIFETIME` (minutes), `SESSION_COOKIE`,
+  `SESSION_SAME_SITE`, `SESSION_SECURE_COOKIE` and `DB_MAX_CONNECTIONS`. `.env.example` lists
+  them in Laravel's order, then intf's own.
+- The log target for the panel is `intf` (was `server`): a `RUST_LOG` such as
+  `info,server=debug` becomes `info,intf=debug`.
 - Six tables keyed by a pair of columns get an `id` key (migration `20261204000200`, with a
   down migration): `known_devices`, `machine_labels`, `alert_states`, `agent_rollouts`,
   `machine_metrics`, `metric_rollups`. Their old key stays as a unique rule, so the same

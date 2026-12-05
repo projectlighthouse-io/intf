@@ -9,6 +9,9 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Upgrading
 
+- Back up first, then run `intf migrate`: the panel refuses to start until the migrations
+  below are applied. Signed-in browsers, teams and pools carry over (checked by upgrading a
+  v0.2.0 database).
 - One-way schema change (migration `20261203000001`): uuids are stored as text on SQLite, and
   every `created_at`/`updated_at` becomes a Laravel timestamp (ISO text on SQLite,
   `timestamp(6)` in UTC on Postgres). Existing rows are converted in place. v0.2.0 can't read

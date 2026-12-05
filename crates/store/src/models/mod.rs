@@ -88,7 +88,7 @@ pub(crate) fn alive<M: SoftDeletes>(query: db::Builder<M>) -> db::Builder<M> {
 ///   matter.
 ///
 /// It must be the transaction's first statement: on SQLite a read before it would already
-/// have fixed the snapshot. Public (as `store::write_lock`) for `server`'s own models, which
+/// have fixed the snapshot. Public (as `store::write_lock`) for the app's (`intf`) own models, which
 /// share the lock.
 ///
 /// # Errors

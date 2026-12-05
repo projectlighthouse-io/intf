@@ -50,6 +50,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   once, and a burst across a window boundary can no longer double the count.
 - intf no longer depends on the toolkit at runtime; its crates remain only in the tests that
   read data the toolkit wrote.
+- The repository is laid out like a Laravel for Rust application: the panel is the root
+  package (`intf`, formerly `crates/server`, package `server`), with `src/app.rs`,
+  `src/routes/`, `src/console/` and `tests/` at the root. intf's libraries stay in `crates/`.
+  Build with `cargo build -p intf` (or `--bin intf`, as before).
 
 ### Fixed
 

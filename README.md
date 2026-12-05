@@ -137,14 +137,28 @@ values you are most likely to change:
 | `make fe-preview`        | every page with sample data, no backend                           |
 | `make fe-build`          | `public/build`, which the panel serves                            |
 
-The workspace has these crates:
+The repository is laid out like a Laravel for Rust application, with intf's own libraries in
+`crates/`:
 
-- `domain`: types and store traits.
-- `store`: SQLite.
-- `server`: the panel.
-- `agent`.
-- `wg`: the WireGuard drivers: `linux`, `macos` and `fake`.
-- `proto`: agent messages.
+| Path                  | Holds                                                                  |
+| --------------------- | ---------------------------------------------------------------------- |
+| `src/app.rs`          | the application: config, middleware, routing, commands                 |
+| `src/routes/`         | `web.rs` (pages and forms, `web` group), `edge.rs` (health, installer, agent sockets) |
+| `src/console/`        | the `intf` commands                                                    |
+| `src/models/`         | Laravel models over the sign-in tables                                 |
+| `src/handlers/`, `src/requests/` | page handlers and their form requests                       |
+| `tests/`              | the panel's HTTP and command tests                                     |
+| `config/`             | `default.toml` and per-environment overrides, embedded in the binary   |
+| `database/`           | migrations                                                             |
+| `resources/`          | `js/` (Vue pages), `views/`, `mail/`, `css/`                           |
+| `public/`             | the UI build and agent binaries the panel serves                       |
+| `storage/`            | the SQLite database and backups (not in git)                           |
+| `crates/domain`       | types and store traits                                                 |
+| `crates/store`        | the database layer (SQLite and Postgres)                               |
+| `crates/identity`     | teams and team members                                                 |
+| `crates/agent`        | the agent (`intf-agent`)                                               |
+| `crates/wg`           | the WireGuard drivers: `linux`, `macos` and `fake`                     |
+| `crates/proto`        | agent messages                                                         |
 
 ## License
 

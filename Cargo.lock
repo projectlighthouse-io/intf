@@ -2225,6 +2225,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "intf"
+version = "0.1.0"
+dependencies = [
+ "agent",
+ "argon2 0.5.3",
+ "base64 0.22.1",
+ "clap",
+ "crypt",
+ "domain",
+ "futures-util",
+ "getrandom 0.3.4",
+ "hmac 0.12.1",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "identity",
+ "ipnet",
+ "laravel-rust",
+ "lettre",
+ "proto",
+ "reqwest 0.12.28",
+ "secrecy",
+ "securecookie",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sha2 0.10.9",
+ "sqlx",
+ "store",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "toml",
+ "totp-rs",
+ "tower",
+ "tower-http 0.6.11",
+ "tracing",
+ "tracing-subscriber",
+ "ts-rs",
+ "url",
+ "uuid",
+ "webauthn-authenticator-rs",
+ "webauthn-rs-proto",
+ "wg",
+]
+
+[[package]]
 name = "inventory"
 version = "0.3.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4506,53 +4553,6 @@ checksum = "66cf8fedced2fcf12406bcb34223dffb92eaf34908ede12fed414c82b7f00b3e"
 dependencies = [
  "base16ct",
  "serde",
-]
-
-[[package]]
-name = "server"
-version = "0.1.0"
-dependencies = [
- "agent",
- "argon2 0.5.3",
- "base64 0.22.1",
- "clap",
- "crypt",
- "domain",
- "futures-util",
- "getrandom 0.3.4",
- "hmac 0.12.1",
- "http-body-util",
- "hyper",
- "hyper-util",
- "identity",
- "ipnet",
- "laravel-rust",
- "lettre",
- "proto",
- "reqwest 0.12.28",
- "secrecy",
- "securecookie",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "sha2 0.10.9",
- "sqlx",
- "store",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "toml",
- "totp-rs",
- "tower",
- "tower-http 0.6.11",
- "tracing",
- "tracing-subscriber",
- "ts-rs",
- "url",
- "uuid",
- "webauthn-authenticator-rs",
- "webauthn-rs-proto",
- "wg",
 ]
 
 [[package]]

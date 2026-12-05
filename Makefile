@@ -34,7 +34,7 @@ PG_TEST_URL ?= postgres://intf@127.0.0.1:5432/intf_test
 PSQL ?= $(shell command -v psql || echo /opt/homebrew/opt/libpq/bin/psql)
 test-pg:
 	@$(PSQL) "$(PG_TEST_URL)" -tAc "SELECT 'DROP DATABASE ' || datname || ';' FROM pg_database WHERE datname LIKE 'intf_t_%'" | $(PSQL) "$(PG_TEST_URL)" -q
-	TEST_DATABASE_URL=$(PG_TEST_URL) $(CARGO) test -p store -p server
+	TEST_DATABASE_URL=$(PG_TEST_URL) $(CARGO) test -p store -p intf
 
 migrate:
 	$(CARGO) run --bin intf -- migrate
@@ -56,7 +56,7 @@ key:
 # Page prop types for the UI, from the Rust structs (ts-rs). Run after changing a view struct.
 types:
 	rm -f resources/js/types/*.ts
-	$(CARGO) test -p domain -p server --lib export_bindings > /dev/null
+	$(CARGO) test -p domain -p intf --lib export_bindings > /dev/null
 
 # Agent binaries the panel serves to /install.sh: public/agent/<os>-<arch>/intf-agent plus its
 # sha256. Linux builds are static (musl) through cargo-zigbuild:
@@ -77,7 +77,7 @@ agents:
 # The panel for a Linux server, with the UI, the agents and the config inside: one static
 # file. The UI and agents are built first so the binary carries them.
 release: fe-build agents
-	$(CARGO) zigbuild --release -p server --bin intf --target x86_64-unknown-linux-musl
+	$(CARGO) zigbuild --release -p intf --bin intf --target x86_64-unknown-linux-musl
 	@ls -lh target/x86_64-unknown-linux-musl/release/intf
 
 # Install or update intf on a server: make deploy HOST=203.0.113.10 DOMAIN=intf.example.com

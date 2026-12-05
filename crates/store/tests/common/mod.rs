@@ -110,12 +110,12 @@ pub fn file_app() -> Application {
 fn postgres_app(url: &str, max: u32) -> Application {
     let name = format!("intf_t_{}", uuid::Uuid::now_v7().simple());
     let base = url.rsplit_once('/').map_or(url, |(b, _)| b);
-    // In UTC, as `server::database` connects: Laravel's timestamps assume it.
+    // In UTC, as `intf::database` connects: Laravel's timestamps assume it.
     let opts = PgConnectOptions::from_str(&format!("{base}/{name}")).expect("url").options([("timezone", "UTC")]);
     application(Target::Postgres { admin: url.to_owned(), name }, ConnectionConfig::postgres(opts), max)
 }
 
-/// Built like `server::framework` builds the app's: our connection as Laravel's default, with
+/// Built like `intf::framework` builds the app's: our connection as Laravel's default, with
 /// no idle timeout or lifetime (an in-memory database lives as long as its connection).
 fn application(target: Target, mut connection: ConnectionConfig, max: u32) -> Application {
     connection.max_connections = max;

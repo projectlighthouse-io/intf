@@ -12,11 +12,11 @@ it runs through `db::query!` on Laravel's connection unless the row says raw `sq
 | `store::MetricsStore::roll_up` | `INSERT INTO metric_rollups … SELECT … GROUP BY … ON CONFLICT DO UPDATE` (through `db::query!`, not sqlx) | Laravel can't express it: the builder's `insert_using` has no conflict clause, and `upsert` takes values, not a query. Aggregating in Rust and upserting the result would be a read and a separate write, with samples recorded between them missed. |
 
 Not modelled at all (not table groups of a wave):
-- Tooling: `server::database` (migration state and SQLite pragmas), `server::backup` (`VACUUM
-  INTO`, `PRAGMA integrity_check`), `server::reencrypt` (a one-off rewrite of sealed columns
+- Tooling: `intf::database` (migration state and SQLite pragmas), `intf::backup` (`VACUUM
+  INTO`, `PRAGMA integrity_check`), `intf::reencrypt` (a one-off rewrite of sealed columns
   across identity and alerts).
 
-`sessions` is Laravel's own (its `database` session driver reads and writes it); `server`'s
+`sessions` is Laravel's own (its `database` session driver reads and writes it); the app's (`intf`)
 `SessionRow` model covers the rest (browser list, ending sessions, `session:prune`, the legacy
 sign-in), with no raw SQL.
 

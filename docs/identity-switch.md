@@ -10,7 +10,7 @@ Rule for the whole migration: use Laravel for Rust where it can do the job; intf
 
 - `server::framework` builds the one Laravel `Application` (env from `config::laravel_env`, the DB connection from our options, the CLI, middleware removals). Its router serves `/up`, `/health/*`, `/install.sh` and the agent sockets natively (`server::edge`); every other request falls through to the toolkit `Routes` via `framework::forward`.
 - Ready, not yet wired: `server::session_store::Sessions` (Laravel `SessionStore` over our `sessions` table, driver name `intf`), `server::sealer::AppSealer` (Laravel crypt, opens toolkit values), `server::passwords::check` (argon2 from the toolkit and Laravel bcrypt), `server::vite`, `identity::{teams, two_factor, passkeys, legacy}` (see each module's docs), `identity::legacy::{session_user, Keys::remember}`.
-- Behaviour tests (the gate): `crates/server/tests/{sessions,teams,two_factor,passkeys,accounts,http,routes,...}.rs`, 431 tests total, all black-box HTTP through `TestApp`. They must pass unchanged, except where this document says a detail changes.
+- Behaviour tests (the gate): `tests/{sessions,teams,two_factor,passkeys,accounts,http,routes,...}.rs`, 431 tests total, all black-box HTTP through `TestApp`. They must pass unchanged, except where this document says a detail changes.
 
 ## Design
 
@@ -51,7 +51,7 @@ Rule for the whole migration: use Laravel for Rust where it can do the job; intf
 
 ## Foundation (phase A): what handlers stand on
 
-Built on Laravel, wired in `framework::configure`, exercised only by `crates/server/tests/web_foundation.rs` on `/_t/*` test routes (`TestApp::with_web_routes`). No page route has moved yet.
+Built on Laravel, wired in `framework::configure`, exercised only by `tests/web_foundation.rs` on `/_t/*` test routes (`TestApp::with_web_routes`). No page route has moved yet.
 
 - `web`: the `web` group (`XsrfHeader`, `legacy_sign_in::Capture`, `EncryptCookies`, `StartSession`, `legacy_sign_in::SignIn`, `PreventRequestForgery`, Inertia `pages::Pages`); `SessionSettings` (Laravel's `session` section from `[session]`); `WebSession` (Laravel's session as `identity::SessionData`, also an extractor); `wants_json`, `see_other`.
 - `config::SessionConfig` replaces the toolkit's `session::Config`: same keys (`cookie_name`, `lifetime`, `same_site`, `secure` (ignored)), `deny_unknown_fields`, checked at load.

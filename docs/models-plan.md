@@ -337,3 +337,25 @@ The toolkit's `configured` and `db` crates are gone from intf's runtime.
 - **Durations**: `server::config::duration` parses with Laravel's time library (jiff's friendly format, days as 24 hours). Laravel's own sections read whole seconds or minutes from env vars, which would change every existing file.
 - **Pool**: Laravel's `ConnectionConfig` holds the pool settings but isn't read from files (it also holds the connection), so `[database.pool]` is `server::config::PoolConfig` with the toolkit's keys and defaults, applied to Laravel's connection in `database::laravel_connection`.
 - **Left**: `configured` stays a dependency (no default features: only `secrecy`'s re-exports) for one `use configured::ExposeSecret;` in `server::state`, which the throttle swap owns. Change it to `crate::config::ExposeSecret` and delete the `configured` lines from both `Cargo.toml`s.
+
+## Laravel project layout (branch `laravel-layout`)
+
+The repository root is laid out the way Laravel for Rust 0.1.2 states it (its doc comments and
+`make:*` generators): `src/app.rs`, `src/routes/web.rs`, `src/console/mod.rs`,
+`database/migrations/<YYYY_MM_DD_HHMMSS>_<name>.rs`, `database/schema/`, `resources/`,
+`config/`, `public/`, `storage/`, `tests/`.
+
+- **The app is the root package.** `crates/server` (package `server`) moved to the root as
+  package `intf`, binary `intf`; the root `Cargo.toml` is `[package]` + `[workspace]`. Nothing
+  forced the old name. `crates/{agent,domain,identity,proto,store,wg}` stay.
+- **Renames in `src/`, only where Laravel names a file:** `framework.rs` → `app.rs`,
+  `routes.rs` → `routes/web.rs`, `commands/` → `console/`. The ungrouped routes (health
+  checks, installer, agent sockets) moved out of `app.rs` into `routes/edge.rs`. There is no
+  `routes/api.rs`: Laravel's `api` routes are `/api`-prefixed in the `api` group, and intf has
+  none. Laravel for Rust states no `src/http/` convention, so `handlers/`, `requests/`,
+  `middleware.rs` and `web.rs` (the `web` middleware group) keep their names.
+- **Paths:** `include_str!`s of `resources/`, `build.rs`'s embedded `public/` and `config/`,
+  the test harnesses' `#[path]` to `crates/store/tests/common/stale_databases.rs`, the
+  `sql_style` scans (now `src/`, `tests/`, `crates/`), and `make types`/`release`/`test-pg`
+  (`-p intf`). ts-rs still writes to `resources/js/types` (`.cargo/config.toml`, relative to
+  the root); `make types` gives no diff.

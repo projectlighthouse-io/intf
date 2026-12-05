@@ -86,7 +86,7 @@ fn postgres_app(url: &str) -> Application {
     application(Target::Postgres { admin: url.to_owned(), name }, ConnectionConfig::postgres(opts))
 }
 
-/// Built like `server::framework` builds the app's: our connection as Laravel's default.
+/// Built like `intf::framework` builds the app's: our connection as Laravel's default.
 fn application(target: Target, mut connection: ConnectionConfig) -> Application {
     connection.max_connections = 4;
     connection.idle_timeout = None;

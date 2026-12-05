@@ -1,7 +1,7 @@
 //! `teams`, `team_members` and the `users` columns teams use (`current_team_id`, and the
 //! name the store shows). Unlike the other models these are public (`store::TeamRow`, ...):
 //! `crates/identity` (team pages, the current team, role checks) runs on them too, and it
-//! depends on `store`, not the other way round. `server`'s own `users` model (sign-in) leaves
+//! depends on `store`, not the other way round. the app's (`intf`) own `users` model (sign-in) leaves
 //! `current_team_id` to these.
 
 use domain::ids::TeamUuid;
@@ -50,7 +50,7 @@ impl FromRow for TeamMember {
 }
 
 /// A user as teams see them: the team they picked last, and what to call them. Only these
-/// columns; signing in is `server`'s `UserRow`.
+/// columns; signing in is the app's (`intf`) `UserRow`.
 #[model(table = "users")]
 pub struct TeamUserRow {
     /// `users.id`.

@@ -17,4 +17,4 @@ The error looks like `invalid type: map, expected f64`. Integers, strings and pl
 - Don't store a float inside a tagged, untagged or flattened type in a JSON column.
 - When you must read one from text, parse to `serde_json::Value` first, then `serde_json::from_value`.
 
-`crates/server/tests/framework.rs` (`floats_in_tagged_enums_dont_read_back_from_a_json_column`) checks that the restriction still holds. When a Laravel release drops `arbitrary_precision`, that test fails: delete it, `agents::parse` and this page.
+`tests/framework.rs` (`floats_in_tagged_enums_dont_read_back_from_a_json_column`) checks that the restriction still holds. When a Laravel release drops `arbitrary_precision`, that test fails: delete it, `agents::parse` and this page.

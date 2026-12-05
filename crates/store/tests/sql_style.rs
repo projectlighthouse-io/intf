@@ -245,7 +245,9 @@ fn sql_keywords_are_uppercase() {
         }
     }
     let mut rust_files = Vec::new();
-    files(&root.join("crates"), "rs", &mut rust_files);
+    for dir in ["crates", "src", "tests"] {
+        files(&root.join(dir), "rs", &mut rust_files);
+    }
     // This file holds the keyword lists and lowercase examples on purpose.
     for path in rust_files.into_iter().filter(|p| !p.ends_with("store/tests/sql_style.rs")) {
         let src = std::fs::read_to_string(&path).expect("read");
@@ -280,16 +282,18 @@ fn the_checker_catches_and_spares() {
 /// to a model; never raise one without a RAW_SQL.md entry.
 const RAW_SQL: &[(&str, usize)] = &[
     // Not table groups of a wave: tooling.
-    ("crates/server/src/backup.rs", 2),
-    ("crates/server/src/database.rs", 3),
-    ("crates/server/src/reencrypt.rs", 4),
+    ("src/backup.rs", 2),
+    ("src/database.rs", 3),
+    ("src/reencrypt.rs", 4),
 ];
 
 #[test]
 fn raw_sql_only_where_allowed() {
     let root = root();
     let mut rs = Vec::new();
-    for krate in ["identity", "server", "store"] {
+    // The app (`src/`) and the libraries that share its database.
+    files(&root.join("src"), "rs", &mut rs);
+    for krate in ["identity", "store"] {
         files(&root.join("crates").join(krate).join("src"), "rs", &mut rs);
     }
     let mut problems = Vec::new();

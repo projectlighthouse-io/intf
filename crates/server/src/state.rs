@@ -89,7 +89,7 @@ impl App {
 /// TOTP secrets sealed with the app's sealer (keyed from `APP_KEY`); trusted-browser cookies
 /// the toolkit signed still pass.
 fn two_factor(cfg: &Config, sealer: &Arc<crate::sealer::AppSealer>) -> Result<TwoFactor, AppError> {
-    use configured::ExposeSecret;
+    use crate::config::ExposeSecret;
     let keys = identity::legacy::Keys::parse(cfg.crypt.app_key.expose_secret())
         .ok_or_else(|| AppError::Config("crypt.app_key: not a list of base64 32-byte keys".into()))?;
     let sealer: Arc<dyn identity::Sealer> = sealer.clone();

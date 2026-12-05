@@ -99,7 +99,7 @@ pub struct RateLimit {
     pub per: Per,
     /// Hits allowed in one window. Must be at least 1.
     pub max: u64,
-    /// What is counted separately, e.g. `ip+email`. Not called `key`: `configured`
+    /// What is counted separately, e.g. `ip+email`. Not called `key`: the config loader
     /// redacts fields named like secrets.
     pub by: KeySpec,
 }

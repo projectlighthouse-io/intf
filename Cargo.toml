@@ -13,7 +13,6 @@ license = "AGPL-3.0-only"
 # Toolkit, pinned to one commit so builds are reproducible. Bump deliberately.
 crypt = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 # Only `ExposeSecret` in `server::state` (owned by the throttle swap): drop with that import.
-configured = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a", default-features = false }
 passkeys = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 factor2 = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }
 securecookie = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6a" }

@@ -206,12 +206,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arraydeque"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
-
-[[package]]
 name = "asn1-rs"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -762,26 +756,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "config"
-version = "0.15.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38e9fbc53afcec54441422f1c596cd054655b32e70e1cbac956651b7b175a404"
-dependencies = [
- "pathdiff",
- "serde_core",
- "serde_json",
- "toml",
- "winnow",
- "yaml-rust2",
-]
-
-[[package]]
 name = "configured"
 version = "0.2.0"
 source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
 dependencies = [
- "config",
- "dotenvy",
  "humantime-serde",
  "secrecy",
  "serde",
@@ -1154,7 +1132,6 @@ name = "db"
 version = "0.2.1"
 source = "git+https://github.com/projectlighthouse-io/toolkit?rev=db3cd6a#db3cd6a61e60b909c626bc15f074cb2dae93ecf6"
 dependencies = [
- "configured",
  "serde",
  "sqlx",
  "uuid",
@@ -3558,12 +3535,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pathdiff"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df94ce210e5bc13cb6651479fa48d14f601d9858cfe0467f43ae157023b938d3"
-
-[[package]]
 name = "pbkdf2"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4573,7 +4544,6 @@ dependencies = [
  "clap",
  "configured",
  "crypt",
- "db",
  "domain",
  "futures-util",
  "getrandom 0.3.4",
@@ -4587,15 +4557,18 @@ dependencies = [
  "lettre",
  "proto",
  "reqwest 0.12.28",
+ "secrecy",
  "securecookie",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "sha2 0.10.9",
  "sqlx",
  "store",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
+ "toml",
  "totp-rs",
  "tower",
  "tower-http 0.6.11",
@@ -6213,9 +6186,6 @@ name = "winnow"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
-dependencies = [
- "memchr",
-]
 
 [[package]]
 name = "winx"
@@ -6292,17 +6262,6 @@ dependencies = [
  "rusticata-macros",
  "thiserror 2.0.21",
  "time",
-]
-
-[[package]]
-name = "yaml-rust2"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b36710ce3a279cfce8465dbab826f161675a262950b922cb2c3663852dfe9eb0"
-dependencies = [
- "arraydeque",
- "encoding_rs",
- "hashlink",
 ]
 
 [[package]]

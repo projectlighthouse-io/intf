@@ -3,8 +3,8 @@
 //! purpose sealed inside so a value can't be moved to another use; values the toolkit wrote
 //! (`0x01` first byte) still open through [`identity::legacy`].
 
+use crate::config::ExposeSecret;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use configured::ExposeSecret;
 use laravel::crypt::{Cipher, Encrypter};
 use serde::{Deserialize, Serialize};
 

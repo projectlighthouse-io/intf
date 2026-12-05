@@ -38,7 +38,7 @@ pub fn config() -> Config {
             url: "sqlite::memory:".into(),
             busy_timeout: Duration::from_secs(1),
             // One connection: each in-memory connection is its own database.
-            pool: db::PoolConfig { max_connections: 1, ..db::PoolConfig::default() },
+            pool: server::config::PoolConfig { max_connections: 1, ..server::config::PoolConfig::default() },
         },
         logging: LoggingConfig { filter: "off".into(), format: LogFormat::Pretty },
         mail: server::mailer::MailConfig { url: "memory".into(), ..Default::default() },

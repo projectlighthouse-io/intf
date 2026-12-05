@@ -18,6 +18,16 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sessions move to Laravel's own `database` session driver and its `sessions` table (migration
   `20261204000100`, with a down migration). Signed-in browsers stay signed in: each live
   session row is converted in place, keeping its browser list entry; expired rows are dropped.
+- Config loading moves off the toolkit: env vars are read the way Laravel reads them, and the
+  `config/*.toml` files, `env(...)` values and `intf config:show` work as before. A few edge
+  cases change:
+  - `.env` is read from the working directory only, no longer from a parent directory.
+  - An env var set to `null`, `empty`, `(null)` or `(empty)` counts as unset, like an empty one,
+    and quotes around a value are removed.
+  - Durations such as `"60s"`, `"15m"`, `"48h"` and `"14d"` read as before; months and years
+    (`"1month"`, `"1y"`) are refused, since they have no fixed length.
+  - Only TOML config files are read: a `config/<APP_ENV>.yaml` or `.json` stops startup with a
+    message to convert it.
 
 ## [0.2.0] - 2026-12-03
 

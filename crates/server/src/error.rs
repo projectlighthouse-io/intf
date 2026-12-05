@@ -16,7 +16,7 @@ pub enum AppError {
     Config(String),
     /// Config files or env vars could not be loaded.
     #[error(transparent)]
-    Load(#[from] configured::Error),
+    Load(#[from] crate::config::LoadError),
     /// A database call failed.
     #[error("database: {0}")]
     Db(#[from] sqlx::Error),

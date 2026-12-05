@@ -6,8 +6,8 @@
 //! linked; otherwise the same *verified* email is the same account; otherwise a new
 //! account (without a password) is made, but only while sign-up is open.
 
+use crate::config::{ExposeSecret, SecretString};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use configured::{ExposeSecret, SecretString};
 use domain::ids::UserUuid;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};

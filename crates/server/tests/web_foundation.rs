@@ -145,7 +145,7 @@ async fn sam(t: &TestApp) {
 /// The toolkit's cookie codec, keyed from APP_KEY.
 fn codec(t: &TestApp) -> securecookie::Codec {
     securecookie::Codec::new(
-        securecookie::Keys::parse(configured::ExposeSecret::expose_secret(&t.app.cfg.crypt.app_key)).expect("keys"),
+        securecookie::Keys::parse(server::config::ExposeSecret::expose_secret(&t.app.cfg.crypt.app_key)).expect("keys"),
     )
 }
 

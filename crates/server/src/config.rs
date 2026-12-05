@@ -1,11 +1,17 @@
-//! Typed config, loaded from `config/` by `configured`.
+//! Typed config, loaded from `config/` ([`files`]) with env vars read through Laravel's
+//! [`Env`](laravel::config::Env).
 //!
 //! `config/default.toml` always loads; `config/<APP_ENV>.toml` overrides it key by key.
 //! Secrets are only read from env vars and never print (`config:show` redacts them).
 
+mod files;
+
 use std::{net::SocketAddr, path::Path, time::Duration};
 
-use configured::{ExposeSecret, Loaded, SecretString};
+pub use files::{Listing, LoadError, Loaded};
+/// Secrets in the config (`APP_KEY`, OAuth client secrets, the mail URL, bucket keys):
+/// `Debug` prints `[REDACTED]`, and the value is only reachable through [`ExposeSecret`].
+pub use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
 use crate::{error::AppError, rate_limit::RateLimits};
@@ -125,19 +131,19 @@ pub struct AlertsConfig {
 #[serde(deny_unknown_fields, default)]
 pub struct AgentsConfig {
     /// No heartbeat for this long: offline. Agents beat every 15 seconds.
-    #[serde(with = "configured::duration")]
+    #[serde(with = "duration")]
     pub offline_after: Duration,
     /// A join that hasn't seen a handshake with the hub by then has failed.
-    #[serde(with = "configured::duration")]
+    #[serde(with = "duration")]
     pub handshake_timeout: Duration,
     /// How often the server checks for both.
-    #[serde(with = "configured::duration")]
+    #[serde(with = "duration")]
     pub check_every: Duration,
     /// Raw health samples older than this are deleted (rollups stay longer).
-    #[serde(with = "configured::duration")]
+    #[serde(with = "duration")]
     pub metrics_retention: Duration,
     /// A terminal nobody typed in for this long is closed.
-    #[serde(with = "configured::duration")]
+    #[serde(with = "duration")]
     pub terminal_idle: Duration,
     /// Log lines each machine may ship per minute; the rest is dropped and counted.
     pub log_lines_per_minute: u32,
@@ -164,7 +170,7 @@ pub struct SessionConfig {
     /// The session cookie's name.
     pub cookie_name: String,
     /// How long an idle session lasts.
-    #[serde(with = "configured::duration")]
+    #[serde(with = "duration")]
     pub lifetime: Duration,
     /// The cookie's `SameSite`.
     pub same_site: SameSite,
@@ -250,7 +256,7 @@ pub struct ServerConfig {
     pub root: std::path::PathBuf,
     /// On SIGTERM, how long open requests get to finish. Platforms wait about 30 s before
     /// killing the process.
-    #[serde(default = "drain_grace", with = "configured::duration")]
+    #[serde(default = "drain_grace", with = "duration")]
     pub drain_grace: Duration,
 }
 
@@ -285,11 +291,107 @@ pub struct DatabaseConfig {
     /// `sqlite://path/to/file.db` or `sqlite::memory:`.
     pub url: String,
     /// How long a connection waits on the write lock before `SQLITE_BUSY`.
-    #[serde(with = "configured::duration")]
+    #[serde(with = "duration")]
     pub busy_timeout: Duration,
     /// Pool size and timeouts.
     #[serde(default)]
-    pub pool: db::PoolConfig,
+    pub pool: PoolConfig,
+}
+
+/// `[database.pool]`: the settings of the pool Laravel opens (its
+/// [`ConnectionConfig`](laravel::config::database::ConnectionConfig) isn't read from files).
+/// The keys and defaults the toolkit's `db::PoolConfig` had, so existing config files load.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PoolConfig {
+    /// The most connections open at once.
+    pub max_connections: u32,
+    /// Ignored: Laravel's pool has no minimum and opens connections as they're needed.
+    /// Still accepted, as the toolkit's config had it.
+    pub min_connections: u32,
+    /// How long waiting for a free connection may take before failing.
+    #[serde(with = "duration")]
+    pub acquire_timeout: Duration,
+    /// Close connections idle this long. `"never"`: never.
+    #[serde(with = "duration_or_never")]
+    pub idle_timeout: Option<Duration>,
+    /// Close connections this old. `"never"`: never.
+    #[serde(with = "duration_or_never")]
+    pub max_lifetime: Option<Duration>,
+}
+
+/// 10 connections, 30 s to acquire one, closed after 10 idle minutes or 30 minutes of use.
+impl Default for PoolConfig {
+    fn default() -> Self {
+        Self {
+            max_connections: 10,
+            min_connections: 0,
+            acquire_timeout: Duration::from_secs(30),
+            idle_timeout: Some(Duration::from_secs(10 * 60)),
+            max_lifetime: Some(Duration::from_secs(30 * 60)),
+        }
+    }
+}
+
+impl PoolConfig {
+    /// Settings a pool can use.
+    pub fn check(&self) -> Result<(), AppError> {
+        let err = |m: &str| Err(AppError::Config(format!("database.pool: {m}")));
+        if self.max_connections == 0 {
+            return err("max_connections must be at least 1");
+        }
+        if self.min_connections > self.max_connections {
+            return err("min_connections must not exceed max_connections");
+        }
+        if self.acquire_timeout.is_zero() {
+            return err("acquire_timeout must be above zero");
+        }
+        if self.idle_timeout.is_some_and(|d| d.is_zero()) || self.max_lifetime.is_some_and(|d| d.is_zero()) {
+            return err("idle_timeout and max_lifetime must be above zero; use \"never\" for never");
+        }
+        Ok(())
+    }
+}
+
+/// A duration in config: `"90s"`, `"15m"`, `"2h"`, `"14d"`, `"1h 30m"`, `"250ms"`. Parsed by
+/// Laravel's time library (jiff's friendly format, or ISO 8601 such as `"PT90S"`), with a day
+/// as 24 hours and a week as 7 days. Months and years are refused: they have no fixed length.
+/// `#[serde(with = "duration")]`.
+pub mod duration {
+    use std::time::Duration;
+
+    use laravel::time::{Span, SpanRelativeTo};
+    use serde::{Deserialize, Deserializer, de::Error};
+
+    /// `s` as a duration, or why not.
+    pub fn parse(s: &str) -> Result<Duration, String> {
+        let bad = |why: &dyn std::fmt::Display| {
+            format!("`{s}` isn't a duration such as \"90s\", \"15m\", \"2h\" or \"14d\": {why}")
+        };
+        let span: Span = s.trim().parse().map_err(|e| bad(&e))?;
+        let exact = span.to_duration(SpanRelativeTo::days_are_24_hours()).map_err(|e| bad(&e))?;
+        Duration::try_from(exact).map_err(|_| bad(&"it's negative"))
+    }
+
+    /// For `#[serde(with)]`.
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
+        parse(&String::deserialize(d)?).map_err(D::Error::custom)
+    }
+}
+
+/// [`duration`], or `"never"` for `None`: `#[serde(with = "duration_or_never")]`.
+pub mod duration_or_never {
+    use std::time::Duration;
+
+    use serde::{Deserialize, Deserializer, de::Error};
+
+    /// For `#[serde(with)]`.
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Duration>, D::Error> {
+        match String::deserialize(d)?.as_str() {
+            "never" => Ok(None),
+            s => super::duration::parse(s).map(Some).map_err(D::Error::custom),
+        }
+    }
 }
 
 /// `[logging]`.
@@ -326,15 +428,11 @@ impl Config {
     /// malformed values or an unusable `APP_KEY`, so a bad deploy stops at startup.
     pub fn load(dir: impl AsRef<Path>) -> Result<Loaded<Self>, AppError> {
         // A checkout reads config/ from disk (edit and restart); a deployed binary carries
-        // its own copy and needs nothing beside it. Env vars override either way.
-        let dir = dir.as_ref();
-        let mut loaded = if dir.join("default.toml").is_file() {
-            configured::load::<Self>(dir)?
-        } else {
-            configured::load_str::<Self>(crate::embedded::CONFIG)?
-        };
-        let port = std::env::var("PORT").ok();
-        let explicit = std::env::var_os("INTF_ADDR").is_some();
+        // its own copy and needs nothing beside it. Env vars (and `.env`) override either way.
+        let env = laravel::config::Env::from_process();
+        let mut loaded = files::load::<Self>(dir.as_ref(), crate::embedded::CONFIG, &env)?;
+        let port = env.get::<String>("PORT");
+        let explicit = env.get::<String>("INTF_ADDR").is_some();
         loaded.value.server.addr = listen_addr(loaded.value.server.addr, port.as_deref(), explicit)?;
         loaded.value.check()?;
         Ok(loaded)
@@ -372,7 +470,6 @@ impl Config {
 /// things to it, such as `LOG_FORMAT=pretty`). The database goes over in code instead
 /// (`database::laravel_connection`), so SQLite keeps its pragmas.
 pub fn laravel_env(cfg: &Config) -> laravel::config::Env {
-    use configured::ExposeSecret;
     // `APP_KEY` is ours, newest first; Laravel wants one key and the rest as previous keys,
     // each as `base64:…`.
     let mut keys = cfg
@@ -400,7 +497,8 @@ pub fn laravel_env(cfg: &Config) -> laravel::config::Env {
     }
     // A bad sender stops startup in `check`; here it only leaves Laravel's default.
     env.extend(crate::mailer::from_env(&cfg.mail).unwrap_or_default());
-    if let Ok(app_env) = std::env::var("APP_ENV") {
+    // `.env` may set it too, and it isn't loaded into the process.
+    if let Some(app_env) = laravel::config::Env::from_process().get::<String>("APP_ENV") {
         env.push(("APP_ENV", app_env));
     }
     laravel::config::Env::from_iter(env)

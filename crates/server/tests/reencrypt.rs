@@ -29,7 +29,7 @@ async fn toolkit_sealed_channels_are_rewritten_once() {
         .expect("pool");
 
     // Sealed the way the app did before: the toolkit's crypt, with the same APP_KEY.
-    use configured::ExposeSecret;
+    use server::config::ExposeSecret;
     let toolkit = crypt::Encrypter::new(crypt::Keys::parse(t.app.cfg.crypt.app_key.expose_secret()).expect("keys"));
     let config = ChannelConfig::Ntfy { url: "https://ntfy.sh/lab".into(), token: Some("tk".into()) };
     let old = toolkit.encrypt(PURPOSE.as_bytes(), &serde_json::to_vec(&config).expect("json")).expect("seal");
@@ -63,7 +63,7 @@ async fn toolkit_sealed_totp_secrets_are_rewritten() {
     let t = TestApp::new().await;
     t.register_sam().await;
     let user = t.user_id("sam@example.com").await;
-    use configured::ExposeSecret;
+    use server::config::ExposeSecret;
     let toolkit = crypt::Encrypter::new(crypt::Keys::parse(t.app.cfg.crypt.app_key.expose_secret()).expect("keys"));
     let purpose = format!("factor2/totp:{user}");
     let old = toolkit.encrypt(purpose.as_bytes(), b"twenty random bytes!").expect("seal");

@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use configured::{ExposeSecret, SecretString};
+use crate::config::{ExposeSecret, SecretString};
 use domain::time::Timestamp;
 use hmac::{Hmac, Mac};
 use serde::Deserialize;

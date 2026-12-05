@@ -21,8 +21,11 @@ hyper-util = { version = "0.1", features = ["tokio", "server-auto", "server-grac
 sha2 = "0.10"
 hmac = "0.12"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+# Temporary: `state.rs` still names `configured::ExposeSecret` (the same trait as `secrecy`'s).
 configured = { workspace = true }
-db = { workspace = true, features = ["sqlite", "postgres", "configured", "uuid"] }
+secrecy = { version = "0.10", features = ["serde"] }
+serde_path_to_error = "0.1"
+toml = "1"
 domain = { path = "../domain" }
 store = { path = "../store" }
 proto = { path = "../proto" }

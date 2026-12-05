@@ -16,7 +16,7 @@ fn intf(args: &[&str], env: &[(&str, &str)]) -> Output {
 
 #[test]
 fn missing_app_key_stops_startup() {
-    // An empty value counts as unset for `configured`, and beats a value from .env.
+    // An empty value counts as unset, and beats a value from .env.
     let out = intf(&["config:show"], &[("APP_KEY", "")]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("APP_KEY is not set"));

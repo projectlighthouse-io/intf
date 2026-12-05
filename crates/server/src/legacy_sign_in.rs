@@ -64,7 +64,7 @@ impl Capture {
     /// # Errors
     /// An `APP_KEY` that isn't a list of 32-byte keys (checked at config load already).
     pub fn new(cfg: &crate::config::Config) -> Result<Self, crate::error::AppError> {
-        use configured::ExposeSecret;
+        use crate::config::ExposeSecret;
         let keys = identity::legacy::Keys::parse(cfg.crypt.app_key.expose_secret())
             .ok_or_else(|| crate::error::AppError::Config("crypt.app_key: not a list of 32-byte keys".into()))?;
         Ok(Self { cookie: cfg.session.cookie_name.clone(), lifetime: cfg.session.lifetime, keys: Arc::new(keys) })

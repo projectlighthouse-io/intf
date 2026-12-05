@@ -22,7 +22,7 @@ pub fn is_postgres(url: &str) -> bool {
 /// pool; [`pool`] hands it to the store.
 // ponytail: Laravel has no `min_connections`; the pool warms up on first use instead.
 pub fn laravel_connection(cfg: &DatabaseConfig) -> Result<(&'static str, ConnectionConfig), AppError> {
-    cfg.pool.check().map_err(|e| AppError::Config(e.to_string()))?;
+    cfg.pool.check()?;
     let (name, mut conn) = if is_postgres(&cfg.url) {
         // Sessions in UTC: Laravel binds a model's timestamps as `timestamptz` into our
         // `timestamp without time zone` columns, which Postgres converts in the session's zone,
@@ -58,7 +58,7 @@ pub async fn pool(cfg: &DatabaseConfig) -> Result<Pool, AppError> {
 
 /// Open a pool of our own, outside the app: for tests that work on database files directly.
 pub async fn connect(cfg: &DatabaseConfig) -> Result<Pool, AppError> {
-    cfg.pool.check().map_err(|e| AppError::Config(e.to_string()))?;
+    cfg.pool.check()?;
     if is_postgres(&cfg.url) {
         let pool = PgPoolOptions::new().max_connections(cfg.pool.max_connections).connect(&cfg.url).await?;
         return Ok(Pool::Postgres(pool));
@@ -180,7 +180,7 @@ mod tests {
         let cfg = DatabaseConfig {
             url: format!("sqlite://{}/nested/test.db", dir.display()),
             busy_timeout: Duration::from_millis(1234),
-            pool: db::PoolConfig::default(),
+            pool: crate::config::PoolConfig::default(),
         };
         let db = connect(&cfg).await.expect("connect");
         let Pool::Sqlite(sqlite) = &db else { panic!("a sqlite:// url opens SQLite") };

@@ -6,7 +6,7 @@ mod template;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use configured::ExposeSecret;
+use crate::config::ExposeSecret;
 use laravel::{
     config::mail::MailerConfig,
     foundation::ApplicationBuilder,
@@ -23,7 +23,7 @@ use crate::{config::Config, error::AppError};
 #[serde(deny_unknown_fields)]
 pub struct MailConfig {
     /// `smtp://user:pass@host:587?tls=required`, `smtps://…`, `log` or `memory`. May hold a password.
-    pub url: configured::SecretString,
+    pub url: crate::config::SecretString,
     /// The sender, `intf <noreply@intf.example>`.
     pub from: String,
     /// Must stay `false`: there is no queue worker yet. Accepted so older configs still load.

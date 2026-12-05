@@ -13,7 +13,7 @@ fn db(dir: &std::path::Path, name: &str) -> DatabaseConfig {
     DatabaseConfig {
         url: format!("sqlite://{}", dir.join(name).display()),
         busy_timeout: Duration::from_secs(1),
-        pool: db::PoolConfig::default(),
+        pool: server::config::PoolConfig::default(),
     }
 }
 

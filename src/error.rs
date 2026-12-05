@@ -23,9 +23,9 @@ pub enum AppError {
     /// A store call failed.
     #[error("store: {0}")]
     Store(#[from] domain::store::StoreError),
-    /// A migration failed or the migrations folder does not match the database.
+    /// A migration failed, or the migrations couldn't be read from the database.
     #[error("migrations: {0}")]
-    Migrate(#[from] sqlx::migrate::MigrateError),
+    Migrate(String),
     /// A rate limit could not be checked: a store failure or a request missing a key part.
     #[error("rate limit: {0}")]
     RateLimit(String),

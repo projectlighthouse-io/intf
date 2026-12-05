@@ -134,38 +134,24 @@ pub fn lock(cfg: &DatabaseConfig) -> Result<Lock, AppError> {
     }
 }
 
-/// Migrations, embedded at build time: one folder per database, the same versions in each.
-static SQLITE: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
-static POSTGRES: sqlx::migrate::Migrator = sqlx::migrate!("./migrations-pg");
-
-/// Run pending migrations.
-pub async fn migrate(pool: &Pool) -> Result<(), AppError> {
-    match pool {
-        Pool::Sqlite(p) => SQLITE.run(p).await?,
-        Pool::Postgres(p) => POSTGRES.run(p).await?,
-    }
-    Ok(())
+/// The app's migrations, `database/migrations`, compiled into the binary. Registered with the
+/// application (`migrate:status` lists them) and run by [`migrate`].
+pub fn migrations() -> laravel::db::Migrations {
+    laravel::db::migrations!("database/migrations")
 }
 
-/// How many embedded migrations the database hasn't applied yet.
-pub async fn pending(pool: &Pool) -> Result<usize, AppError> {
-    let (migrator, exists) = match pool {
-        Pool::Sqlite(_) => {
-            (&SQLITE, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')")
-        }
-        Pool::Postgres(_) => {
-            (&POSTGRES, "SELECT EXISTS (SELECT 1 FROM pg_tables WHERE tablename = '_sqlx_migrations')")
-        }
-    };
-    let has_table: bool = store::run!(pool, |p| sqlx::query_scalar(exists).fetch_one(p).await)?;
-    let applied: Vec<i64> = if has_table {
-        store::run!(pool, |p| sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
-            .fetch_all(p)
-            .await)?
-    } else {
-        Vec::new()
-    };
-    Ok(migrator.iter().filter(|m| !m.migration_type.is_down_migration() && !applied.contains(&m.version)).count())
+/// Run pending migrations: on a database the legacy sqlx migrations made, the ones it's missing
+/// first (`store::schema`). Needs a Laravel context; `pool` is the default connection's.
+/// Returns how many of [`migrations`] ran.
+pub async fn migrate(pool: &Pool) -> Result<usize, AppError> {
+    store::schema::migrate(pool, &migrations(), |name| tracing::info!(migration = name, "migrating"))
+        .await
+        .map_err(|e| AppError::Migrate(e.to_string()))
+}
+
+/// How many of [`migrations`] haven't run on the database. Needs a Laravel context.
+pub async fn pending() -> Result<usize, AppError> {
+    store::schema::pending(&migrations()).await.map_err(|e| AppError::Migrate(e.to_string()))
 }
 
 #[cfg(test)]
@@ -195,10 +181,6 @@ mod tests {
         .await
         .expect("pragmas");
         assert_eq!(row, ("wal".to_owned(), 1, 1234));
-
-        assert!(pending(&db).await.expect("pending") > 0, "a new database has every migration to run");
-        migrate(&db).await.expect("migrate");
-        assert_eq!(pending(&db).await.expect("pending"), 0);
 
         // One panel per file: a second lock is refused, and freed when the first goes.
         let first = lock(&cfg).expect("first");

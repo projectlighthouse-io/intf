@@ -91,6 +91,9 @@ teams = { git = "https://github.com/projectlighthouse-io/toolkit", rev = "db3cd6
 # Laravel for Rust: exact pin while it's 0.1 (API churn expected). It turns on serde_json's
 # `arbitrary_precision` for everything it's linked with: see `intf::agents::parse`.
 laravel = { package = "laravel-rust", version = "=0.1.2", default-features = false, features = ["inertia", "database-sqlite", "database-postgres"] }
+# Laravel's migrator (`Migrator`), which `laravel` keeps to its own `migrate` command:
+# `store::schema` runs it after the legacy upgrade. `laravel`'s own database crate, same version.
+laravel_database = { package = "laravel-rust-database", version = "=0.1.2", default-features = false, features = ["database-sqlite", "database-postgres"] }
 
 clap = { version = "4", features = ["derive"] }
 ipnet = { version = "2", features = ["serde"] }

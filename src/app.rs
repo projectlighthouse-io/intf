@@ -69,6 +69,7 @@ pub fn configure(cfg: &Config) -> Result<ApplicationBuilder, AppError> {
             routing.web(move |route| crate::routes::web::register(route, &providers));
             routing.routes(move |route| crate::routes::edge::register(route, &csp, hsts, &trusted));
         })
+        .with_migrations(crate::database::migrations())
         .with_commands(|c, _| crate::console::register(c));
     crate::mailer::configure(app, cfg)
 }

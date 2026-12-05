@@ -1,4 +1,4 @@
-//! Rebuild when migrations change (`sqlx::migrate!` embeds them), stamp the git commit the
+//! Rebuild when migrations are added (`laravel::db::migrations!` embeds them), stamp the git commit the
 //! UI shows in its footer, and embed what the binary serves: the UI build (`public/build`),
 //! the agent binaries (`public/agent`) and the config files (`config/*.toml`). Whatever
 //! exists when the panel is built goes in; `make fe-build` and `make agents` come first.
@@ -9,8 +9,9 @@ use std::{
 };
 
 fn main() {
-    println!("cargo:rerun-if-changed=migrations");
-    println!("cargo:rerun-if-changed=migrations-pg");
+    // `laravel::db::migrations!` sees a changed migration, not an added one.
+    println!("cargo:rerun-if-changed=database/migrations");
+    println!("cargo:rerun-if-changed=database/schema");
     println!("cargo:rerun-if-changed=.git/HEAD");
     let commit = std::process::Command::new("git")
         .args(["rev-parse", "--short", "HEAD"])

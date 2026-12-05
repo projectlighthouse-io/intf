@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 domain = { path = "../domain" }
 laravel = { workspace = true }
+laravel_database = { workspace = true }
 sqlx = { workspace = true }
 
 [dev-dependencies]

@@ -359,7 +359,7 @@ async fn reads_what_the_toolkit_wrote() {
     let ops = t.create_team(bob, None, "Ops").await.unwrap();
     t.add_member(&lab, bob, toolkit::TeamRole::Member).await.unwrap();
     t.store().set_current_team_id(bob, Some(lab.id)).await.unwrap();
-    sqlx::migrate!("../../migrations").run(&sqlite).await.unwrap();
+    common::migrate(&db.pool).await;
 
     let ours = teams::team_by_uuid(lab.uuid.as_uuid()).await.unwrap().unwrap();
     assert_eq!((ours.id, ours.name.as_str()), (lab.id, "Lab"));
@@ -381,7 +381,8 @@ async fn reads_what_the_toolkit_wrote() {
 #[laravel::test(app = common::sqlite_app)]
 async fn the_toolkit_reads_what_we_wrote_after_a_rollback() {
     use ::teams::Store;
-    let db = common::database().await;
+    // Rolled back with the legacy down migrations, so built by the legacy migrations.
+    let db = common::legacy_database().await;
     let sqlite = common::sqlite(&db.pool);
     let pool = db.pool.clone();
     let (ada, bob) = (user(&pool, "ada@x.com").await, user(&pool, "bob@x.com").await);
@@ -393,7 +394,7 @@ async fn the_toolkit_reads_what_we_wrote_after_a_rollback() {
 
     // The toolkit can't read text uuids: the upgrade is one-way for the old code, unless the
     // migration is undone, which puts the rows back as it stored them.
-    sqlx::migrate!("../../migrations").undo(&sqlite, TOOLKIT_SCHEMA).await.unwrap();
+    common::undo_to(&db.pool, TOOLKIT_SCHEMA).await;
     let t = toolkit::on(&sqlite);
     let theirs = t.store().team_by_uuid(lab.uuid.into()).await.unwrap().unwrap();
     assert_eq!((theirs.id, theirs.name.as_str(), theirs.org_id), (lab.id, "Lab", None));

@@ -4926,6 +4926,7 @@ version = "0.1.0"
 dependencies = [
  "domain",
  "laravel-rust",
+ "laravel-rust-database",
  "serde",
  "serde_json",
  "sqlx",

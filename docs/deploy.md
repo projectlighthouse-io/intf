@@ -44,6 +44,15 @@ deploy).
 
 `intf config:show` prints the resolved config with secrets redacted.
 
+### Migrations
+
+`intf migrate` runs the migrations in `database/migrations` and records them in Laravel's
+`migrations` table; `intf migrate:status` lists them. It doesn't ask before running in
+production, so a deploy can run it unattended (`--force` is accepted too). A database made
+before these (v0.2.0 and the builds after it, tracked in sqlx's `_sqlx_migrations`) is upgraded
+in the same run: first the old migrations it's missing, then the first Laravel migration is
+recorded as run. `_sqlx_migrations` stays in place.
+
 ### Rotating `APP_KEY`
 
 `APP_KEY` is the newest key and `APP_PREVIOUS_KEYS` the older ones, comma-separated (as

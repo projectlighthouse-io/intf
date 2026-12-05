@@ -30,6 +30,7 @@ mod models;
 mod notifications;
 mod pools;
 mod rollouts;
+pub mod schema;
 mod teams;
 
 use std::future::Future;

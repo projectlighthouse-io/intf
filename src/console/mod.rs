@@ -1,7 +1,7 @@
 //! Commands the binary runs (`intf <command>`), as Laravel for Rust console commands.
 //! `serve` runs when none is given. Each one builds the app's state itself; registered by
 //! the application, they replace Laravel's commands of the same name (`serve`, `migrate`).
-//! `route:list` is Laravel's own.
+//! `route:list`, `migrate:status` and `make:migration` are Laravel's own.
 
 use laravel::console::Commands;
 
@@ -20,8 +20,7 @@ pub fn register(commands: &mut Commands) {
         .add::<MigrateFresh>()
         .add::<KeyGenerate>()
         .add::<DbSeed>()
-        .add::<SchemaDump>()
-        .add::<MakeMigration>();
+        .add::<SchemaDump>();
 }
 
 /// Rewrite secrets still in the toolkit's encryption format in Laravel's, after a backup.
@@ -55,7 +54,9 @@ impl SecretsReencrypt {
 
 /// Laravel's own commands that would act on intf's data its way: `migrate:fresh` drops every
 /// table, `key:generate` replaces APP_KEY (everyone signed out, stored secrets unreadable), and
-/// the rest write Laravel-shaped files intf doesn't read. Hidden, and they refuse.
+/// `db:seed` has nothing to run, and `schema:dump` would write a dump intf doesn't load (its
+/// binary carries no `psql` or `sqlite3`). Hidden, and they refuse. Laravel's `make:migration`
+/// (a file in `database/migrations`) and `migrate:status` are kept.
 macro_rules! refuse {
     ($($ty:ident = $name:literal, $instead:literal;)*) => {$(
         #[derive(clap::Parser)]
@@ -79,8 +80,7 @@ refuse! {
     MigrateFresh = "migrate:fresh", "Use `intf restore` to go back to a backup.";
     KeyGenerate = "key:generate", "Use `make key`; a new key signs everyone out and loses encrypted data.";
     DbSeed = "db:seed", "intf has no seeders.";
-    SchemaDump = "schema:dump", "Migrations live in migrations/ and migrations-pg/.";
-    MakeMigration = "make:migration", "Add a pair to migrations/ and migrations-pg/ by hand.";
+    SchemaDump = "schema:dump", "The squashed schema is database/schema/baseline-*.sql, run by the baseline migration.";
 }
 
 /// Build what every command but `config:show` needs, on the application's database pool.
@@ -209,7 +209,7 @@ pub struct ServeArgs {}
 /// `serve`: listen on `server.addr` and serve the routes until the process stops.
 async fn serve(app: &App, router: laravel::axum::Router, _: ServeArgs) -> Result<(), AppError> {
     // New code on an old schema fails in odd places (a missing column mid-heartbeat): refuse.
-    let pending = crate::database::pending(&app.pool).await?;
+    let pending = crate::database::pending().await?;
     if pending > 0 {
         return Err(AppError::Config(format!(
             "the database is {pending} migration(s) behind this build: run `intf migrate` first"
@@ -289,11 +289,18 @@ pub async fn restore(app: &App, args: RestoreArgs) -> Result<(), AppError> {
 
 /// Arguments for `migrate`.
 #[derive(clap::Args)]
-pub struct MigrateArgs {}
+pub struct MigrateArgs {
+    /// Accepted for Laravel's `migrate --force`; intf's `migrate` never asks.
+    #[arg(long, hide = true)]
+    force: bool,
+}
 
-/// `migrate`: run pending migrations.
+/// `migrate`: run pending migrations, recorded in Laravel's `migrations` table. A database the
+/// legacy sqlx migrations made gets the ones it's missing first. Unlike Laravel's own `migrate`,
+/// it doesn't ask before running in production: deploys run it unattended (`--force` is
+/// accepted for Laravel's habit).
 pub async fn migrate(app: &App, _: MigrateArgs) -> Result<(), AppError> {
-    crate::database::migrate(&app.pool).await?;
-    tracing::info!("migrations up to date");
+    let ran = crate::database::migrate(&app.pool).await?;
+    tracing::info!(ran, "migrations up to date");
     Ok(())
 }

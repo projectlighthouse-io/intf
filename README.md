@@ -103,7 +103,8 @@ values you are most likely to change:
 | Command               | Does                                                      |
 | --------------------- | --------------------------------------------------------- |
 | `intf` / `intf serve` | Serves the panel and runs the background checks.          |
-| `intf migrate`        | Applies database migrations.                              |
+| `intf migrate`        | Applies database migrations (never asks, even in production). |
+| `intf migrate:status` | Lists the migrations and whether each has run.            |
 | `intf route:list`     | Lists the HTTP routes.                                    |
 | `intf config:show`    | Prints the merged config.                                 |
 | `intf session:prune`  | Deletes expired sessions.                                 |
@@ -152,7 +153,9 @@ The repository is laid out like a Laravel for Rust application, with intf's own 
 | `src/handlers/`, `src/requests/` | page handlers and their form requests                       |
 | `tests/`              | the panel's HTTP and command tests                                     |
 | `config/`             | `default.toml` and per-environment overrides, embedded in the binary   |
-| `database/`           | migrations                                                             |
+| `database/migrations/` | Laravel migrations (`intf make:migration <name>` adds one)            |
+| `database/schema/`    | the squashed schema the first migration builds, one file per driver    |
+| `database/legacy/`    | the old sqlx migrations, only for upgrading databases made before them |
 | `resources/`          | `js/` (Vue pages), `views/`, `mail/`, `css/`                           |
 | `public/`             | the UI build and agent binaries the panel serves                       |
 | `storage/`            | the SQLite database and backups (not in git)                           |

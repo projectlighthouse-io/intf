@@ -386,3 +386,46 @@ session, mail); intf's own follow (`MAIL_URL`, `TRUSTED_PROXY`, backups, `BACKUP
   these (no queue worker, the `database` session driver, `MAIL_URL` picks the mailer, stdout
   logging), so listing them would suggest a knob that does nothing.
 - `config:show` shows the values these set. The log target is `intf` now (was `server`).
+
+### Migrations: one `database/migrations`, a squashed baseline, a bridge from sqlx
+
+- **Layout.** `database/migrations/*.rs`, compiled with `laravel::db::migrations!` and
+  registered with `.with_migrations(..)` (`src/database.rs`, `src/app.rs`); `build.rs` reruns on
+  `database/migrations` and `database/schema` as Laravel's guide says. Laravel's `migrate:status`
+  and `make:migration` are on; `migrate:fresh`, `schema:dump`, `db:seed` and `key:generate` still
+  refuse.
+- **Squash: a baseline migration, not a schema dump.**
+  `0001_01_01_000000_create_intf_schema.rs` builds the schema the 33 legacy migrations end
+  with, on either driver, from `database/schema/baseline-{sqlite,postgres}.sql`: SQLite's own
+  statements from `sqlite_master` and `pg_dump --schema-only` (session settings, ownership and the
+  `public.` prefix removed), run with `unprepared()` in the migration's transaction. Laravel
+  squashes with `schema:dump` + `laravel::db::schema!`, but loading a dump shells out to `psql` or
+  `sqlite3`, which intf's static binary (distroless image, App Platform) doesn't have, and a dump
+  is loaded only when no migration has run, which every legacy database would trip over. The
+  files keep Laravel's `database/schema/` directory but not its `<connection>-schema.sql` names,
+  so Laravel's own commands never take them for dumps.
+- **Why not the schema builder for the baseline.** The schema is driver-specific nearly
+  everywhere: every SQLite table but the sign-in ones is `STRICT` with column `CHECK`s; FTS5 and
+  its triggers; `COLLATE NOCASE`; `WITHOUT ROWID`; partial unique indexes on both drivers;
+  Postgres `citext`, the generated `tsvector` column and its GIN index, and auto-named checks
+  (`access_rules_check1`). Blueprint 0.1.2 can't write `STRICT`, writes `varchar`, `tinyint(1)`
+  and `datetime` on SQLite, names constraints its own way and has no partial indexes, so a
+  Blueprint baseline would differ from what legacy databases have, and fresh and upgraded
+  installs would drift apart. Exactness won; migrations after the baseline use the builder.
+- **Bridge.** `intf migrate` (intf's own command, as before: it never prompts, so systemd's
+  `ExecStartPre` and App Platform's pre-deploy job keep working) calls `store::schema::migrate`:
+  if `_sqlx_migrations` exists, sqlx applies the legacy migrations the database is missing (the
+  old SQL, byte for byte, under `database/legacy/{sqlite,postgres}`: same checksums), then
+  Laravel's `Migrator` (from `laravel-rust-database`, the crate `laravel`'s own `migrate` uses)
+  runs the pending migrations in one batch. The baseline sees `_sqlx_migrations` and does
+  nothing, so it is only recorded. `_sqlx_migrations` stays: it marks a database the baseline
+  must not rebuild, keeps the history, and lets the previous build still start. The only
+  `sqlx::migrate!` left is the legacy one, in `store::schema` (bridge, and tests that build an
+  old schema or roll one back with its down migrations).
+- **Startup check.** `serve` counts registered migrations missing from `migrations`
+  (`store::schema::pending`); a legacy database is one behind (the baseline) until migrated.
+- **Checked.** `crates/store/tests/schema.rs` compares a baseline database with a v0.2.0 one
+  upgraded through the bridge (SQLite: `sqlite_master` text and the pragmas; Postgres:
+  columns, constraints, indexes, sequences, triggers, extensions). Run by hand on scratch
+  databases with the built binary: fresh, fully-legacy and v0.2.0 databases on SQLite and
+  Postgres all migrate and come out identical; rows written at v0.2.0 survive.

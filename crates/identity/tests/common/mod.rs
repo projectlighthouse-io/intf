@@ -86,7 +86,7 @@ fn postgres_app(url: &str) -> Application {
     application(Target::Postgres { admin: url.to_owned(), name }, ConnectionConfig::postgres(opts))
 }
 
-/// Built like `intf::framework` builds the app's: our connection as Laravel's default.
+/// Built like `intf::app` builds the app's: our connection as Laravel's default.
 fn application(target: Target, mut connection: ConnectionConfig) -> Application {
     connection.max_connections = 4;
     connection.idle_timeout = None;
@@ -130,26 +130,36 @@ pub async fn database_at(version: Option<i64>) -> Db {
         }
     };
     match (&pool, version) {
-        (Pool::Sqlite(p), Some(v)) => sqlx::migrate!("../../migrations").run_to(v, p).await.expect("migrate"),
-        (Pool::Postgres(p), Some(v)) => sqlx::migrate!("../../migrations-pg").run_to(v, p).await.expect("migrate"),
+        (Pool::Sqlite(p), Some(v)) => store::schema::LEGACY_SQLITE.run_to(v, p).await.expect("legacy migrate"),
+        (Pool::Postgres(p), Some(v)) => store::schema::LEGACY_POSTGRES.run_to(v, p).await.expect("legacy migrate"),
         (_, None) => migrate(&pool).await,
     }
     Db { pool, file }
 }
 
-/// Run every migration not run yet.
-pub async fn migrate(pool: &Pool) {
-    match pool {
-        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").run(p).await.expect("migrate"),
-        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").run(p).await.expect("migrate"),
-    }
+/// The application's database built by every legacy sqlx migration (`database/legacy`), as an
+/// install from before Laravel's migrations has it: the only kind a rollback ([`undo_to`]) applies to.
+pub async fn legacy_database() -> Db {
+    database_at(Some(i64::MAX)).await
 }
 
-/// Undo the migrations after `version`, as a rollback to older code would.
+/// The app's migrations (`database/migrations`), compiled here as the app compiles them.
+pub fn migrations() -> laravel::db::Migrations {
+    laravel::db::migrations!("../../database/migrations")
+}
+
+/// Run every migration not run yet, as `intf migrate` does: on a legacy database, the legacy
+/// migrations it's missing first.
+pub async fn migrate(pool: &Pool) {
+    store::schema::migrate(pool, &migrations(), |_| {}).await.expect("migrate");
+}
+
+/// Undo the legacy migrations after `version`, as a rollback to older code would. Only a
+/// database the legacy migrations built has them to undo.
 pub async fn undo_to(pool: &Pool, version: i64) {
     match pool {
-        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").undo(p, version).await.expect("undo"),
-        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").undo(p, version).await.expect("undo"),
+        Pool::Sqlite(p) => store::schema::LEGACY_SQLITE.undo(p, version).await.expect("undo"),
+        Pool::Postgres(p) => store::schema::LEGACY_POSTGRES.undo(p, version).await.expect("undo"),
     }
 }
 

@@ -235,17 +235,11 @@ fn line_of(src: &str, offset: usize) -> usize {
 fn sql_keywords_are_uppercase() {
     let root = root();
     let mut problems = Vec::new();
-    let mut sql_files = Vec::new();
-    files(&root.join("migrations"), "sql", &mut sql_files);
-    files(&root.join("migrations-pg"), "sql", &mut sql_files);
-    for path in sql_files {
-        let src = std::fs::read_to_string(&path).expect("read");
-        for (at, word) in lowercase_keywords(&src) {
-            problems.push(format!("{}:{}: {word}", path.display(), line_of(&src, at)));
-        }
-    }
+    // SQL in Rust, migrations (`database/migrations/*.rs`) included. Not the `.sql` files: the
+    // legacy migrations (`database/legacy`) are frozen, and the baseline schema
+    // (`database/schema`) is what SQLite and pg_dump print, kept byte for byte.
     let mut rust_files = Vec::new();
-    for dir in ["crates", "src", "tests"] {
+    for dir in ["crates", "src", "tests", "database"] {
         files(&root.join(dir), "rs", &mut rust_files);
     }
     // This file holds the keyword lists and lowercase examples on purpose.
@@ -283,7 +277,7 @@ fn the_checker_catches_and_spares() {
 const RAW_SQL: &[(&str, usize)] = &[
     // Not table groups of a wave: tooling.
     ("src/backup.rs", 2),
-    ("src/database.rs", 3),
+    ("src/database.rs", 1),
     ("src/reencrypt.rs", 4),
 ];
 

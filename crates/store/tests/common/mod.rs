@@ -115,7 +115,7 @@ fn postgres_app(url: &str, max: u32) -> Application {
     application(Target::Postgres { admin: url.to_owned(), name }, ConnectionConfig::postgres(opts), max)
 }
 
-/// Built like `intf::framework` builds the app's: our connection as Laravel's default, with
+/// Built like `intf::app` builds the app's: our connection as Laravel's default, with
 /// no idle timeout or lifetime (an in-memory database lives as long as its connection).
 fn application(target: Target, mut connection: ConnectionConfig, max: u32) -> Application {
     connection.max_connections = max;
@@ -151,23 +151,28 @@ async fn open() -> Db {
     seed(pool, file).await
 }
 
-/// The test's database (needs [`memory_app`]), migrated only up to `version` and empty: for
-/// upgrade tests, which write rows the way older code did and then [`migrate`].
+/// The test's database (needs [`memory_app`]), built by the legacy sqlx migrations
+/// (`database/legacy`) only up to `version` and empty: for upgrade tests, which write rows the
+/// way older code did and then [`migrate`].
 pub async fn memory_at(version: i64) -> Pool {
     let (pool, _) = create().await;
     match &pool {
-        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").run_to(version, p).await.expect("migrate"),
-        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").run_to(version, p).await.expect("migrate"),
+        Pool::Sqlite(p) => store::schema::LEGACY_SQLITE.run_to(version, p).await,
+        Pool::Postgres(p) => store::schema::LEGACY_POSTGRES.run_to(version, p).await,
     }
+    .expect("legacy migrate");
     pool
 }
 
-/// Run every migration not run yet.
+/// The app's migrations (`database/migrations`), compiled here as the app compiles them.
+pub fn migrations() -> laravel::db::Migrations {
+    laravel::db::migrations!("../../database/migrations")
+}
+
+/// Run every migration not run yet, as `intf migrate` does: on a legacy database, the legacy
+/// migrations it's missing first.
 pub async fn migrate(pool: &Pool) {
-    match pool {
-        Pool::Sqlite(p) => sqlx::migrate!("../../migrations").run(p).await.expect("migrate"),
-        Pool::Postgres(p) => sqlx::migrate!("../../migrations-pg").run(p).await.expect("migrate"),
-    }
+    store::schema::migrate(pool, &migrations(), |_| {}).await.expect("migrate");
 }
 
 /// Create (Postgres) the application's database and open the pool Laravel holds for it.

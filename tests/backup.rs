@@ -25,13 +25,31 @@ async fn teams(cfg: &DatabaseConfig) -> Vec<String> {
     names
 }
 
+/// The database `cfg` names, migrated as `intf migrate` does it: in a Laravel application whose
+/// default connection it is (Laravel's migrator runs there).
+async fn migrated(cfg: &DatabaseConfig) -> store::Pool {
+    let (name, connection) = database::laravel_connection(cfg).expect("connection");
+    let app = laravel::Application::configure()
+        .replace_env(laravel::config::Env::from_iter([("APP_ENV", "testing")]))
+        .with_config(move |config, _| {
+            config.database.default = name.to_owned();
+            config.database.add_connection(name, connection);
+        })
+        .create();
+    app.scope(async || {
+        let pool = database::pool(cfg).await.expect("pool");
+        database::migrate(&pool).await.expect("migrate");
+        pool
+    })
+    .await
+}
+
 #[tokio::test]
 async fn back_up_restore_and_keep_n() {
     let dir = std::env::temp_dir().join(format!("intf-backup-drill-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let live = db(&dir, "live.db");
-    let pool = database::connect(&live).await.expect("connect");
-    database::migrate(&pool).await.expect("migrate");
+    let pool = migrated(&live).await;
     store::run!(&pool, |p| {
         sqlx::query("INSERT INTO teams (uuid, name) VALUES ($1, 'Sam''s lab')")
             .bind(domain::ids::TeamUuid::new())

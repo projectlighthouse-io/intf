@@ -40,6 +40,14 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   them in Laravel's order, then intf's own.
 - The log target for the panel is `intf` (was `server`): a `RUST_LOG` such as
   `info,server=debug` becomes `info,intf=debug`.
+- Migrations move to Laravel's: `database/migrations/*.rs`, recorded in Laravel's `migrations`
+  table (`intf migrate:status` lists them, `intf make:migration` adds one). The 33 sqlx
+  migrations (`migrations/`, `migrations-pg/`) are squashed into one baseline migration that
+  builds today's schema on a new database (`database/schema/baseline-*.sql`). On an existing
+  database `intf migrate` first applies the sqlx migrations it's missing (kept in
+  `database/legacy/` for this), then records the baseline as run; no data moves, and
+  `_sqlx_migrations` is left as it is, so the previous build still starts on the database. The
+  sqlx down migrations no longer run from `intf`: to go back, restore a backup.
 - Six tables keyed by a pair of columns get an `id` key (migration `20261204000200`, with a
   down migration): `known_devices`, `machine_labels`, `alert_states`, `agent_rollouts`,
   `machine_metrics`, `metric_rollups`. Their old key stays as a unique rule, so the same

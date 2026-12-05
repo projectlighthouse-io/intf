@@ -153,8 +153,7 @@ The repository is laid out like a Laravel for Rust application, with intf's own 
 | `src/handlers/`, `src/requests/` | page handlers and their form requests                       |
 | `tests/`              | the panel's HTTP and command tests                                     |
 | `config/`             | `default.toml` and per-environment overrides, embedded in the binary   |
-| `database/migrations/` | Laravel migrations (`intf make:migration <name>` adds one)            |
-| `database/schema/`    | the squashed schema the first migration builds, one file per driver    |
+| `database/migrations/` | Laravel migrations, one per table or group (`intf make:migration <name>` adds one) |
 | `database/legacy/`    | the old sqlx migrations, only for upgrading databases made before them |
 | `resources/`          | `js/` (Vue pages), `views/`, `mail/`, `css/`                           |
 | `public/`             | the UI build and agent binaries the panel serves                       |

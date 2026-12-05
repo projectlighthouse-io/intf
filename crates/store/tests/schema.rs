@@ -1,7 +1,8 @@
-//! The baseline migration (`database/migrations/0001_01_01_000000_create_intf_schema.rs`)
-//! builds the schema the legacy sqlx migrations built: one database migrated fresh, one built
-//! by the legacy migrations up to v0.2.0 and then upgraded the way `intf migrate` does it (the
-//! legacy migrations it's missing, then Laravel's), and the two have the same tables, columns,
+//! The migrations (`database/migrations`, tables written with the schema builder) give a
+//! database the legacy sqlx migrations made the schema a new one gets: one database migrated
+//! fresh, one built by the legacy migrations up to v0.2.0 and then upgraded the way `intf
+//! migrate` does it (the legacy migrations it's missing, then Laravel's, which set its tables
+//! aside, create them anew and copy the rows back), and the two have the same tables, columns,
 //! defaults, checks, keys, indexes and triggers. Postgres with `TEST_DATABASE_URL=postgres://…`.
 
 mod common;
@@ -12,7 +13,7 @@ use store::{Pool, run};
 const V0_2_0: i64 = 20_261_130_000_030;
 
 #[tokio::test]
-async fn the_baseline_builds_the_schema_the_legacy_migrations_built() {
+async fn an_upgraded_database_gets_the_schema_a_new_one_gets() {
     let fresh = common::memory_app()
         .scope(async || {
             let db = common::memory().await;
@@ -24,23 +25,27 @@ async fn the_baseline_builds_the_schema_the_legacy_migrations_built() {
     let upgraded = common::memory_app()
         .scope(async || {
             let pool = common::memory_at(V0_2_0).await;
-            assert_eq!(store::schema::pending(&common::migrations()).await.expect("pending"), 1, "the baseline");
-            common::migrate(&pool).await;
-            assert!(store::schema::is_legacy().await.expect("legacy?"), "`_sqlx_migrations` stays");
-            assert_eq!(store::schema::pending(&common::migrations()).await.expect("pending"), 0);
-            let last: i64 =
-                run!(&pool, |p| sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations").fetch_one(p).await)
+            let versions: i64 =
+                run!(&pool, |p| sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations").fetch_one(p).await)
                     .expect("legacy versions");
-            let newest = store::schema::legacy(&pool).iter().map(|m| m.version).max().expect("legacy migrations");
-            assert_eq!(last, newest, "every legacy migration ran first");
+            assert_eq!(versions, 30, "v0.2.0's migrations");
+            let all = common::migrations().by_name().len();
+            assert_eq!(store::schema::pending(&common::migrations()).await.expect("pending"), all);
+            common::migrate(&pool).await;
+            assert!(!store::schema::is_legacy().await.expect("legacy?"), "`_sqlx_migrations` is dropped");
+            assert_eq!(store::schema::pending(&common::migrations()).await.expect("pending"), 0);
             shape(&pool).await
         })
         .await;
     assert!(!fresh.is_empty());
+    assert!(
+        !upgraded.iter().any(|row| row.contains("_legacy_") || row.contains("intf_legacy")),
+        "nothing set aside is left"
+    );
     let (only_fresh, only_upgraded) = (diff(&fresh, &upgraded), diff(&upgraded, &fresh));
     assert!(
         only_fresh.is_empty() && only_upgraded.is_empty(),
-        "only the baseline:\n{}\n\nonly legacy + upgrade:\n{}",
+        "only new:\n{}\n\nonly upgraded:\n{}",
         only_fresh.join("\n"),
         only_upgraded.join("\n")
     );
@@ -57,7 +62,7 @@ fn diff(a: &[String], b: &[String]) -> Vec<String> {
 async fn shape(pool: &Pool) -> Vec<String> {
     let mut rows = match pool {
         Pool::Sqlite(p) => {
-            // The statements as SQLite keeps them (so `STRICT`, checks, collations, FTS5 and
+            // The statements as SQLite keeps them (so checks, collations, FTS5 and
             // triggers compare too), then what the pragmas read from them.
             let mut rows: Vec<String> = sqlx::query_as::<_, (String, String, String, Option<String>)>(
                 "SELECT type, name, tbl_name, sql FROM sqlite_master \

@@ -236,8 +236,7 @@ fn sql_keywords_are_uppercase() {
     let root = root();
     let mut problems = Vec::new();
     // SQL in Rust, migrations (`database/migrations/*.rs`) included. Not the `.sql` files: the
-    // legacy migrations (`database/legacy`) are frozen, and the baseline schema
-    // (`database/schema`) is what SQLite and pg_dump print, kept byte for byte.
+    // legacy migrations (`database/legacy`) are frozen.
     let mut rust_files = Vec::new();
     for dir in ["crates", "src", "tests", "database"] {
         files(&root.join(dir), "rs", &mut rust_files);

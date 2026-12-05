@@ -80,7 +80,7 @@ refuse! {
     MigrateFresh = "migrate:fresh", "Use `intf restore` to go back to a backup.";
     KeyGenerate = "key:generate", "Use `make key`; a new key signs everyone out and loses encrypted data.";
     DbSeed = "db:seed", "intf has no seeders.";
-    SchemaDump = "schema:dump", "The squashed schema is database/schema/baseline-*.sql, run by the baseline migration.";
+    SchemaDump = "schema:dump", "The schema is the migrations in database/migrations; a dump needs psql or sqlite3, which the binary runs without.";
 }
 
 /// Build what every command but `config:show` needs, on the application's database pool.

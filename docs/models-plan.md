@@ -342,7 +342,7 @@ The toolkit's `configured` and `db` crates are gone from intf's runtime.
 
 The repository root is laid out the way Laravel for Rust 0.1.2 states it (its doc comments and
 `make:*` generators): `src/app.rs`, `src/routes/web.rs`, `src/console/mod.rs`,
-`database/migrations/<YYYY_MM_DD_HHMMSS>_<name>.rs`, `database/schema/`, `resources/`,
+`database/migrations/<YYYY_MM_DD_HHMMSS>_<name>.rs`, `resources/`,
 `config/`, `public/`, `storage/`, `tests/`.
 
 - **The app is the root package.** `crates/server` (package `server`) moved to the root as
@@ -387,45 +387,84 @@ session, mail); intf's own follow (`MAIL_URL`, `TRUSTED_PROXY`, backups, `BACKUP
   logging), so listing them would suggest a knob that does nothing.
 - `config:show` shows the values these set. The log target is `intf` now (was `server`).
 
-### Migrations: one `database/migrations`, a squashed baseline, a bridge from sqlx
+### Migrations: one per table, on the schema builder, and a conversion from sqlx
 
 - **Layout.** `database/migrations/*.rs`, compiled with `laravel::db::migrations!` and
   registered with `.with_migrations(..)` (`src/database.rs`, `src/app.rs`); `build.rs` reruns on
-  `database/migrations` and `database/schema` as Laravel's guide says. Laravel's `migrate:status`
-  and `make:migration` are on; `migrate:fresh`, `schema:dump`, `db:seed` and `key:generate` still
-  refuse.
-- **Squash: a baseline migration, not a schema dump.**
-  `0001_01_01_000000_create_intf_schema.rs` builds the schema the 33 legacy migrations end
-  with, on either driver, from `database/schema/baseline-{sqlite,postgres}.sql`: SQLite's own
-  statements from `sqlite_master` and `pg_dump --schema-only` (session settings, ownership and the
-  `public.` prefix removed), run with `unprepared()` in the migration's transaction. Laravel
-  squashes with `schema:dump` + `laravel::db::schema!`, but loading a dump shells out to `psql` or
-  `sqlite3`, which intf's static binary (distroless image, App Platform) doesn't have, and a dump
-  is loaded only when no migration has run, which every legacy database would trip over. The
-  files keep Laravel's `database/schema/` directory but not its `<connection>-schema.sql` names,
-  so Laravel's own commands never take them for dumps.
-- **Why not the schema builder for the baseline.** The schema is driver-specific nearly
-  everywhere: every SQLite table but the sign-in ones is `STRICT` with column `CHECK`s; FTS5 and
-  its triggers; `COLLATE NOCASE`; `WITHOUT ROWID`; partial unique indexes on both drivers;
-  Postgres `citext`, the generated `tsvector` column and its GIN index, and auto-named checks
-  (`access_rules_check1`). Blueprint 0.1.2 can't write `STRICT`, writes `varchar`, `tinyint(1)`
-  and `datetime` on SQLite, names constraints its own way and has no partial indexes, so a
-  Blueprint baseline would differ from what legacy databases have, and fresh and upgraded
-  installs would drift apart. Exactness won; migrations after the baseline use the builder.
-- **Bridge.** `intf migrate` (intf's own command, as before: it never prompts, so systemd's
-  `ExecStartPre` and App Platform's pre-deploy job keep working) calls `store::schema::migrate`:
-  if `_sqlx_migrations` exists, sqlx applies the legacy migrations the database is missing (the
-  old SQL, byte for byte, under `database/legacy/{sqlite,postgres}`: same checksums), then
-  Laravel's `Migrator` (from `laravel-rust-database`, the crate `laravel`'s own `migrate` uses)
-  runs the pending migrations in one batch. The baseline sees `_sqlx_migrations` and does
-  nothing, so it is only recorded. `_sqlx_migrations` stays: it marks a database the baseline
-  must not rebuild, keeps the history, and lets the previous build still start. The only
-  `sqlx::migrate!` left is the legacy one, in `store::schema` (bridge, and tests that build an
-  old schema or roll one back with its down migrations).
+  `database/migrations`. Laravel's `migrate:status` and `make:migration` are on;
+  `migrate:fresh`, `schema:dump`, `db:seed` and `key:generate` still refuse. No schema dump, no
+  baseline SQL (`database/schema/` is gone).
+- **One migration per table or tight group, Laravel-named, in foreign-key order:**
+  `0001_01_01_000001_create_users_table` (users, password_resets), `000002_create_sessions_table`
+  (`laravel::session::table!()`), `000003_create_api_tokens_table`,
+  `000004_create_email_verifications_table`, `000005_create_two_factor_tables` (totp_secrets,
+  backup_codes, trusted_devices), `000006_create_passkeys_table`,
+  `000007_create_social_accounts_table`, `000008_create_known_devices_table`,
+  `000009_create_organizations_table` (+ members), `000010_create_teams_table` (+ members,
+  invitations), `000011_create_instance_settings_table`, `000012_create_pools_table`,
+  `000013_create_machines_table` (+ facts, presence, labels, agent_connections, and the
+  `pools.hub_machine_id` foreign key, which needs `machines`), `000014_create_join_tables`,
+  `000015_create_mesh_tables` (mesh_links, ping_runs, terminal_sessions),
+  `000016_create_activity_tables` (+ notifications), `000017_create_access_rules_table`
+  (+ firewall_states), `000018_create_alert_tables`, `000019_create_metric_tables`,
+  `000020_create_log_tables`, `000021_create_agent_rollouts_table`. `000000` and `000022`
+  convert legacy databases (below) and do nothing on a new one.
+- **Builder types.** `id()` (SQLite `integer primary key autoincrement`, Postgres `bigserial`),
+  `foreign_id(..).constrained()`/`.references(..)` with `restrict_on_delete()` where the legacy
+  key had `ON DELETE RESTRICT`, `uuid` (Postgres `uuid`, SQLite `varchar` holding the
+  hyphenated text, as step 1.5 decided), `timestamp` for Laravel's `created_at`/`updated_at`
+  (`timestamp(6)` / `datetime`), `big_integer` for unix-second times, `boolean`, `double`,
+  `binary`, `jsonb`, `string` (`varchar(255)` on Postgres) for short or length-checked text and
+  `text` for the rest, `enumeration` for every text enum (a `varchar` with an
+  `IN (...)` check). Column names, nullability, defaults, uniques, indexes and foreign keys are
+  the legacy ones; names are Laravel's (`<table>_<cols>_unique|index|foreign`), so the store's
+  unique-violation maps name `machines_pool_id_name_unique`, `machines_wg_public_key_unique`,
+  `pools_team_id_slug_unique`, `join_tokens_token_hash_unique`. Models needed no change.
+- **Checks** are `table.check(name, ..)`: ranges, comparisons and cross-column rules with
+  `col(..)` conditions; `LENGTH(..)` and the JSON-shape checks as `db::raw!` conditions (the
+  builder's `Expr` has no `length` or JSON-type function), the JSON ones branched on the driver
+  (`JSON_VALID`/`JSON_TYPE` vs `JSONB_TYPEOF`). Kept only on SQLite, where the column type
+  doesn't already enforce it: booleans `IN (0, 1)`, `JSON_VALID` on JSON text. Dropped: the
+  `LENGTH(uuid) = 36` checks on SQLite (the uuid newtypes always write 36 characters; Postgres's
+  `uuid` type enforces it), `STRICT` (the builder writes `varchar`/`datetime`/`tinyint(1)`,
+  which STRICT tables can't declare; the domain and model types keep values typed) and
+  `WITHOUT ROWID` on `instance_settings` (storage only).
+- **Raw statements, only where the builder can't:** Postgres `CITEXT` (extension, and
+  `users.email`/`email_verifications.email` altered to it; SQLite gets `collation("nocase")`
+  from the builder); the four partial unique indexes (`pools (team_id, slug) WHERE deleted_at IS
+  NULL`, `machines (pool_id, name)` and `(pool_id, mesh_ip) WHERE removed_at IS NULL`,
+  `alert_states (alert_rule_id, machine_id) WHERE closed_at IS NULL`; the same SQL on both
+  drivers); log search (SQLite: the FTS5 table and its two triggers; Postgres: the generated
+  `message_tsv TSVECTOR` column, whose GIN index is the builder's
+  `index("message_tsv").algorithm("gin")`); and the `created_at` defaults of `users`,
+  `api_tokens` and `social_accounts` as `db::raw!` expressions (Laravel's text format on
+  SQLite, `NOW() AT TIME ZONE 'UTC'` on Postgres), since `use_current()` writes
+  `CURRENT_TIMESTAMP`'s format, which doesn't sort with Laravel's.
+- **Conversion of existing databases.** `intf migrate` (never prompts) calls
+  `store::schema::migrate`: if `_sqlx_migrations` exists, sqlx applies the legacy migrations the
+  database is missing (`database/legacy/{sqlite,postgres}`, same checksums). Then Laravel's
+  `Migrator` runs the pending migrations, one transaction each:
+  `0001_01_01_000000_set_aside_legacy_tables` sees a `users` table (a legacy database, or one
+  the old baseline migration built) and moves the 42 tables aside: Postgres `ALTER TABLE ..
+  SET SCHEMA intf_legacy` (indexes, constraints, owned sequences move along, so no name
+  clashes); SQLite drops their indexes and the FTS table and triggers, then renames each to
+  `_legacy_<name>`. The per-table migrations then run exactly as on a new database, so the
+  result is the same schema by construction (Postgres column order included, which `ALTER`s
+  couldn't give the tables whose `id` was added last). `0001_01_01_000022_copy_legacy_tables`
+  copies every row in foreign-key order (`pools.hub_machine_id` after `machines`), carries the
+  id counters over (Postgres `SETVAL` from the legacy sequence; SQLite `sqlite_sequence`, so
+  deleted ids aren't reused), refills the FTS index through its triggers, drops the legacy
+  tables, `_sqlx_migrations` and the old baseline's `migrations` row. The per-table migrations
+  are not skipped: they run, on empty names. If the copy fails it rolls back and stays
+  pending, so `serve` refuses to start and a rerun of `intf migrate` resumes with the copy.
+  One-way: earlier builds can't read the converted database; restore a backup to go back.
 - **Startup check.** `serve` counts registered migrations missing from `migrations`
-  (`store::schema::pending`); a legacy database is one behind (the baseline) until migrated.
-- **Checked.** `crates/store/tests/schema.rs` compares a baseline database with a v0.2.0 one
-  upgraded through the bridge (SQLite: `sqlite_master` text and the pragmas; Postgres:
-  columns, constraints, indexes, sequences, triggers, extensions). Run by hand on scratch
-  databases with the built binary: fresh, fully-legacy and v0.2.0 databases on SQLite and
-  Postgres all migrate and come out identical; rows written at v0.2.0 survive.
+  (`store::schema::pending`); a legacy database is 23 behind until migrated.
+- **Checked.** `crates/store/tests/schema.rs` compares a new database with a v0.2.0 one upgraded
+  through the conversion (SQLite: `sqlite_master` text and the pragmas; Postgres: columns,
+  constraints, indexes, sequences, triggers, extensions). By hand with the release binary on
+  scratch databases (SQLite files and Postgres): new, v0.2.0 (30 legacy migrations, rows in
+  users, teams, pools, machines, alerts, logs, sessions), fully legacy (33) and old-baseline
+  databases all migrate and come out identical to a new one; rows, uuids, times, the pool's
+  hub, id counters, case-insensitive email lookups and log search survive; a second
+  `intf migrate` runs nothing; `intf serve` starts on each.

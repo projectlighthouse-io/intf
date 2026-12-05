@@ -40,7 +40,7 @@ impl JoinTokenStore for SqliteStore {
             .map_err(|e| {
                 models::unique(
                     e,
-                    &[("join_tokens.token_hash", "token_hash"), ("join_tokens_token_hash_key", "token_hash")],
+                    &[("join_tokens.token_hash", "token_hash"), ("join_tokens_token_hash_unique", "token_hash")],
                 )
             })?;
         Ok(row.into())

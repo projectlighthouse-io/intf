@@ -11,7 +11,6 @@ use std::{
 fn main() {
     // `laravel::db::migrations!` sees a changed migration, not an added one.
     println!("cargo:rerun-if-changed=database/migrations");
-    println!("cargo:rerun-if-changed=database/schema");
     println!("cargo:rerun-if-changed=.git/HEAD");
     let commit = std::process::Command::new("git")
         .args(["rev-parse", "--short", "HEAD"])

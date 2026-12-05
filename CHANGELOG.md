@@ -42,12 +42,21 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `info,server=debug` becomes `info,intf=debug`.
 - Migrations move to Laravel's: `database/migrations/*.rs`, recorded in Laravel's `migrations`
   table (`intf migrate:status` lists them, `intf make:migration` adds one). The 33 sqlx
-  migrations (`migrations/`, `migrations-pg/`) are squashed into one baseline migration that
-  builds today's schema on a new database (`database/schema/baseline-*.sql`). On an existing
-  database `intf migrate` first applies the sqlx migrations it's missing (kept in
-  `database/legacy/` for this), then records the baseline as run; no data moves, and
-  `_sqlx_migrations` is left as it is, so the previous build still starts on the database. The
-  sqlx down migrations no longer run from `intf`: to go back, restore a backup.
+  migrations (`migrations/`, `migrations-pg/`) are replaced by one Laravel migration per table
+  (or group of tables), written with Laravel's schema builder.
+- **One-way schema conversion: back up first** (`intf backup` on SQLite, `pg_dump` on
+  Postgres). On an existing database `intf migrate` first applies the sqlx migrations it's
+  missing (kept in `database/legacy/` for this), then converts the schema to the builder's: it
+  sets the old tables aside, creates every table as a new install does, copies all rows over
+  (ids and id counters kept), and drops the old tables and `_sqlx_migrations`. The copy is one
+  transaction; if it fails, nothing is copied and `intf migrate` can be run again. Afterwards
+  the database is identical to a new install's. What changes in the schema: SQLite tables are
+  no longer `STRICT` (types are the builder's: `varchar`, `datetime`, `tinyint(1)`), short
+  text columns are `varchar(255)` on Postgres, and indexes, unique rules and foreign keys take
+  Laravel's names (`<table>_<columns>_unique`, `..._index`, `..._foreign`). Every rule is kept
+  (checks, uniques, foreign keys, case-insensitive emails, log search), except the 36-character
+  length check on SQLite uuid columns. v0.2.0 and earlier builds can't use the converted
+  database; to go back, restore the backup.
 - Six tables keyed by a pair of columns get an `id` key (migration `20261204000200`, with a
   down migration): `known_devices`, `machine_labels`, `alert_states`, `agent_rollouts`,
   `machine_metrics`, `metric_rollups`. Their old key stays as a unique rule, so the same

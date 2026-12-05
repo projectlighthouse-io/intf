@@ -75,9 +75,9 @@ impl MachineStore for SqliteStore {
                             e,
                             &[
                                 ("machines.name", "name"),
-                                ("machines_pool_name", "name"),
+                                ("machines_pool_id_name_unique", "name"),
                                 ("machines.wg_public_key", "wg_public_key"),
-                                ("machines_wg_public_key_key", "wg_public_key"),
+                                ("machines_wg_public_key_unique", "wg_public_key"),
                             ],
                         ))
                     })?;
@@ -295,7 +295,7 @@ impl MachineStore for SqliteStore {
                     .location(edit.location.clone())
                     .await
                     .map_err(|e| {
-                        m::refuse(m::unique(e, &[("machines.name", "name"), ("machines_pool_name", "name")]))
+                        m::refuse(m::unique(e, &[("machines.name", "name"), ("machines_pool_id_name_unique", "name")]))
                     })?;
                 one_row(done).map_err(m::refuse)?;
                 m::MachineLabel::query().filter(m::MachineLabel::machine_id.eq(machine.0)).delete().await?;

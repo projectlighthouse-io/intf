@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// The slug's unique index, as each database names it.
-const SLUG: &[(&str, &str)] = &[("pools.slug", "slug"), ("pools_team_slug", "slug")];
+const SLUG: &[(&str, &str)] = &[("pools.slug", "slug"), ("pools_team_id_slug_unique", "slug")];
 
 /// A pool's switcher row: the pool and its machine counts.
 #[derive(db::FromRow)]
